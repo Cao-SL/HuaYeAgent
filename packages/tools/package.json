@@ -6,6 +6,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "scripts": {
+    "test": "vitest run --root ../.. packages/tools/"
+  },
   "dependencies": {
     "turndown": "^7.2.5",
     "@huaye/shared": "workspace:*",
