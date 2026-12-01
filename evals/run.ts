@@ -10,8 +10,8 @@ import { parseArgs } from 'node:util';
 import { findClaudeCli, runClaudeCode, type ClaudeCli } from './src/claude-code';
 import { describeEndpoint, loadEnv, resolveEndpoint, type Endpoint, type EvalProtocol } from './src/env';
 import { runHuaye } from './src/huaye';
-import { emptyMetrics, type AgentKind, type RunMetrics } from './src/metrics';
-import { formatResults, formatSummary, summarize } from './src/report';
+import { aggregateRuns, emptyMetrics, type AgentKind, type RunMetrics } from './src/metrics';
+import { formatByTag, formatResults, formatSummary, summarize } from './src/report';
 import { loadTasks, type EvalTask } from './src/task';
 import { prepareWorkDir, removeWorkDir, runJudge } from './src/workspace';
 
@@ -26,6 +26,7 @@ const HELP = `用法：pnpm eval [选项]
   --base-url <url>                      覆盖 .env 中的 <PROTOCOL>_BASE_URL
   --task <id>                           只跑指定任务，可重复
   --concurrency <n>                     并发数，默认 2
+  --repeat <n>                          每个任务重复跑 n 次，报告 pass@n / 通过率与步数、token 的均值±标准差
   --ab claude                           同时用 Claude Code CLI 跑同一任务做对照
   --thinking                            开启扩展思考（模型支持时）
   --keep                                保留临时工作目录，便于排查
@@ -44,6 +45,7 @@ function parseCli() {
       'base-url': { type: 'string' },
       task: { type: 'string', multiple: true },
       concurrency: { type: 'string' },
+      repeat: { type: 'string' },
       ab: { type: 'string' },
       thinking: { type: 'boolean' },
       keep: { type: 'boolean' },
@@ -60,6 +62,8 @@ function parseCli() {
   if (!PROTOCOLS.includes(protocol)) throw new Error(`--protocol 只能是 ${PROTOCOLS.join(' / ')}`);
   const concurrency = Number(values.concurrency ?? 2);
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error('--concurrency 必须是 1~16 的整数');
+  const repeat = Number(values.repeat ?? 1);
+  if (!Number.isInteger(repeat) || repeat < 1 || repeat > 20) throw new Error('--repeat 必须是 1~20 的整数');
   if (values.ab !== undefined && values.ab !== 'claude') throw new Error('--ab 目前只支持 claude');
   return {
     protocol,
@@ -67,6 +71,7 @@ function parseCli() {
     baseURL: values['base-url'],
     tasks: values.task ?? [],
     concurrency,
+    repeat,
     ab: values.ab === 'claude',
     thinking: values.thinking ?? false,
     keep: values.keep ?? false,
@@ -168,19 +173,23 @@ async function main(): Promise<number> {
   const transcriptDir = path.join(resultsDir, stamp);
   mkdirSync(transcriptDir, { recursive: true });
 
-  console.log(`HuaYe 评测 · ${tasks.length} 个任务 · 并发 ${opts.concurrency}`);
+  console.log(`HuaYe 评测 · ${tasks.length} 个任务${opts.repeat > 1 ? ` × ${opts.repeat} 次` : ''} · 并发 ${opts.concurrency}`);
   console.log(`  端点：${describeEndpoint(endpoint)}${loadedFrom ? '（配置来自 .env）' : ''}`);
   if (claude && claudeEndpoint) console.log(`  对照：Claude Code（${claude.path}）· ${describeEndpoint(claudeEndpoint)}`);
   console.log('');
 
-  type Job = { task: EvalTask; agent: AgentKind };
-  const jobs: Job[] = tasks.flatMap((task) => [
-    { task, agent: 'huaye' as const },
-    ...(opts.ab ? [{ task, agent: 'claude-code' as const }] : []),
-  ]);
+  type Job = { task: EvalTask; agent: AgentKind; attempt: number };
+  // 按轮次排列而不是把同一任务的 N 次挤在一起：端点限流或抖动时，影响会分摊到各任务上
+  const jobs: Job[] = Array.from({ length: opts.repeat }, (_, i) => i + 1).flatMap((attempt) =>
+    tasks.flatMap((task) => [
+      { task, agent: 'huaye' as const, attempt },
+      ...(opts.ab ? [{ task, agent: 'claude-code' as const, attempt }] : []),
+    ]),
+  );
 
-  const results = await pool(jobs, opts.concurrency, async ({ task, agent }): Promise<RunMetrics> => {
-    const transcriptPath = path.join(transcriptDir, `${task.id}.${agent}.json`);
+  const results = await pool(jobs, opts.concurrency, async ({ task, agent, attempt }): Promise<RunMetrics> => {
+    const suffix = opts.repeat > 1 ? `.r${attempt}` : '';
+    const transcriptPath = path.join(transcriptDir, `${task.id}.${agent}${suffix}.json`);
     let r: RunMetrics;
     try {
       if (agent === 'huaye') {
@@ -193,9 +202,11 @@ async function main(): Promise<number> {
     } catch (e) {
       r = { ...emptyMetrics(task.id, agent), endReason: 'error', error: e instanceof Error ? e.message : String(e) };
     }
+    r.attempt = attempt;
     if (r.status !== 'skipped') {
       const tail = r.success ? '' : `  ${(r.error ?? r.judgeOutput.split('\n').find((l) => l.startsWith('FAIL')) ?? '').slice(0, 160)}`;
-      console.log(`${r.success ? '✓' : '✗'} ${task.id} [${agent}] ${r.endReason} · ${r.steps} 步 · ${(r.wallMs / 1000).toFixed(0)}s${tail}`);
+      const nth = opts.repeat > 1 ? ` #${attempt}` : '';
+      console.log(`${r.success ? '✓' : '✗'} ${task.id}${nth} [${agent}] ${r.endReason} · ${r.steps} 步 · ${(r.wallMs / 1000).toFixed(0)}s${tail}`);
     }
     return r;
   });
@@ -203,6 +214,11 @@ async function main(): Promise<number> {
   const summary = summarize(results);
   console.log(`\n${formatResults(results, tasks.map((t) => t.id))}\n`);
   console.log(formatSummary(summary));
+  // 新增的难任务单独看：原有简单任务几乎都满分，混在一起会稀释差异
+  if (tasks.some((t) => t.tags.includes('hard'))) {
+    const hard = new Set(tasks.filter((t) => t.tags.includes('hard')).map((t) => t.id));
+    console.log(`\n${formatByTag(results, (id) => [hard.has(id) ? 'hard' : 'basic'], ['basic', 'hard'])}`);
+  }
 
   const outFile = path.join(resultsDir, `${stamp}.json`);
   writeFileSync(
@@ -214,7 +230,8 @@ async function main(): Promise<number> {
         // 不写 key 和完整 URL，只写可用于比较的信息
         endpoint: describeEndpoint(endpoint),
         claudeEndpoint: claude && claudeEndpoint ? describeEndpoint(claudeEndpoint) : null,
-        options: { concurrency: opts.concurrency, thinking: opts.thinking, ab: opts.ab },
+        options: { concurrency: opts.concurrency, repeat: opts.repeat, thinking: opts.thinking, ab: opts.ab },
+        perTask: aggregateRuns(results),
         summary,
         results,
       },

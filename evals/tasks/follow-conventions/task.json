@@ -1,0 +1,8 @@
+{
+  "id": "follow-conventions",
+  "title": "按项目约定实现新功能（错误体系 + 配置 schema + 中间件）",
+  "prompt": "给这个服务加上按客户端 IP 的限流。\n\n- 新增配置项 `rateLimit: { windowMs, max }`，默认关闭；开启时 `windowMs` 默认 60000、`max` 默认 60，两者都必须是正整数。\n- 规则：同一个 `req.ip` 的窗口从它在新窗口里的第一个请求开始，持续 `windowMs` 毫秒；窗口内超过 `max` 的请求被拒绝；窗口结束后重新计数。不同 IP 互不影响。\n- 被拒绝时返回 429，错误码 `RATE_LIMITED`，details 为 `{ limit, retryAfterMs }`（retryAfterMs = 窗口结束时刻 − 当前时刻），并带 `Retry-After` 响应头（单位秒，向上取整）。\n\n请严格按照项目现有的约定来实现，补上相应测试。",
+  "timeoutSec": 600,
+  "maxSteps": 45,
+  "tags": ["hard", "feature", "conventions", "multi-file"]
+}
