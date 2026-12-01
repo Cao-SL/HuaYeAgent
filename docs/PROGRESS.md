@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-12-01 · ADR 0002 自研 Agent Harness
+
+- 讨论一方 Agent（Claude Code / Codex）体验更好的原因，结论：harness 设计占大头，其他模型接入它们同样好用。
+- 决定 harness 全部自研、不嵌入 Claude Agent SDK / Codex；在语义层对齐它们的工具协议，按模型分 `anthropic-style` / `codex-style` 两套 profile。新增 [ADR 0002](adr/0002-self-built-harness.md)（已接受），ARCHITECTURE 加上链接。
+- ROADMAP：M2-03、M2-08、M3-05 补充 ADR 0002 要求；新增 M2-10 HarnessProfile、M2-11 TodoWrite、M2-12 评测集与 A/B、M3-10 apply_patch、M6-08 按需加载（共 66 个任务）。
+- 遗留：`feat/m0-foundation` 工作区里已有的 fs 工具和 `buildSystemPrompt` 与 ADR 0002 有差距（见 ADR"后果"一节），由 M2-03 / M2-08 处理。
+
 ## 2026-12-01 · 易用与美观要求
 
 - 新增产品核心目标：操作简单便捷、界面赏心悦目。

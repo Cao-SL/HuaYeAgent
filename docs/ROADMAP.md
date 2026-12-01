@@ -56,13 +56,16 @@
 | --- | --- | --- | --- | --- | --- |
 | M2-01 | agent-core：Tool 接口、注册表、AgentEvent、循环（步数上限、取消、并发只读） | F3.3 | M1-05 | M | TODO |
 | M2-02 | GuardedFs：realpath 越界检测、符号链接防逃逸 | F3.5 | M0-01 | S | TODO |
-| M2-03 | fs 工具：read / write / edit（精确替换）/ glob / grep / list | F3.3 | M2-01, M2-02 | M | TODO |
+| M2-03 | fs 工具：read / write / edit（精确替换）/ glob / grep / list；按 ADR 0002 §3 护栏：`FileReadState` 先读后改、读后外部修改检测、可操作的错误信息 | F3.3 ADR0002 | M2-01, M2-02 | M | TODO |
 | M2-04 | permissions：四模式默认表、规则语法与匹配、硬性黑名单、shell 命令拆分判定 | F3.4 | M0-01 | M | TODO |
 | M2-05 | 审批队列 + UI 审批卡片（一次/本会话/总是/拒绝+理由）；规则持久化 | F3.4 | M2-04, M1-08 | M | TODO |
 | M2-06 | 审计日志落库与查看页 | F3.4 | M2-04 | S | TODO |
 | M2-07 | 工具调用在对话中的展示（参数、结果折叠、文件 Diff 卡片） | F3.6 | M2-03, M1-09 | M | TODO |
-| M2-08 | 上下文管理：token 估算、自动压缩、AGENTS.md 项目记忆注入 | F3.11 | M2-01 | M | TODO |
+| M2-08 | 上下文管理：token 估算、自动压缩、AGENTS.md 项目记忆注入；按 ADR 0002 §4 组装：静态前缀（无日期/模式）+ 提醒注入通道 + 缓存断点 | F3.11 ADR0002 | M2-01, M1-03 | M | TODO |
 | M2-09 | 计划模式（只读 → 输出计划 → 用户批准 → 切换执行模式） | F3.10 | M2-05 | S | TODO |
+| M2-10 | HarnessProfile：`anthropic-style` / `codex-style`、工具对外名称映射与描述覆盖、按模型匹配 | ADR0002 | M2-01 | M | TODO |
+| M2-11 | TodoWrite 工具 + 消息下方任务列表 UI（单一 in_progress） | ADR0002 | M2-07 | M | TODO |
+| M2-12 | 评测集（10～20 个 fixture 任务 + 自动判定）+ 与 Claude Code 的 A/B 跑分脚本（真实 API，CI 不跑） | ADR0002 | M2-03, M2-08, M2-10 | M | TODO |
 
 ## M3 编程工作台
 
@@ -72,11 +75,12 @@
 | M3-02 | 文件树（监听变更）+ Monaco 预览编辑 + 新建/重命名/删除（走回收站） | F3.2 | M3-01 | M | TODO |
 | M3-03 | sandbox：host-restricted 执行器（cwd 锁定、环境清洗、超时、输出截断） | F3.5 | M0-01 | M | TODO |
 | M3-04 | sandbox：Docker 执行器（检测、镜像、挂载、网络开关、资源限额） | F3.5 | M3-03 | M | TODO |
-| M3-05 | shell 工具接入沙箱与权限；流式输出展示；后台进程管理 | F3.3 | M3-03, M2-04 | M | TODO |
+| M3-05 | shell 工具接入沙箱与权限；流式输出展示；后台进程管理（后台运行 + 结束时向循环注入通知，ADR 0002 §3） | F3.3 ADR0002 | M3-03, M2-04 | M | TODO |
 | M3-06 | 检查点：每轮写操作前快照、按轮回滚、Diff 对比 | F3.7 F3.6 | M2-03 | M | TODO |
 | M3-07 | 集成终端（node-pty + xterm.js） | F3.8 | M3-01 | M | TODO |
 | M3-08 | Git 面板：状态、Diff、暂存、提交、分支切换 | F3.9 | M3-02 | M | TODO |
 | M3-09 | web_fetch 工具（HTML→Markdown，受网络权限控制） | F3.15 | M2-04 | S | TODO |
+| M3-10 | codex-style 的 `apply_patch` 工具（参考 Codex CLI 实现，保留 Apache-2.0 声明），经 GuardedFs 写入 | ADR0002 | M2-10, M2-03 | M | TODO |
 
 ## M4 图片与视频
 
@@ -111,6 +115,7 @@
 | M6-05 | 自定义指令 / Skills | F3.14 | M2-01 | M | TODO |
 | M6-06 | 子 Agent | F3.13 | M2-01 | M | TODO |
 | M6-07 | 会话导出 | F2.10 | M1-07 | S | TODO |
+| M6-08 | 工具与指南按需加载：deferred 工具 + `tool_search`；PPT/媒体指南移出常驻 system（与 M6-05 一起设计） | ADR0002 | M2-10, M6-05 | M | TODO |
 
 ## 关键路径
 
