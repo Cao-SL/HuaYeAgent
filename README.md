@@ -15,10 +15,7 @@
 
 <br />
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/coding-dark.png" />
-  <img src="docs/images/coding-light.png" alt="编程工作台：Agent 读改代码、跑测试，右侧 Git 面板查看改动" width="100%" />
-</picture>
+<img src="docs/images/coding-light.png" alt="编程工作台：Agent 读改代码、跑测试，右侧 Git 面板查看改动" width="100%" />
 
 <sub>Agent 在项目里读代码、改代码、跑测试，右侧面板实时显示 Git 改动（截图为演示数据）</sub>
 
@@ -101,36 +98,27 @@
 <table>
 <tr>
 <td width="50%">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png" />
-  <img src="docs/images/chat-light.png" alt="富文本对话：表格、公式、代码高亮" />
-</picture>
+<img src="docs/images/chat-light.png" alt="富文本对话：表格、公式、代码高亮" />
 <p align="center"><sub>富文本对话：表格、公式、代码高亮一次渲染到位</sub></p>
 </td>
 <td width="50%">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/deck-dark.png" />
-  <img src="docs/images/deck-light.png" alt="PPT 生成与预览" />
-</picture>
+<img src="docs/images/deck-light.png" alt="PPT 生成与预览" />
 <p align="center"><sub>一句话生成 PPT，右侧即时预览，可导出 .pptx</sub></p>
 </td>
 </tr>
 <tr>
 <td width="50%">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/image-dark.png" />
-  <img src="docs/images/image-light.png" alt="对话中生成图片" />
-</picture>
+<img src="docs/images/image-light.png" alt="对话中生成图片" />
 <p align="center"><sub>对话里直接出图，结果自动进入媒体库</sub></p>
 </td>
 <td width="50%">
-<img src="docs/images/coding-dark.png" alt="暗色主题下的编程工作台" />
-<p align="center"><sub>暗色主题（跟随系统自动切换）</sub></p>
+<img src="docs/images/palette-light.png" alt="命令面板" />
+<p align="center"><sub>Ctrl/⌘ K 命令面板：所有操作一键直达</sub></p>
 </td>
 </tr>
 </table>
 
-> 截图会跟随你的 GitHub 主题显示亮色或暗色版本。截图中的对话为演示数据。
+> 截图中的对话为演示数据。应用同时提供亮色、暗色和跟随系统三种外观。
 
 ## 下载安装
 
