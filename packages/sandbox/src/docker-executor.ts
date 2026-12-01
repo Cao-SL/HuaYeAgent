@@ -142,7 +142,10 @@ export interface DetectDockerOptions {
   spawn?: SpawnFn;
 }
 
-/** 检测 Docker 守护进程是否可用（CLI 存在且能连上 daemon）。 */
+/**
+ * 检测 Docker 守护进程是否可用（CLI 存在、能连上 daemon，且运行 Linux 容器）。
+ * Windows 上 Docker 可切到 Windows 容器模式，此时 alpine 等 Linux 镜像无法运行，命令会静默无输出，所以视为不可用。
+ */
 export async function detectDocker(opts: DetectDockerOptions = {}): Promise<{ available: boolean; version?: string }> {
   const ac = new AbortController();
   let stdout = '';
@@ -150,7 +153,7 @@ export async function detectDocker(opts: DetectDockerOptions = {}): Promise<{ av
   try {
     for await (const ev of runProcess({
       file: opts.dockerPath ?? 'docker',
-      args: ['version', '--format', '{{.Server.Version}}'],
+      args: ['version', '--format', '{{.Server.Version}} {{.Server.Os}}'],
       spawnOptions: { env: process.env },
       timeoutMs: opts.timeoutMs ?? 5000,
       maxOutputBytes: 64 * 1024,
@@ -163,6 +166,7 @@ export async function detectDocker(opts: DetectDockerOptions = {}): Promise<{ av
   } catch {
     return { available: false };
   }
-  const version = stdout.trim();
-  return code === 0 && version ? { available: true, version } : { available: false };
+  const [version, os] = stdout.trim().split(/\s+/);
+  // 旧版 CLI 不输出 Os 时按 Linux 处理，只有明确是其它系统才拒绝
+  return code === 0 && version && (!os || os === 'linux') ? { available: true, version } : { available: false };
 }

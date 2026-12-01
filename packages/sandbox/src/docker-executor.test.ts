@@ -177,9 +177,15 @@ describe('runProcess 解码（通过注入 spawn）', () => {
 
 describe('detectDocker', () => {
   it('daemon 可用时返回版本', async () => {
-    const { spawn, calls } = fakeSpawn(() => ({ stdout: ['27.3.1\n'] }));
+    const { spawn, calls } = fakeSpawn(() => ({ stdout: ['27.3.1 linux\n'] }));
     expect(await detectDocker({ spawn })).toEqual({ available: true, version: '27.3.1' });
-    expect(calls[0]!.args).toEqual(['version', '--format', '{{.Server.Version}}']);
+    expect(calls[0]!.args).toEqual(['version', '--format', '{{.Server.Version}} {{.Server.Os}}']);
+    const old = fakeSpawn(() => ({ stdout: ['20.10.0\n'] }));
+    expect(await detectDocker({ spawn: old.spawn })).toEqual({ available: true, version: '20.10.0' });
+  });
+  it('Windows 容器模式不可用：Linux 镜像跑不起来', async () => {
+    const win = fakeSpawn(() => ({ stdout: ['27.3.1 windows\n'] }));
+    expect(await detectDocker({ spawn: win.spawn })).toEqual({ available: false });
   });
   it('CLI 不存在或 daemon 未运行时不可用', async () => {
     const enoent = fakeSpawn(() => ({ error: Object.assign(new Error('ENOENT'), { code: 'ENOENT' }) }));
