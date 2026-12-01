@@ -1,4 +1,4 @@
-import { Cpu, Image as ImageIcon, Info, Plug, Settings2, ShieldCheck, X } from 'lucide-react';
+import { BookOpen, Cpu, Image as ImageIcon, Info, Plug, Settings2, ShieldCheck, X } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 import { cn, Dialog, DialogContent, IconButton } from '@huaye/ui';
 import { modKey } from '../../lib/api';
@@ -9,12 +9,14 @@ import { McpPane } from './McpPane';
 import { MediaPane } from './MediaPane';
 import { ModelsPane } from './ModelsPane';
 import { PermissionsPane } from './PermissionsPane';
+import { SkillsPane } from './SkillsPane';
 
 const TABS: Array<{ id: SettingsTab; label: string; icon: ReactNode }> = [
   { id: 'general', label: '通用', icon: <Settings2 /> },
   { id: 'models', label: '模型服务', icon: <Cpu /> },
   { id: 'media', label: '图片与视频', icon: <ImageIcon /> },
   { id: 'permissions', label: '权限与安全', icon: <ShieldCheck /> },
+  { id: 'skills', label: '技能与指示', icon: <BookOpen /> },
   { id: 'mcp', label: 'MCP 扩展', icon: <Plug /> },
   { id: 'about', label: '关于', icon: <Info /> },
 ];
@@ -29,6 +31,8 @@ function Pane({ tab }: { tab: SettingsTab }): ReactElement {
       return <MediaPane />;
     case 'permissions':
       return <PermissionsPane />;
+    case 'skills':
+      return <SkillsPane />;
     case 'mcp':
       return <McpPane />;
     case 'about':

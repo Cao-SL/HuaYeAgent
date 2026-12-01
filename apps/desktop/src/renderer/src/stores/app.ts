@@ -10,7 +10,7 @@ import {
 import { api } from '../lib/api';
 
 export type PanelTab = 'files' | 'changes' | 'git' | 'deck' | 'media' | 'terminal';
-export type SettingsTab = 'general' | 'models' | 'media' | 'permissions' | 'mcp' | 'about';
+export type SettingsTab = 'general' | 'models' | 'media' | 'permissions' | 'skills' | 'mcp' | 'about';
 
 export interface PanelState {
   open: boolean;

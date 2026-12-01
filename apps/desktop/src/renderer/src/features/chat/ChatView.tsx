@@ -22,6 +22,7 @@ import { Composer, type ComposerHandle, type ComposerValue } from './Composer';
 import { AssistantMessage, LiveAssistant, UserMessage, WorkingIndicator, type ToolContextInfo } from './Messages';
 import { useModelOptions, type ModelChoice } from './pickers';
 import { Welcome } from './Welcome';
+import { TodoPanel, useCurrentTodos } from './TodoPanel';
 
 const EMPTY: CanonicalMessage[] = [];
 
@@ -255,6 +256,7 @@ export function ChatView(): ReactElement {
   const messages = useChat((s) => (activeId ? (s.messages[activeId] ?? EMPTY) : EMPTY));
   const run = useChat((s) => (activeId ? s.runs[activeId] : undefined));
   const composer = useRef<ComposerHandle>(null);
+  const todos = useCurrentTodos(messages, run);
   const [editingId, setEditingId] = useState<string | null>(null);
 
   // 草稿会话（尚未创建）的模型与模式
@@ -377,6 +379,7 @@ export function ChatView(): ReactElement {
         )}
       </div>
       <div className="mx-auto w-full max-w-[760px] shrink-0 px-6 pb-4">
+        {todos && <TodoPanel todos={todos} running={!!run} />}
         {composerEl}
         <div className="mt-1.5 text-center text-2xs text-tertiary">AI 可能会出错，重要操作请核对。</div>
       </div>

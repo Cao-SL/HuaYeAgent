@@ -1,6 +1,11 @@
 import type { ReactElement } from 'react';
 import {
+  BookOpen,
+  Bot,
+  FileDiff,
   FilePen,
+  ListTodo,
+  PackagePlus,
   FilePlus2,
   FileSearch,
   FileText,
@@ -52,6 +57,25 @@ const META: Record<string, ToolMeta> = {
   generate_image: { icon: <ImagePlus {...I} />, verb: ['正在生成图片', '生成图片'], target: (i) => str(i.prompt) },
   generate_video: { icon: <Video {...I} />, verb: ['正在生成视频', '生成视频'], target: (i) => str(i.prompt) },
   create_deck: { icon: <Presentation {...I} />, verb: ['正在制作演示文稿', '制作演示文稿'], target: (i) => str(i.title) },
+  apply_patch: {
+    icon: <FileDiff {...I} />,
+    verb: ['正在修改', '修改'],
+    target: (i) => {
+      const files = [...str(i.patch).matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((m) => basename(m[1]!.trim()));
+      return files.length > 2 ? `${files.slice(0, 2).join('、')} 等 ${files.length} 个文件` : files.join('、');
+    },
+  },
+  todo_write: {
+    icon: <ListTodo {...I} />,
+    verb: ['正在更新任务', '更新任务'],
+    target: (i) => {
+      const list = Array.isArray(i.todos) ? (i.todos as Array<{ status?: string }>) : [];
+      return `${list.filter((t) => t.status === 'completed').length}/${list.length} 完成`;
+    },
+  },
+  task: { icon: <Bot {...I} />, verb: ['子代理工作中', '子代理'], target: (i) => str(i.description) },
+  tool_search: { icon: <PackagePlus {...I} />, verb: ['正在加载工具', '加载工具'], target: (i) => str(i.query).replace(/^select:/, '') },
+  skill: { icon: <BookOpen {...I} />, verb: ['正在加载技能', '使用技能'], target: (i) => str(i.skill) },
   update_slide: {
     icon: <Presentation {...I} />,
     verb: ['正在修改幻灯片', '修改幻灯片'],

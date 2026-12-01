@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { Check, ChevronRight, ExternalLink, X } from 'lucide-react';
-import { CodeBlock, DiffView, Spinner, cn } from '@huaye/ui';
+import { CodeBlock, DiffView, Markdown, Spinner, cn } from '@huaye/ui';
 import type { ToolCallBlock, ToolResultBlock } from '@huaye/shared';
 import { formatDuration } from '../../lib/format';
 import { useApp } from '../../stores/app';
@@ -52,6 +52,29 @@ function Detail({ call, result, progress }: Pick<Props, 'call' | 'result' | 'pro
       break;
     case 'shell':
       body = <CodeBlock code={`$ ${str(input.command)}\n${text || progress || ''}`} lang="shell" collapseAfter={20} />;
+      break;
+    case 'apply_patch':
+      body = <CodeBlock code={str(input.patch)} lang="diff" collapseAfter={24} />;
+      break;
+    case 'task':
+      body = (
+        <div className="space-y-2">
+          <div className="rounded-md bg-subtle px-3 py-2 text-xs whitespace-pre-wrap text-secondary">{str(input.prompt)}</div>
+          {text ? (
+            <div className="rounded-md border border-border px-3 py-2 text-sm">
+              <Markdown content={text} />
+            </div>
+          ) : (
+            progress && <div className="font-mono text-xs text-tertiary">{progress}</div>
+          )}
+        </div>
+      );
+      break;
+    case 'todo_write':
+    case 'tool_search':
+    case 'skill':
+      // 这几个是 harness 内部动作，结果对用户没有阅读价值，展开只看参数
+      body = <CodeBlock code={JSON.stringify(call.input, null, 2)} lang="json" collapseAfter={12} />;
       break;
     default:
       body = (
