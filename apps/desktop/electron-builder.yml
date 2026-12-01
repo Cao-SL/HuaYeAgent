@@ -58,11 +58,14 @@ mac:
   # 公证：同时设置 APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID（或 APPLE_API_KEY 一组）后自动公证。
   # 都没有时 release 工作流传入 -c.mac.identity=- 做 ad-hoc 签名，Apple Silicon 上才能启动内测包。见 docs/RELEASE.md
   darkModeSupport: true
+  # 作用于 zip（自动更新下载的就是它）；不含空格的原因见 win.artifactName
+  artifactName: HuaYe-Agent-${version}-${arch}-mac.${ext}
   extendInfo:
     NSDocumentsFolderUsageDescription: HuaYe Agent 需要访问你打开的项目文件夹
     NSDesktopFolderUsageDescription: HuaYe Agent 需要访问你打开的项目文件夹
     NSDownloadsFolderUsageDescription: HuaYe Agent 需要访问你打开的项目文件夹
 dmg:
+  artifactName: HuaYe-Agent-${version}-${arch}.${ext}
   title: ${productName} ${version}
   window:
     width: 540
@@ -73,7 +76,9 @@ win:
   target:
     - target: nsis
       arch: [x64, arm64]
-  artifactName: ${productName}-${version}-${arch}-setup.${ext}
+  # 安装包名不能用 ${productName}：其中的空格上传到 GitHub 会变成点，而 latest.yml 与 electron-updater
+  # 都按短横线找文件，升级时会 404。scripts/check-update-manifest.mjs 在发布流程里兜底检查
+  artifactName: HuaYe-Agent-${version}-${arch}-setup.${ext}
 nsis:
   oneClick: false
   perMachine: false

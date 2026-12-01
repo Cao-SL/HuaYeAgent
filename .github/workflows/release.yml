@@ -68,6 +68,9 @@ jobs:
           else node scripts/use-github-updates.mjs "$GITHUB_REPOSITORY"; fi
           pnpm exec electron-builder $args
 
+      # latest*.yml 引用的文件名必须与实际上传的一致，否则自动更新会 404（见 M6-10）
+      - run: node scripts/check-update-manifest.mjs
+
       # 正式包也跑一遍安装包冒烟测试（--mac/--win 同时产出了 *-unpacked / .app 目录）
       - run: pnpm test:packaged
 
