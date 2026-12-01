@@ -26,7 +26,8 @@ export function checkUpdateManifests(dir) {
     const refs = manifestRefs(readFileSync(join(dir, name), 'utf8'));
     if (refs.length === 0) problems.push(`${name}：没有找到任何 url / path`);
     for (const ref of refs) {
-      if (/\s/.test(ref)) problems.push(`${name}：「${ref}」含空格，上传 GitHub 后文件名会变，自动更新会 404`);
+      if (/\s/.test(ref))
+        problems.push(`${name}：「${ref}」含空格，上传 GitHub 后文件名会变，自动更新会 404`);
       if (!existsSync(join(dir, ref))) problems.push(`${name}：引用的「${ref}」不在产物目录里`);
     }
   }

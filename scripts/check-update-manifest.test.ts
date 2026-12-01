@@ -28,7 +28,10 @@ describe('check-update-manifest', () => {
 
   it('extracts url / path refs, de-duplicated and unquoted', () => {
     expect(manifestRefs(yml('HuaYe-Agent-0.1.1-setup.exe'))).toEqual(['HuaYe-Agent-0.1.1-setup.exe']);
-    expect(manifestRefs(`files:\n  - url: 'a b.zip'\n  - url: "c.zip"\npath: a b.zip\n`)).toEqual(['a b.zip', 'c.zip']);
+    expect(manifestRefs(`files:\n  - url: 'a b.zip'\n  - url: "c.zip"\npath: a b.zip\n`)).toEqual([
+      'a b.zip',
+      'c.zip',
+    ]);
   });
 
   it('passes when every referenced file exists and has no spaces', () => {
@@ -51,11 +54,17 @@ describe('check-update-manifest', () => {
     const problems = checkUpdateManifests(d);
     expect(problems).toHaveLength(2);
     expect(problems.join('\n')).toMatch(/latest\.yml：「HuaYe Agent-0\.1\.0-setup\.exe」含空格/);
-    expect(problems.join('\n')).toMatch(/latest-mac\.yml：引用的「HuaYe-Agent-0\.1\.0-mac\.zip」不在产物目录里/);
+    expect(problems.join('\n')).toMatch(
+      /latest-mac\.yml：引用的「HuaYe-Agent-0\.1\.0-mac\.zip」不在产物目录里/,
+    );
   });
 
   it('fails when there is no manifest at all', () => {
-    expect(checkUpdateManifests(setup({ 'a.exe': '' }))).toEqual([expect.stringMatching(/没有 latest\*\.yml/)]);
-    expect(checkUpdateManifests(join(tmpdir(), 'huaye-no-such-dir-xyz'))).toEqual([expect.stringMatching(/不存在/)]);
+    expect(checkUpdateManifests(setup({ 'a.exe': '' }))).toEqual([
+      expect.stringMatching(/没有 latest\*\.yml/),
+    ]);
+    expect(checkUpdateManifests(join(tmpdir(), 'huaye-no-such-dir-xyz'))).toEqual([
+      expect.stringMatching(/不存在/),
+    ]);
   });
 });
