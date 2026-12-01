@@ -37,6 +37,10 @@
     "@huaye/media": "workspace:*",
     "@huaye/pptx": "workspace:*",
     "@huaye/storage": "workspace:*",
-    "@huaye/ui": "workspace:*"
+    "@huaye/ui": "workspace:*",
+    "zod": "^4.1.0",
+    "@modelcontextprotocol/sdk": "^1.20.0",
+    "@xterm/xterm": "^5.5.0",
+    "@xterm/addon-fit": "^0.10.0"
   }
 }

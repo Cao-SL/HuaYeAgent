@@ -46,6 +46,8 @@ export interface ToolResultBlock {
   name: string;
   content: Array<TextBlock | ImageBlock>;
   isError?: boolean;
+  /** 只给 UI 展示、不发给模型的产物（生成的图片/视频、PPT 等） */
+  display?: Array<MediaOutputBlock | DeckBlock>;
 }
 export interface MediaOutputBlock {
   type: 'media_output';

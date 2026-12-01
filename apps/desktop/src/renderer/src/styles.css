@@ -1,0 +1,107 @@
+@import 'tailwindcss';
+@import '@huaye/ui/theme.css';
+@import 'katex/dist/katex.min.css';
+
+@source '../../../../../packages/ui/src';
+@source '../../../../../packages/pptx/src/react';
+
+/*
+ * 窗口材质：Windows Mica / macOS vibrancy 要求页面根节点透明，
+ * 侧栏用半透明 --bg-sidebar 透出系统材质，内容区用实色 --bg-app。
+ */
+html.has-material,
+html.has-material body {
+  background-color: transparent;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-size: 13px;
+  user-select: none;
+}
+
+/* 可选择的内容区（消息、代码、编辑器）恢复文本选择 */
+.selectable,
+.selectable * {
+  user-select: text;
+}
+
+.drag {
+  -webkit-app-region: drag;
+}
+.no-drag,
+.drag button,
+.drag input,
+.drag [role='button'],
+.drag a {
+  -webkit-app-region: no-drag;
+}
+
+/* 消息出现动效：淡入 + 4px 上移（DESIGN 3.6） */
+@keyframes msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.msg-in {
+  animation: msg-in var(--duration-normal) var(--ease-standard-curve);
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.pulse-dot {
+  animation: pulse-dot 1.2s ease-in-out infinite;
+}
+
+/* 流式输出末尾的光标 */
+@keyframes caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+.stream-caret::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: caret-blink 1s steps(1) infinite;
+}
+
+/* 文本渐隐：思考过程预览 */
+.fade-bottom {
+  mask-image: linear-gradient(to bottom, black 60%, transparent);
+}
+
+/* 毛玻璃浮层 */
+.glass {
+  background-color: color-mix(in srgb, var(--bg-surface) 78%, transparent);
+  backdrop-filter: blur(24px) saturate(180%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-in,
+  .pulse-dot,
+  .stream-caret::after {
+    animation: none;
+  }
+}

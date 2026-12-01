@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest';
+import { BUILTIN_MODELS, findModelSpec, getModelInfo, mergeModelInfo } from './registry';
+
+describe('模型注册表', () => {
+  it('覆盖要求的常见模型', () => {
+    const ids = new Set(BUILTIN_MODELS.map((m) => m.id));
+    for (const id of [
+      'claude-opus-5-5',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
+      'claude-fable-5-2',
+      'claude-opus-4-8',
+      'claude-sonnet-4-6',
+      'gpt-5',
+      'gpt-4.1',
+      'gpt-4o',
+      'o3',
+      'o4-mini',
+      'gemini-2.5-pro',
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-image',
+      'gemini-3-pro-preview',
+    ]) {
+      expect(ids.has(id), id).toBe(true);
+    }
+  });
+
+  it('精确匹配', () => {
+    expect(getModelInfo('anthropic', 'claude-opus-5-5', 'p1')).toEqual({
+      id: 'claude-opus-5-5',
+      providerId: 'p1',
+      displayName: 'Claude Opus 5.5',
+      contextWindow: 1_000_000,
+      maxOutputTokens: 128_000,
+      capabilities: { vision: true, tools: true, thinking: true },
+      pricing: { input: 4, output: 20 },
+    });
+    expect(getModelInfo('gemini', 'gemini-2.5-flash-image').capabilities).toEqual({ vision: true, tools: false, thinking: false, imageOutput: true });
+  });
+
+  it('前缀推断：日期后缀、中转前缀、最长前缀优先', () => {
+    expect(getModelInfo('anthropic', 'claude-sonnet-4-5-20250929').contextWindow).toBe(200_000);
+    expect(findModelSpec('anthropic', 'claude-sonnet-4-5-20250929')?.thinkingStyle).toBe('budget');
+    expect(getModelInfo('openai', 'openai/gpt-4o-mini-2024-07-18').maxOutputTokens).toBe(16_384);
+    expect(getModelInfo('openai', 'gpt-5.1').contextWindow).toBe(400_000);
+    expect(getModelInfo('gemini', 'models/gemini-2.5-flash-preview-09-2025').contextWindow).toBe(1_048_576);
+    expect(getModelInfo('gemini', 'gemini-2.5-flash-image-preview').capabilities.imageOutput).toBe(true);
+  });
+
+  it('未知版本按命名规律推断，不误继承短前缀', () => {
+    // claude-opus-4-9 不应继承 claude-opus-4（旧模型、budget 风格）
+    expect(findModelSpec('anthropic', 'claude-opus-4-9')).toMatchObject({ contextWindow: 1_000_000, thinkingStyle: 'adaptive' });
+    expect(findModelSpec('anthropic', 'claude-sonnet-6')).toMatchObject({ thinkingStyle: 'adaptive' });
+    expect(findModelSpec('openai', 'o5-mini')).toMatchObject({ reasoning: true });
+    expect(findModelSpec('openai', 'deepseek-reasoner')?.capabilities.thinking).toBe(true);
+    expect(getModelInfo('gemini', 'gemini-3.5-ultra').capabilities.thinking).toBe(true);
+  });
+
+  it('完全未知的模型兜底', () => {
+    expect(getModelInfo('openai', 'my-local-llama')).toEqual({
+      id: 'my-local-llama',
+      providerId: '',
+      displayName: 'my-local-llama',
+      contextWindow: 128_000,
+      maxOutputTokens: 8_192,
+      capabilities: { vision: false, tools: true, thinking: false },
+    });
+  });
+
+  it('mergeModelInfo 以服务端数据为准', () => {
+    expect(mergeModelInfo('gemini', 'g', { id: 'gemini-2.5-pro', contextWindow: 2_000_000, capabilities: { thinking: false } })).toMatchObject({
+      contextWindow: 2_000_000,
+      maxOutputTokens: 65_536,
+      capabilities: { vision: true, tools: true, thinking: false },
+    });
+  });
+});

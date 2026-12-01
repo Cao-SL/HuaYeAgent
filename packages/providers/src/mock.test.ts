@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'vitest';
+import { createProvider } from './factory';
+import { splitWords } from './mock';
+import { collect, config, msg, textOf, toolCalls } from './testing/fake-fetch';
+
+const fast = createProvider(config('mock', { baseURL: 'mock://fast', apiKey: '' }));
+const signal = (): AbortSignal => new AbortController().signal;
+
+describe('mock 适配器', () => {
+  it('演示回复：复述问题，含标题、列表、代码块、表格、公式', async () => {
+    const events = await collect(fast.stream({ model: 'mock-fast', messages: [msg('user', '解释一下相对论')] }, signal()));
+    const text = textOf(events);
+    expect(text).toContain('解释一下相对论');
+    expect(text).toMatch(/^## /m);
+    expect(text).toMatch(/^- /m);
+    expect(text).toContain('```ts');
+    expect(text).toMatch(/^\| .* \|$/m);
+    expect(text).toContain('$E=mc^2$');
+    expect(events.filter((e) => e.type === 'text_delta').length).toBeGreaterThan(10);
+    expect(events.at(-2)?.type).toBe('usage');
+    expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'end' });
+  });
+
+  it('确定性：同样输入得到同样输出', async () => {
+    const req = { model: 'mock-fast', messages: [msg('user', 'hello')] };
+    expect(textOf(await collect(fast.stream(req, signal())))).toBe(textOf(await collect(fast.stream(req, signal()))));
+  });
+
+  it('/tool <name> <json> 产出工具调用（参数分片）', async () => {
+    const events = await collect(fast.stream({ model: 'mock-fast', messages: [msg('user', '请帮我 /tool read_file {"path": "a.txt"}')] }, signal()));
+    expect(toolCalls(events)).toEqual([{ id: 'call_mock_1', name: 'read_file', args: '{"path":"a.txt"}', ended: true }]);
+    expect(events.filter((e) => e.type === 'tool_call_delta')).toHaveLength(2);
+    expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'tool_use' });
+  });
+
+  it('最后一条是 tool 消息：回复工具结果摘要', async () => {
+    const events = await collect(
+      fast.stream(
+        {
+          model: 'mock-fast',
+          messages: [
+            msg('user', '/tool ls {}'),
+            msg('assistant', [{ type: 'tool_call', id: 'c1', name: 'ls', input: {} }]),
+            msg('tool', [{ type: 'tool_result', callId: 'c1', name: 'ls', content: [{ type: 'text', text: 'a.txt\nb.txt' }] }]),
+          ],
+        },
+        signal(),
+      ),
+    );
+    expect(textOf(events)).toBe('工具结果：a.txt b.txt');
+    expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'end' });
+  });
+
+  it('开启 thinking 时先产出思考', async () => {
+    const events = await collect(fast.stream({ model: 'mock-thinking', thinking: { enabled: true }, messages: [msg('user', '想想')] }, signal()));
+    expect(events[0]?.type).toBe('thinking_delta');
+    expect(textOf(events, 'thinking_delta')).toContain('想想');
+  });
+
+  it('默认带逐词延迟，取消时产出 cancelled', async () => {
+    const slow = createProvider(config('mock'));
+    const ac = new AbortController();
+    const started = Date.now();
+    const iter = slow.stream({ model: 'mock-fast', messages: [msg('user', 'hi')] }, ac.signal);
+    const events = [];
+    for await (const ev of iter) {
+      events.push(ev);
+      if (events.length === 3) ac.abort();
+    }
+    expect(Date.now() - started).toBeGreaterThanOrEqual(30);
+    expect(events.at(-1)).toEqual({ type: 'error', error: { kind: 'cancelled', message: '请求已取消', retryable: false } });
+  });
+
+  it('listModels 返回两个模型', async () => {
+    const models = await fast.listModels();
+    expect(models.map((m) => m.id)).toEqual(['mock-fast', 'mock-thinking']);
+    expect(models[0]?.providerId).toBe('mock-test');
+  });
+
+  it('splitWords 切分中英文', () => {
+    expect(splitWords('hello world')).toEqual(['hello', ' ', 'world']);
+    expect(splitWords('这是一个比较长的中文句子')).toEqual(['这是一个', '比较长的', '中文句子']);
+  });
+});

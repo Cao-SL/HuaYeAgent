@@ -10,7 +10,9 @@
     "turndown": "^7.2.5",
     "@huaye/shared": "workspace:*",
     "@huaye/pptx": "workspace:*",
-    "@huaye/media": "workspace:*"
+    "@huaye/media": "workspace:*",
+    "zod": "^4",
+    "@huaye/agent-core": "workspace:*"
   },
   "devDependencies": {
     "@types/turndown": "^5.0.6"

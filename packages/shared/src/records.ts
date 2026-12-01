@@ -1,0 +1,148 @@
+import type { ModelInfo, Protocol } from './models';
+import type { PermissionMode, Verdict } from './permissions';
+import type { SandboxLevel } from './runtime';
+
+/** 发往渲染进程的服务商信息：不含明文 key。 */
+export interface ProviderRecord {
+  id: string;
+  name: string;
+  protocol: Protocol;
+  baseURL?: string;
+  openaiApi?: 'chat' | 'responses';
+  extraHeaders?: Record<string, string>;
+  enabled: boolean;
+  hasKey: boolean;
+  /** key 末 4 位，便于辨认 */
+  keyHint?: string;
+  sort: number;
+  createdAt: number;
+}
+
+export interface ModelRecord extends ModelInfo {
+  enabled: boolean;
+  sort: number;
+}
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  path: string;
+  mode: PermissionMode;
+  sandbox: SandboxLevel;
+  network: boolean;
+  providerId?: string;
+  model?: string;
+  createdAt: number;
+  lastOpenedAt: number;
+}
+
+export interface ConversationRecord {
+  id: string;
+  title: string;
+  projectId?: string;
+  providerId?: string;
+  model?: string;
+  mode: PermissionMode;
+  systemPrompt?: string;
+  pinned: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DeckRecord {
+  id: string;
+  conversationId?: string;
+  title: string;
+  /** Deck DSL JSON（@huaye/pptx 定义） */
+  deck: unknown;
+  version: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AuditEntry {
+  id: number;
+  ts: number;
+  conversationId?: string;
+  runId?: string;
+  tool: string;
+  kind: string;
+  summary: string;
+  verdict: Verdict;
+  reason: string;
+  outcome?: 'ok' | 'error' | 'denied' | 'cancelled';
+  detail?: unknown;
+}
+
+export interface CheckpointFile {
+  /** 绝对路径 */
+  path: string;
+  /** 修改前内容的 blob 哈希；null 表示修改前文件不存在 */
+  blob: string | null;
+}
+
+export interface CheckpointRecord {
+  id: string;
+  conversationId: string;
+  runId: string;
+  messageId?: string;
+  projectRoot: string;
+  files: CheckpointFile[];
+  createdAt: number;
+}
+
+export interface McpServerRecord {
+  id: string;
+  name: string;
+  transport: 'stdio' | 'http';
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  enabled: boolean;
+  createdAt: number;
+}
+
+export type ThemeSetting = 'system' | 'light' | 'dark';
+export type AccentSetting = 'indigo' | 'blue' | 'teal' | 'green' | 'orange' | 'rose';
+
+export interface AppSettings {
+  theme: ThemeSetting;
+  accent: AccentSetting;
+  language: 'zh-CN' | 'en-US';
+  defaultProviderId?: string;
+  defaultModel?: string;
+  defaultMode: PermissionMode;
+  /** 生成标题使用的模型（为空则用当前模型） */
+  titleModel?: string;
+  imageProviderId?: string;
+  imageModel?: string;
+  videoProviderId?: string;
+  videoModel?: string;
+  sendOnEnter: boolean;
+  onboarded: boolean;
+  thinkingEnabled: boolean;
+  /** 网页搜索服务（M6） */
+  searchProvider?: 'none' | 'tavily' | 'brave' | 'bing';
+  searchApiKeySet?: boolean;
+  notifications: boolean;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  theme: 'system',
+  accent: 'indigo',
+  language: 'zh-CN',
+  defaultMode: 'auto',
+  sendOnEnter: true,
+  onboarded: false,
+  thinkingEnabled: false,
+  searchProvider: 'none',
+  notifications: true,
+};
+
+export interface UsageSummary {
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  messages: number;
+}

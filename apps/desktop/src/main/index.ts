@@ -1,0 +1,245 @@
+import { createReadStream, mkdirSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { app, BrowserWindow, Menu, Notification, protocol, safeStorage } from 'electron';
+import { Store, type SecretCodec } from '@huaye/storage';
+import { detectDocker, detectShell } from '@huaye/sandbox';
+import type { EventName, HuayeEvents } from '../shared/api';
+import { AgentService } from './agent-service';
+import { AssetStore } from './assets';
+import { CheckpointManager } from './checkpoints';
+import { watchProject } from './files';
+import { registerIpc } from './ipc';
+import { McpService } from './mcp-service';
+import { MediaService } from './media-service';
+import { ProviderService } from './provider-service';
+import { TerminalService } from './terminal-service';
+import { WebService } from './web-service';
+import { createMainWindow } from './window';
+
+// 允许测试 / 便携模式指定数据目录，避免污染真实用户数据
+if (process.env.HUAYE_DATA_DIR) app.setPath('userData', process.env.HUAYE_DATA_DIR);
+app.setAppUserModelId('com.huaye.agent');
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'huaye-asset', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, bypassCSP: false } },
+]);
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+}
+
+let win: BrowserWindow | null = null;
+
+/** API Key 用系统钥匙串（DPAPI / Keychain / libsecret）加密后再落库 */
+const codec: SecretCodec = {
+  encrypt(plain) {
+    if (safeStorage.isEncryptionAvailable()) return 'ss:' + safeStorage.encryptString(plain).toString('base64');
+    return 'b64:' + Buffer.from(plain, 'utf8').toString('base64');
+  },
+  decrypt(cipher) {
+    if (cipher.startsWith('ss:')) return safeStorage.decryptString(Buffer.from(cipher.slice(3), 'base64'));
+    if (cipher.startsWith('b64:')) return Buffer.from(cipher.slice(4), 'base64').toString('utf8');
+    return cipher;
+  },
+};
+
+function send<E extends EventName>(event: E, payload: HuayeEvents[E]): void {
+  if (win && !win.isDestroyed()) win.webContents.send(event, payload);
+}
+
+function notify(title: string, body: string): void {
+  // 窗口在前台时不打扰
+  if (win?.isFocused()) return;
+  if (Notification.isSupported()) {
+    const n = new Notification({ title, body });
+    n.on('click', () => {
+      win?.show();
+      win?.focus();
+    });
+    n.show();
+  }
+}
+
+function parseRange(header: string | null, size: number): { start: number; end: number } | null {
+  const m = header ? /bytes=(\d*)-(\d*)/.exec(header) : null;
+  if (!m) return null;
+  let start = m[1] ? Number(m[1]) : NaN;
+  let end = m[2] ? Number(m[2]) : NaN;
+  if (Number.isNaN(start)) {
+    start = Math.max(0, size - (Number.isNaN(end) ? 0 : end));
+    end = size - 1;
+  } else if (Number.isNaN(end) || end >= size) end = size - 1;
+  if (start > end || start >= size) return null;
+  return { start, end };
+}
+
+async function bootstrap(): Promise<void> {
+  const dataDir = app.getPath('userData');
+  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(join(dataDir, 'workspace'), { recursive: true });
+
+  const store = new Store(join(dataDir, 'huaye.db'), codec);
+  const assets = new AssetStore(dataDir, store);
+  const checkpoints = new CheckpointManager(dataDir, store);
+  const providers = new ProviderService(store);
+  const media = new MediaService(store);
+  const web = new WebService(store);
+  const mcp = new McpService(store, (s) => send('mcp:status', s));
+  const terminal = new TerminalService(
+    (id, data) => send('terminal:data', { id, data }),
+    (id, code) => send('terminal:exit', { id, code }),
+  );
+  const agent = new AgentService({
+    store,
+    providers,
+    assets,
+    checkpoints,
+    media,
+    web,
+    dataDir,
+    broadcast: (e) => send('agent:event', e),
+    conversationUpdated: (c) => send('conversation:updated', c),
+    notify,
+    extraTools: () => mcp.tools(),
+  });
+
+  // E2E / 演示：自动准备一个本地模拟模型服务
+  if (process.env.HUAYE_MOCK === '1' && !store.listProviders().some((p) => p.protocol === 'mock')) {
+    const p = store.upsertProvider({ name: '演示模型', protocol: 'mock', apiKey: '', enabled: true });
+    await providers.test(p.id);
+    const first = store.listModels(p.id)[0];
+    store.updateSettings({ defaultProviderId: p.id, defaultModel: first?.id, onboarded: true });
+  }
+
+  protocol.handle('huaye-asset', async (req) => {
+    const url = new URL(req.url);
+    const id = decodeURIComponent(url.pathname.replace(/^\//, ''));
+    const asset = store.getAsset(id);
+    if (!asset) return new Response('not found', { status: 404 });
+    const file = assets.absPath(asset);
+    let size: number;
+    try {
+      size = (await stat(file)).size;
+    } catch {
+      return new Response('not found', { status: 404 });
+    }
+    const headers: Record<string, string> = {
+      'content-type': asset.mimeType,
+      'accept-ranges': 'bytes',
+      'cache-control': 'private, max-age=31536000, immutable',
+    };
+    // 视频拖动进度依赖 Range 请求
+    const range = parseRange(req.headers.get('range'), size);
+    if (range) {
+      const body = Readable.toWeb(createReadStream(file, { start: range.start, end: range.end })) as ReadableStream;
+      return new Response(body, {
+        status: 206,
+        headers: { ...headers, 'content-range': `bytes ${range.start}-${range.end}/${size}`, 'content-length': String(range.end - range.start + 1) },
+      });
+    }
+    const body = Readable.toWeb(createReadStream(file)) as ReadableStream;
+    return new Response(body, { status: 200, headers: { ...headers, 'content-length': String(size) } });
+  });
+
+  // 文件监听：只监听已打开的项目
+  const watchers = new Map<string, () => void>();
+  const syncWatchers = () => {
+    const projects = store.listProjects();
+    const ids = new Set(projects.map((p) => p.id));
+    for (const [pid, stop] of watchers) {
+      if (!ids.has(pid)) {
+        stop();
+        watchers.delete(pid);
+      }
+    }
+    for (const p of projects) {
+      if (watchers.has(p.id)) continue;
+      try {
+        watchers.set(p.id, watchProject(p.path, (paths) => send('files:changed', { projectId: p.id, paths })));
+      } catch {
+        // 目录不存在或无权限时跳过，UI 会在打开时提示
+      }
+    }
+  };
+
+  const shellInfo = detectShell();
+  let dockerAvailable = false;
+  void detectDocker().then((r) => {
+    dockerAvailable = r.available;
+  });
+  registerIpc({
+    store,
+    providers,
+    agent,
+    assets,
+    checkpoints,
+    media,
+    mcp,
+    terminal,
+    dataDir,
+    getWindow: () => win,
+    systemInfo: () => ({
+      platform: process.platform,
+      version: app.getVersion(),
+      dataDir,
+      dockerAvailable,
+      shell: shellInfo.kind,
+    }),
+    onProjectsChanged: syncWatchers,
+  });
+
+  if (process.platform === 'darwin') {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]),
+    );
+  } else {
+    Menu.setApplicationMenu(null);
+  }
+
+  const open = () => {
+    win = createMainWindow(store);
+    const pushState = () => send('window:state', { maximized: !!win?.isMaximized(), focused: !!win?.isFocused() });
+    win.on('maximize', pushState);
+    win.on('unmaximize', pushState);
+    win.on('focus', pushState);
+    win.on('blur', pushState);
+    win.webContents.on('before-input-event', (e, input) => {
+      // 没有菜单栏时保留开发者工具与重载快捷键
+      if (input.type !== 'keyDown') return;
+      if (input.key === 'F12' || (input.control && input.shift && input.key.toLowerCase() === 'i')) {
+        win?.webContents.toggleDevTools();
+        e.preventDefault();
+      }
+    });
+    win.on('closed', () => {
+      win = null;
+    });
+  };
+  open();
+  syncWatchers();
+  void mcp.startAll();
+
+  app.on('second-instance', () => {
+    if (!win) return open();
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+  app.on('activate', () => {
+    if (!BrowserWindow.getAllWindows().length) open();
+  });
+  app.on('before-quit', () => {
+    agent.stopAll();
+    terminal.killAll();
+    void mcp.stopAll();
+    for (const stop of watchers.values()) stop();
+    store.close();
+  });
+}
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+
+void app.whenReady().then(bootstrap);

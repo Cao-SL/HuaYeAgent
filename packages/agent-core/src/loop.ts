@@ -1,0 +1,406 @@
+import {
+  newId,
+  type ActionDescriptor,
+  type AgentEvent,
+  type ApprovalRequest,
+  type ApprovalResponse,
+  type CanonicalMessage,
+  type ContentBlock,
+  type Decision,
+  type ModelProvider,
+  type PermissionChecker,
+  type PermissionContext,
+  type StopReason,
+  type ToolCallBlock,
+  type ToolResultBlock,
+  type Usage,
+} from '@huaye/shared';
+import type { Tool, ToolContext, ToolDescribeContext, ToolOutput, ToolRegistry } from './tool';
+
+export interface AgentDeps<S> {
+  provider: ModelProvider;
+  tools: ToolRegistry<S>;
+  permissions: PermissionChecker;
+  /** 每次判定前取最新上下文（审批中新增的会话规则需要立即生效） */
+  permissionContext(): PermissionContext;
+  /** 向用户请求审批；必须响应 signal 取消 */
+  requestApproval(req: ApprovalRequest, signal: AbortSignal): Promise<ApprovalResponse>;
+  /** 为某次工具调用构造执行上下文 */
+  toolContext(call: ToolCallBlock, signal: AbortSignal, progress: (t: string) => void): ToolContext<S>;
+  describeContext(): ToolDescribeContext;
+  /** 发给 provider 前把 asset 引用解析为 base64 */
+  resolveMedia?(messages: CanonicalMessage[]): Promise<CanonicalMessage[]>;
+  /** 模型直接输出的图片（如 Gemini 出图），保存并返回 assetId */
+  saveImageOutput?(mimeType: string, base64: string): Promise<string>;
+  /** 审计：返回记录 ID，执行结束后回填结果 */
+  audit?(action: ActionDescriptor, decision: Decision, call: ToolCallBlock): number | undefined;
+  auditOutcome?(id: number, outcome: 'ok' | 'error' | 'denied' | 'cancelled'): void;
+  emit(e: AgentEvent): void;
+}
+
+export interface AgentRunParams {
+  runId?: string;
+  conversationId: string;
+  model: string;
+  system?: string;
+  /** 已包含本轮用户消息的历史 */
+  history: CanonicalMessage[];
+  maxSteps?: number;
+  maxTokens?: number;
+  temperature?: number;
+  thinking?: { enabled: boolean; budgetTokens?: number };
+  /** 仅在请求前对历史做变换（如上下文压缩）；不影响返回的消息 */
+  prepareHistory?(history: CanonicalMessage[], signal: AbortSignal): Promise<CanonicalMessage[]>;
+  /** 为 false 时不发送工具（纯聊天模型） */
+  toolsEnabled?: boolean;
+  signal: AbortSignal;
+}
+
+export interface AgentRunResult {
+  runId: string;
+  /** 本轮新增的消息（assistant 与 tool），调用方负责落库 */
+  messages: CanonicalMessage[];
+  reason: 'done' | 'cancelled' | 'error' | 'max_steps';
+  error?: string;
+  usage: Usage;
+}
+
+interface PendingCall {
+  id: string;
+  name: string;
+  args: string;
+  signature?: string;
+}
+
+const DEFAULT_TOOL_TIMEOUT = 120_000;
+
+function parseArgs(raw: string): unknown {
+  if (!raw.trim()) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return { __invalid_json__: raw };
+  }
+}
+
+function cancelledError(): Error {
+  const e = new Error('cancelled');
+  e.name = 'AbortError';
+  return e;
+}
+
+/** 对一次模型响应流做聚合，产出 assistant 消息。 */
+async function streamAssistant<S>(
+  deps: AgentDeps<S>,
+  params: AgentRunParams,
+  runId: string,
+  requestMessages: CanonicalMessage[],
+  usage: Usage,
+): Promise<{ message: CanonicalMessage; stopReason: StopReason; error?: string }> {
+  const messageId = newId('msg');
+  deps.emit({ type: 'message_start', runId, messageId, model: params.model });
+
+  const content: ContentBlock[] = [];
+  const calls = new Map<string, PendingCall>();
+  const callOrder: string[] = [];
+  let stopReason: StopReason = 'end';
+  let error: string | undefined;
+
+  const lastBlock = () => content[content.length - 1];
+  const appendText = (text: string) => {
+    const b = lastBlock();
+    if (b?.type === 'text') b.text += text;
+    else content.push({ type: 'text', text });
+  };
+  const appendThinking = (text: string) => {
+    const b = lastBlock();
+    if (b?.type === 'thinking' && !b.signature && !b.redacted) b.text += text;
+    else content.push({ type: 'thinking', text });
+  };
+
+  const tools = params.toolsEnabled === false ? undefined : deps.tools.specs();
+  const stream = deps.provider.stream(
+    {
+      model: params.model,
+      system: params.system,
+      messages: requestMessages,
+      tools: tools && tools.length ? tools : undefined,
+      maxTokens: params.maxTokens,
+      temperature: params.temperature,
+      thinking: params.thinking,
+    },
+    params.signal,
+  );
+
+  for await (const ev of stream) {
+    switch (ev.type) {
+      case 'text_delta':
+        appendText(ev.text);
+        deps.emit({ type: 'text_delta', runId, messageId, text: ev.text });
+        break;
+      case 'thinking_delta':
+        appendThinking(ev.text);
+        deps.emit({ type: 'thinking_delta', runId, messageId, text: ev.text });
+        break;
+      case 'thinking_signature': {
+        const b = lastBlock();
+        if (b?.type === 'thinking') b.signature = ev.signature;
+        else content.push({ type: 'thinking', text: '', signature: ev.signature });
+        break;
+      }
+      case 'redacted_thinking':
+        content.push({ type: 'thinking', text: '', redacted: ev.data });
+        break;
+      case 'tool_call_start':
+        calls.set(ev.id, { id: ev.id, name: ev.name, args: '', signature: ev.signature });
+        callOrder.push(ev.id);
+        break;
+      case 'tool_call_delta': {
+        const c = calls.get(ev.id);
+        if (c) c.args += ev.argsJson;
+        break;
+      }
+      case 'tool_call_end':
+        break;
+      case 'image_output':
+        if (deps.saveImageOutput) {
+          const assetId = await deps.saveImageOutput(ev.mimeType, ev.data);
+          // 模型直出的图片以工具结果之外的形式展示：作为 media_output 附在 assistant 消息中
+          content.push({ type: 'media_output', kind: 'image', assetId, mimeType: ev.mimeType });
+        }
+        break;
+      case 'usage':
+        usage.inputTokens += ev.usage.inputTokens;
+        usage.outputTokens += ev.usage.outputTokens;
+        usage.cacheReadTokens = (usage.cacheReadTokens ?? 0) + (ev.usage.cacheReadTokens ?? 0);
+        usage.cacheWriteTokens = (usage.cacheWriteTokens ?? 0) + (ev.usage.cacheWriteTokens ?? 0);
+        deps.emit({ type: 'usage', runId, usage: ev.usage });
+        break;
+      case 'done':
+        stopReason = ev.stopReason;
+        break;
+      case 'error':
+        stopReason = ev.error.kind === 'cancelled' ? 'cancelled' : 'error';
+        if (ev.error.kind !== 'cancelled') error = ev.error.message;
+        break;
+    }
+  }
+
+  for (const id of callOrder) {
+    const c = calls.get(id)!;
+    const block: ToolCallBlock = { type: 'tool_call', id: c.id, name: c.name, input: parseArgs(c.args) };
+    if (c.signature) block.signature = c.signature;
+    content.push(block);
+  }
+  // 有工具调用但 provider 报告的 stopReason 不是 tool_use（部分兼容服务如此），以实际内容为准
+  if (callOrder.length && stopReason === 'end') stopReason = 'tool_use';
+
+  const message: CanonicalMessage = {
+    id: messageId,
+    role: 'assistant',
+    content,
+    createdAt: Date.now(),
+    meta: { model: params.model, providerId: deps.provider.config.id, stopReason, ...(error ? { error } : {}) },
+  };
+  return { message, stopReason, error };
+}
+
+async function withTimeout<T>(p: Promise<T>, ms: number, signal: AbortSignal): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      p,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`工具执行超时（${Math.round(ms / 1000)} 秒）`)), ms);
+      }),
+      new Promise<T>((_, reject) => {
+        onAbort = () => reject(cancelledError());
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (onAbort) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+function formatZodError(issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>): string {
+  return issues.map((i) => `${i.path.map(String).join('.') || '(root)'}: ${i.message}`).join('; ');
+}
+
+/** 执行单个工具调用（含参数校验、权限判定、审批、执行、审计）。 */
+async function runToolCall<S>(
+  deps: AgentDeps<S>,
+  params: AgentRunParams,
+  runId: string,
+  call: ToolCallBlock,
+): Promise<ToolResultBlock> {
+  const started = Date.now();
+  const result = (out: ToolOutput): ToolResultBlock => {
+    const r: ToolResultBlock = { type: 'tool_result', callId: call.id, name: call.name, content: out.content };
+    if (out.isError) r.isError = true;
+    if (out.display?.length) r.display = out.display;
+    deps.emit({ type: 'tool_result', runId, result: r, durationMs: Date.now() - started });
+    return r;
+  };
+  const fail = (text: string) => result({ content: [{ type: 'text', text }], isError: true });
+
+  const tool = deps.tools.get(call.name) as Tool<unknown, S> | undefined;
+  if (!tool) return fail(`未知工具：${call.name}`);
+
+  const raw = call.input as Record<string, unknown> | undefined;
+  if (raw && typeof raw === 'object' && '__invalid_json__' in raw) {
+    return fail(`工具参数不是合法 JSON：${String(raw.__invalid_json__).slice(0, 200)}`);
+  }
+  const parsed = tool.inputSchema.safeParse(call.input ?? {});
+  if (!parsed.success) return fail(`参数校验失败：${formatZodError(parsed.error.issues)}`);
+  const input = parsed.data;
+
+  let action: ActionDescriptor;
+  try {
+    action = tool.describe(input, deps.describeContext());
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : String(e));
+  }
+
+  const decision = deps.permissions.check(action, deps.permissionContext());
+  const auditId = deps.audit?.(action, decision, call);
+
+  if (decision.verdict === 'deny') {
+    if (auditId !== undefined) deps.auditOutcome?.(auditId, 'denied');
+    return fail(`操作被权限策略拒绝：${decision.reason}`);
+  }
+
+  if (decision.verdict === 'ask') {
+    const request: ApprovalRequest = {
+      id: newId('apr'),
+      runId,
+      conversationId: params.conversationId,
+      callId: call.id,
+      action,
+      reason: decision.reason,
+    };
+    deps.emit({ type: 'approval_request', runId, request });
+    let resp: ApprovalResponse;
+    try {
+      resp = await deps.requestApproval(request, params.signal);
+    } catch {
+      if (auditId !== undefined) deps.auditOutcome?.(auditId, 'cancelled');
+      throw cancelledError();
+    }
+    deps.emit({ type: 'approval_resolved', runId, requestId: request.id, choice: resp.choice });
+    if (resp.choice === 'deny') {
+      if (auditId !== undefined) deps.auditOutcome?.(auditId, 'denied');
+      return fail(`用户拒绝了此操作${resp.feedback ? `，理由：${resp.feedback}` : ''}。请根据用户意见调整方案，不要重复相同的请求。`);
+    }
+  }
+
+  const ctrl = new AbortController();
+  const onAbort = () => ctrl.abort();
+  params.signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    const ctx = deps.toolContext(call, ctrl.signal, (text) =>
+      deps.emit({ type: 'tool_progress', runId, callId: call.id, text }),
+    );
+    const out = await withTimeout(tool.execute(input, ctx), tool.timeoutMs ?? DEFAULT_TOOL_TIMEOUT, ctrl.signal);
+    if (auditId !== undefined) deps.auditOutcome?.(auditId, out.isError ? 'error' : 'ok');
+    return result(out);
+  } catch (e) {
+    ctrl.abort();
+    if (params.signal.aborted) {
+      if (auditId !== undefined) deps.auditOutcome?.(auditId, 'cancelled');
+      throw cancelledError();
+    }
+    if (auditId !== undefined) deps.auditOutcome?.(auditId, 'error');
+    return fail(`工具执行出错：${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    params.signal.removeEventListener('abort', onAbort);
+  }
+}
+
+/**
+ * Agent 主循环：请求模型 → 执行工具 → 回填结果 → 再请求，直到模型不再调用工具。
+ * 不抛异常，所有结局都体现在返回值与 run_end 事件中。
+ */
+export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): Promise<AgentRunResult> {
+  const runId = params.runId ?? newId('run');
+  const maxSteps = params.maxSteps ?? 50;
+  const usage: Usage = { inputTokens: 0, outputTokens: 0 };
+  const produced: CanonicalMessage[] = [];
+  // 当前这批工具调用已完成的结果（取消时用于补齐历史）
+  let results: ToolResultBlock[] = [];
+  deps.emit({ type: 'run_start', runId, conversationId: params.conversationId });
+
+  const finish = (reason: AgentRunResult['reason'], error?: string): AgentRunResult => {
+    deps.emit({ type: 'run_end', runId, reason, ...(error ? { error } : {}) });
+    return { runId, messages: produced, reason, usage, ...(error ? { error } : {}) };
+  };
+
+  try {
+    for (let step = 0; step < maxSteps; step++) {
+      if (params.signal.aborted) return finish('cancelled');
+
+      let history = [...params.history, ...produced];
+      if (params.prepareHistory) history = await params.prepareHistory(history, params.signal);
+      if (deps.resolveMedia) history = await deps.resolveMedia(history);
+
+      const { message, stopReason, error } = await streamAssistant(deps, params, runId, history, usage);
+      const hasContent = message.content.length > 0;
+      if (hasContent || error) {
+        message.meta = { ...message.meta, usage: { ...usage } };
+        produced.push(message);
+        deps.emit({ type: 'message_end', runId, message });
+      }
+
+      if (stopReason === 'cancelled') return finish('cancelled');
+      if (stopReason === 'error') return finish('error', error);
+
+      const calls = message.content.filter((b): b is ToolCallBlock => b.type === 'tool_call');
+      if (!calls.length) return finish('done');
+
+      results = [];
+      const allReadOnly = calls.every((c) => deps.tools.get(c.name)?.readOnly);
+      if (allReadOnly && calls.length > 1) {
+        results.push(...(await Promise.all(calls.map((c) => runToolCall(deps, params, runId, c)))));
+      } else {
+        for (const c of calls) results.push(await runToolCall(deps, params, runId, c));
+      }
+
+      const toolMsg: CanonicalMessage = { id: newId('msg'), role: 'tool', content: results, createdAt: Date.now() };
+      produced.push(toolMsg);
+      deps.emit({ type: 'message_end', runId, message: toolMsg });
+    }
+    return finish('max_steps', `已达到单轮最大步数（${maxSteps}），已暂停。可以发送「继续」让我接着做。`);
+  } catch (e) {
+    if (params.signal.aborted || (e instanceof Error && e.name === 'AbortError')) {
+      // 取消时补齐未完成的工具结果，保证历史中每个 tool_call 都有对应 tool_result
+      const last = produced[produced.length - 1];
+      if (last?.role === 'assistant') {
+        const pending = last.content.filter((b): b is ToolCallBlock => b.type === 'tool_call');
+        if (pending.length) {
+          const toolMsg: CanonicalMessage = {
+            id: newId('msg'),
+            role: 'tool',
+            createdAt: Date.now(),
+            content: pending.map(
+              (c): ToolResultBlock =>
+                results.find((r) => r.callId === c.id) ?? {
+                  type: 'tool_result',
+                  callId: c.id,
+                  name: c.name,
+                  isError: true,
+                  content: [{ type: 'text', text: '用户中断了操作。' }],
+                },
+            ),
+          };
+          produced.push(toolMsg);
+          deps.emit({ type: 'message_end', runId, message: toolMsg });
+        }
+      }
+      return finish('cancelled');
+    }
+    return finish('error', e instanceof Error ? e.message : String(e));
+  }
+}

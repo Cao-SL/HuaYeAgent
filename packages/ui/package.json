@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./theme.css": "./src/styles/theme.css",
+    "./dev": "./src/dev/ComponentGallery.tsx"
   },
   "dependencies": {
     "@codemirror/language-data": "^6.5.2",

@@ -1,0 +1,149 @@
+import type { CanonicalMessage, ChatRequest, ModelInfo, ProviderConfig, StreamEvent } from '@huaye/shared';
+import { messageText } from '@huaye/shared';
+import { getModelInfo } from './registry';
+import { BaseProvider, type ProviderOptions } from './types';
+import { abortableSleep, toolResultText } from './util';
+
+const WORD_DELAY_MS = 15;
+const TOOL_RE = /\/tool\s+([A-Za-z0-9_.:-]+)\s*([\s\S]*)$/;
+
+/** 把文本切成"词"：英文按空白，中文连续段每 4 字一块，模拟真实 token 流的节奏。 */
+export function splitWords(text: string): string[] {
+  const out: string[] = [];
+  for (const piece of text.match(/\s+|[^\s]+/g) ?? []) {
+    if (/^\s+$/.test(piece) || piece.length <= 8) out.push(piece);
+    else for (let i = 0; i < piece.length; i += 4) out.push(piece.slice(i, i + 4));
+  }
+  return out;
+}
+
+function demoReply(question: string): string {
+  const q = question.trim() || '（空消息）';
+  return [
+    `## 演示回复`,
+    ``,
+    `你的问题是：「${q}」`,
+    ``,
+    `这是 **mock** 模型的确定性回复，用于开发与端到端测试：`,
+    ``,
+    `- 支持 Markdown 标题与列表`,
+    `- 支持行内公式 $E=mc^2$`,
+    `- 支持代码块与表格`,
+    ``,
+    '```ts',
+    `function greet(name: string): string {`,
+    '  return `Hello, ${name}!`;',
+    `}`,
+    '```',
+    ``,
+    `| 能力 | 状态 |`,
+    `| --- | --- |`,
+    `| 流式输出 | ✅ |`,
+    `| 工具调用 | ✅ |`,
+    ``,
+    `块级公式：`,
+    ``,
+    `$$`,
+    `\\int_0^1 x^2 \\, dx = \\frac{1}{3}`,
+    `$$`,
+  ].join('\n');
+}
+
+function lastUserText(messages: CanonicalMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m?.role === 'user') return messageText(m);
+  }
+  return '';
+}
+
+function approxTokens(text: string): number {
+  return Math.max(1, Math.ceil(text.length / 4));
+}
+
+/**
+ * 不访问网络、不需要 key 的确定性 provider。
+ * baseURL 为 `mock://fast` 时关闭逐词延迟（E2E 想快、UI 开发想看到流式效果）。
+ */
+export class MockProvider extends BaseProvider {
+  constructor(config: ProviderConfig, options: ProviderOptions = {}) {
+    super(config, options);
+  }
+
+  private get delayMs(): number {
+    return this.config.baseURL?.startsWith('mock://fast') ? 0 : WORD_DELAY_MS;
+  }
+
+  private async pause(signal: AbortSignal): Promise<void> {
+    if (this.delayMs > 0) await abortableSleep(this.delayMs, signal);
+    else if (signal.aborted) throw Object.assign(new Error('请求已取消'), { name: 'AbortError' });
+  }
+
+  private async *streamText(text: string, signal: AbortSignal, type: 'text_delta' | 'thinking_delta' = 'text_delta'): AsyncGenerator<StreamEvent> {
+    for (const w of splitWords(text)) {
+      await this.pause(signal);
+      yield { type, text: w };
+    }
+  }
+
+  protected async *streamOnce(req: ChatRequest, signal: AbortSignal): AsyncGenerator<StreamEvent> {
+    const inputTokens = approxTokens(req.messages.map((m) => messageText(m)).join('\n') + (req.system ?? ''));
+    const last = req.messages[req.messages.length - 1];
+
+    if (last?.role === 'tool') {
+      const summary = last.content
+        .map((b) => (b.type === 'tool_result' ? toolResultText(b) : ''))
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const short = summary.length > 80 ? `${summary.slice(0, 80)}…` : summary;
+      const text = `工具结果：${short}`;
+      yield* this.streamText(text, signal);
+      yield { type: 'usage', usage: { inputTokens, outputTokens: approxTokens(text) } };
+      yield { type: 'done', stopReason: 'end' };
+      return;
+    }
+
+    const question = lastUserText(req.messages);
+    const tool = last?.role === 'user' ? TOOL_RE.exec(question) : null;
+    if (tool?.[1]) {
+      const rawArgs = (tool[2] ?? '').trim() || '{}';
+      let argsJson = rawArgs;
+      try {
+        argsJson = JSON.stringify(JSON.parse(rawArgs));
+      } catch {
+        // 非法 JSON 原样交给工具层，便于测试参数校验失败的路径
+      }
+      const id = `call_mock_${req.messages.length}`;
+      await this.pause(signal);
+      yield { type: 'tool_call_start', id, name: tool[1] };
+      // 分两片发出，覆盖消费方的增量拼接逻辑
+      const mid = Math.ceil(argsJson.length / 2);
+      for (const piece of [argsJson.slice(0, mid), argsJson.slice(mid)]) {
+        if (!piece) continue;
+        await this.pause(signal);
+        yield { type: 'tool_call_delta', id, argsJson: piece };
+      }
+      yield { type: 'tool_call_end', id };
+      yield { type: 'usage', usage: { inputTokens, outputTokens: approxTokens(argsJson) } };
+      yield { type: 'done', stopReason: 'tool_use' };
+      return;
+    }
+
+    let outputText = '';
+    if (req.thinking?.enabled) {
+      const thought = `用户在问「${question.slice(0, 40)}」，我先组织一个包含多种格式的演示回答。`;
+      outputText += thought;
+      yield* this.streamText(thought, signal, 'thinking_delta');
+    }
+    const reply = demoReply(question);
+    outputText += reply;
+    yield* this.streamText(reply, signal);
+    yield { type: 'usage', usage: { inputTokens, outputTokens: approxTokens(outputText) } };
+    yield { type: 'done', stopReason: 'end' };
+  }
+
+  async listModels(): Promise<ModelInfo[]> {
+    return [getModelInfo('mock', 'mock-fast', this.config.id), getModelInfo('mock', 'mock-thinking', this.config.id)];
+  }
+}
