@@ -52,6 +52,9 @@ import { mt, mtText } from './i18n';
 import { anchorAt, fork, startOf, summarize, switchTo, type BranchBook } from './branches';
 import type { BranchInfo } from '../shared/api';
 
+/** 单次运行的临时覆盖；未给出的项沿用全局设置。 */
+type RunOptions = Pick<SendInput, 'thinking' | 'thinkingEffort'>;
+
 interface ActiveRun {
   runId: string;
   conversationId: string;
@@ -138,7 +141,7 @@ export class AgentService {
     const userMsg: CanonicalMessage = { id: newId('msg'), role: 'user', content, createdAt: Date.now() };
     store.appendMessage(conv.id, userMsg);
     this.d.conversationUpdated(store.getConversation(conv.id)!);
-    return this.start(conv, { thinking: input.thinking });
+    return this.start(conv, { thinking: input.thinking, thinkingEffort: input.thinkingEffort });
   }
 
   async regenerate(conversationId: string, fromMessageId?: string): Promise<RunState | null> {
@@ -284,7 +287,7 @@ export class AgentService {
     return '';
   }
 
-  private start(conv: ConversationRecord, opts: { thinking?: boolean }): RunState {
+  private start(conv: ConversationRecord, opts: RunOptions): RunState {
     const runId = newId('run');
     const ctrl = new AbortController();
     this.runs.set(conv.id, { runId, conversationId: conv.id, ctrl });
@@ -301,7 +304,7 @@ export class AgentService {
     return { conversationId: conv.id, runId };
   }
 
-  private async execute(conv: ConversationRecord, runId: string, ctrl: AbortController, opts: { thinking?: boolean }): Promise<void> {
+  private async execute(conv: ConversationRecord, runId: string, ctrl: AbortController, opts: RunOptions): Promise<void> {
     const { store } = this.d;
     const emit = (e: AgentEvent) => this.d.broadcast({ ...e, conversationId: conv.id });
 
@@ -418,7 +421,9 @@ export class AgentService {
       };
     };
 
+    // info 来自存储时已合并用户的手动修正，所以手动开启「思考」的模型也会带上思考参数
     const thinkingOn = (opts.thinking ?? settings.thinkingEnabled) && info.capabilities.thinking;
+    const thinkingEffort = opts.thinkingEffort ?? settings.thinkingEffort ?? 'medium';
     const maxTokens = Math.min(info.maxOutputTokens || 8192, thinkingOn ? 32000 : 16000);
     const compactionKey = `compaction:${conv.id}`;
     const history = store.listMessages(conv.id);
@@ -579,7 +584,7 @@ export class AgentService {
         profile,
         history,
         maxTokens,
-        thinking: thinkingOn ? { enabled: true, budgetTokens: 10000 } : undefined,
+        thinking: thinkingOn ? { enabled: true, effort: thinkingEffort } : undefined,
         toolsEnabled: info.capabilities.tools,
         signal: ctrl.signal,
         prepareHistory: async (h, signal) => {

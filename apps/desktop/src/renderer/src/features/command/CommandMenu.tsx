@@ -1,5 +1,6 @@
 import { useMemo, type ReactElement } from 'react';
 import {
+  Brain,
   Cpu,
   FolderOpen,
   FolderTree,
@@ -22,6 +23,7 @@ import {
 } from 'lucide-react';
 import { CommandPalette, type CommandActionGroup } from '@huaye/ui';
 import { MODES } from '../../lib/modes';
+import { THINKING_LEVELS, thinkingLevelPatch } from '../../lib/thinking';
 import { displayTitle } from '../../lib/format';
 import { api } from '../../lib/api';
 import { useActiveConversation, useApp } from '../../stores/app';
@@ -79,6 +81,13 @@ export function CommandMenu(): ReactElement {
           { id: 'theme-light', label: t('command.themeLight'), icon: <Sun {...ICON} />, keywords: ['theme', 'light'], onSelect: () => void app().updateSettings({ theme: 'light' }) },
           { id: 'theme-dark', label: t('command.themeDark'), icon: <Moon {...ICON} />, keywords: ['theme', 'dark'], onSelect: () => void app().updateSettings({ theme: 'dark' }) },
           { id: 'theme-system', label: t('command.themeSystem'), icon: <SunMoon {...ICON} />, keywords: ['theme', 'system'], onSelect: () => void app().updateSettings({ theme: 'system' }) },
+          ...THINKING_LEVELS.map((l) => ({
+            id: `thinking-${l.id}`,
+            label: t('command.thinking', { level: t(l.label) }),
+            icon: <Brain {...ICON} />,
+            keywords: ['thinking', 'reasoning', 'effort', 'sikao'],
+            onSelect: () => void app().updateSettings(thinkingLevelPatch(l.id)),
+          })),
           // 语言名用各自的母语书写，切错语言后也能认出回去的入口；关键词同时覆盖中英文
           ...LANGUAGES.map((l) => ({
             id: `language-${l.id}`,

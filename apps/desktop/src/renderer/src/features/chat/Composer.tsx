@@ -2,7 +2,6 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, 
 import {
   ArrowUp,
   AtSign,
-  Brain,
   FileText,
   FolderOpen,
   ImagePlus,
@@ -20,7 +19,8 @@ import type { Attachment } from '../../../../shared/api';
 import { api, modKey } from '../../lib/api';
 import { basename, fileToBase64, formatBytes } from '../../lib/format';
 import { useApp, useCurrentProject } from '../../stores/app';
-import { ModePicker, ModelPicker, useModelRecord, type ModelChoice } from './pickers';
+import { ModePicker, ModelPicker, ThinkingPicker, useModelRecord, type ModelChoice } from './pickers';
+import type { ThinkingLevel } from '../../lib/thinking';
 import { openProjectFolder } from '../sidebar/Sidebar';
 import { t as translate, useT, type MessageKey } from '../../i18n';
 
@@ -40,8 +40,8 @@ interface Props {
   onModelChange(v: Required<ModelChoice>): void;
   mode: PermissionMode;
   onModeChange(m: PermissionMode): void;
-  thinking: boolean;
-  onThinkingChange(v: boolean): void;
+  thinking: ThinkingLevel;
+  onThinkingChange(level: ThinkingLevel): void;
   onSend(v: ComposerValue): Promise<boolean> | boolean;
   onStop(): void;
   /** 输入框为空时按 ↑ 编辑上一条消息 */
@@ -413,22 +413,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
         <div className="mx-1 h-4 w-px bg-border" />
         <ModelPicker value={model} onChange={props.onModelChange} />
         <ModePicker value={mode} onChange={props.onModeChange} />
-        {modelRec?.capabilities.thinking && (
-          <Tooltip content={thinking ? t('composer.thinkingOn') : t('composer.thinkingOff')}>
-            <button
-              type="button"
-              aria-pressed={thinking}
-              onClick={() => props.onThinkingChange(!thinking)}
-              className={cn(
-                'flex h-7 items-center gap-1 rounded-md px-2 text-sm transition-colors',
-                thinking ? 'bg-accent-soft text-accent' : 'text-tertiary hover:bg-subtle hover:text-secondary',
-              )}
-            >
-              <Brain className="size-3.5" strokeWidth={1.75} />
-              {t('composer.thinking')}
-            </button>
-          </Tooltip>
-        )}
+        {modelRec?.capabilities.thinking && <ThinkingPicker value={thinking} onChange={props.onThinkingChange} />}
         <div className="ml-auto flex items-center gap-1.5">
           <Tooltip content={project ? project.path : t('composer.openFolderHint')}>
             <button

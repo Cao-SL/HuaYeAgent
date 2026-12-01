@@ -1,7 +1,21 @@
-import { ChevronRight, Eye, EyeOff, KeyRound, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { ChevronRight, Eye, EyeOff, KeyRound, Plus, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import type { ModelRecord, Protocol, ProviderRecord } from '@huaye/shared';
-import { Badge, Button, cn, EmptyState, IconButton, Input, SegmentedControl, Select, Switch, toast, type SelectOption } from '@huaye/ui';
+import type { ModelCapabilityOverrides, ModelRecord, Protocol, ProviderRecord } from '@huaye/shared';
+import {
+  Badge,
+  Button,
+  cn,
+  EmptyState,
+  IconButton,
+  Input,
+  SegmentedControl,
+  Select,
+  Switch,
+  toast,
+  toastUndo,
+  ToggleChip,
+  type SelectOption,
+} from '@huaye/ui';
 import type { ProviderInput, TestResult } from '../../../../shared/api';
 import { api } from '../../lib/api';
 import { useApp } from '../../stores/app';
@@ -482,6 +496,33 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
     await useApp.getState().refreshProviders();
   };
 
+  const saveOverrides = async (m: ModelRecord, overrides: ModelCapabilityOverrides | null) => {
+    try {
+      await api.providers.setModelCapabilities(m.providerId, m.id, overrides);
+    } catch (e) {
+      toast.error(t('common.actionFailed'), { description: errorMessage(e) });
+    }
+    await useApp.getState().refreshProviders();
+  };
+
+  // 就地切换，不弹确认：再点一次即撤销，或用「恢复自动识别」整体回退
+  const toggleCap = (m: ModelRecord, key: keyof ModelCapabilityOverrides, value: boolean) => {
+    useApp.setState((s) => ({
+      models: s.models.map((x) =>
+        x.providerId === m.providerId && x.id === m.id
+          ? { ...x, capabilities: { ...x.capabilities, [key]: value }, capabilityOverrides: { ...x.capabilityOverrides, [key]: value } }
+          : x,
+      ),
+    }));
+    void saveOverrides(m, { ...m.capabilityOverrides, [key]: value });
+  };
+
+  const resetCaps = async (m: ModelRecord) => {
+    const previous = m.capabilityOverrides ?? null;
+    await saveOverrides(m, null);
+    toastUndo(t('models.capsReset', { name: m.displayName || m.id }), () => void saveOverrides(m, previous));
+  };
+
   const add = async () => {
     const id = newId.trim();
     if (!id) return;
@@ -566,10 +607,27 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
                 ) : null}
               </div>
               <div className="flex shrink-0 items-center gap-1">
-                {m.capabilities.vision ? <Badge>{t('models.cap.vision')}</Badge> : null}
+                {(['vision', 'thinking'] as const).map((key) => {
+                  const overridden = m.capabilityOverrides?.[key] !== undefined;
+                  const label = t(key === 'vision' ? 'models.cap.vision' : 'models.cap.thinking');
+                  return (
+                    <ToggleChip
+                      key={key}
+                      pressed={m.capabilities[key]}
+                      marked={overridden}
+                      aria-label={t('models.cap.toggle', { cap: label, name: m.displayName || m.id })}
+                      title={overridden ? t('models.cap.overridden') : t('models.cap.auto')}
+                      onPressedChange={(v) => toggleCap(m, key, v)}
+                    >
+                      {label}
+                    </ToggleChip>
+                  );
+                })}
                 {m.capabilities.tools ? <Badge>{t('models.cap.tools')}</Badge> : null}
-                {m.capabilities.thinking ? <Badge>{t('models.cap.thinking')}</Badge> : null}
               </div>
+              {m.capabilityOverrides ? (
+                <IconButton size="xs" label={t('models.capsResetAction')} icon={<RotateCcw />} onClick={() => void resetCaps(m)} />
+              ) : null}
               <IconButton
                 size="xs"
                 label={t('models.removeModel')}

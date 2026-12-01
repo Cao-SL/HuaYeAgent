@@ -11,6 +11,8 @@ import {
   type DeckRecord,
   type LocalizedText,
   type McpServerRecord,
+  type ModelCapabilities,
+  type ModelCapabilityOverrides,
   type ModelRecord,
   type PermissionRule,
   type ProjectRecord,
@@ -218,17 +220,21 @@ export class Store {
   }
 
   private toModel(r: Row): ModelRecord {
-    return {
+    const detected = json<ModelCapabilities>(r.capabilities, { vision: false, tools: false, thinking: false });
+    const overrides = json<ModelCapabilityOverrides | undefined>(r.capability_overrides, undefined);
+    const rec: ModelRecord = {
       id: String(r.id),
       providerId: String(r.provider_id),
       displayName: String(r.display_name),
       contextWindow: num(r.context_window),
       maxOutputTokens: num(r.max_output_tokens),
-      capabilities: json(r.capabilities, { vision: false, tools: false, thinking: false }),
+      capabilities: { ...detected, ...overrides },
       pricing: json(r.pricing, undefined),
       enabled: num(r.enabled) === 1,
       sort: num(r.sort),
     };
+    if (overrides && Object.keys(overrides).length) rec.capabilityOverrides = overrides;
+    return rec;
   }
 
   listModels(providerId?: string): ModelRecord[] {
@@ -245,17 +251,18 @@ export class Store {
     return r ? this.toModel(r) : undefined;
   }
 
-  /** 用拉取到的模型列表替换（保留已有的 enabled 状态） */
+  /** 用拉取到的模型列表替换（保留已有的 enabled 状态与能力修正） */
   replaceModels(providerId: string, models: Array<Omit<ModelRecord, 'enabled' | 'sort'> & { enabled?: boolean }>): void {
     transaction(this.db, () => {
-      const prev = new Map(this.listModels(providerId).map((m) => [m.id, m.enabled]));
+      const prev = new Map(this.listModels(providerId).map((m) => [m.id, m]));
       this.db.prepare('DELETE FROM models WHERE provider_id = ?').run(providerId);
       const stmt = this.db.prepare(
-        `INSERT INTO models(provider_id, id, display_name, context_window, max_output_tokens, capabilities, pricing, enabled, sort)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO models(provider_id, id, display_name, context_window, max_output_tokens, capabilities, pricing, enabled, sort, capability_overrides)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       models.forEach((m, i) => {
-        const enabled = prev.get(m.id) ?? m.enabled ?? true;
+        const old = prev.get(m.id);
+        const enabled = old?.enabled ?? m.enabled ?? true;
         stmt.run(
           providerId,
           m.id,
@@ -266,11 +273,16 @@ export class Store {
           m.pricing ? JSON.stringify(m.pricing) : null,
           enabled ? 1 : 0,
           i,
+          old?.capabilityOverrides ? JSON.stringify(old.capabilityOverrides) : null,
         );
       });
     });
   }
 
+  /**
+   * `capabilities` 必须是自动识别值：不要把 getModel 读出的记录（生效值）原样写回，否则手动修正会固化成识别值。
+   * 能力修正不在这里改，见 setModelCapabilityOverrides。
+   */
   upsertModel(m: Omit<ModelRecord, 'sort'> & { sort?: number }): void {
     this.db
       .prepare(
@@ -291,6 +303,18 @@ export class Store {
         m.enabled ? 1 : 0,
         m.sort ?? 999,
       );
+  }
+
+  setModelEnabled(providerId: string, id: string, enabled: boolean): void {
+    this.db.prepare('UPDATE models SET enabled = ? WHERE provider_id = ? AND id = ?').run(enabled ? 1 : 0, providerId, id);
+  }
+
+  /** 设置能力修正；传 null 或空对象表示恢复自动识别。 */
+  setModelCapabilityOverrides(providerId: string, id: string, overrides: ModelCapabilityOverrides | null): void {
+    const clean = Object.fromEntries(Object.entries(overrides ?? {}).filter(([, v]) => typeof v === 'boolean'));
+    this.db
+      .prepare('UPDATE models SET capability_overrides = ? WHERE provider_id = ? AND id = ?')
+      .run(Object.keys(clean).length ? JSON.stringify(clean) : null, providerId, id);
   }
 
   deleteModel(providerId: string, id: string): void {

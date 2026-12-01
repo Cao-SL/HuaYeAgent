@@ -5,6 +5,7 @@ import {
   type ApprovalRequest,
   type ApprovalResponse,
   type CanonicalMessage,
+  type ChatRequest,
   type ContentBlock,
   type Decision,
   type ModelProvider,
@@ -51,7 +52,7 @@ export interface AgentRunParams {
   maxSteps?: number;
   maxTokens?: number;
   temperature?: number;
-  thinking?: { enabled: boolean; budgetTokens?: number };
+  thinking?: ChatRequest['thinking'];
   /** 仅在请求前对历史做变换（如上下文压缩）；不影响返回的消息 */
   prepareHistory?(history: CanonicalMessage[], signal: AbortSignal): Promise<CanonicalMessage[]>;
   /** 为 false 时不发送工具（纯聊天模型） */

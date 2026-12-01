@@ -23,6 +23,16 @@ export interface ModelCapabilities {
   imageOutput?: boolean;
 }
 
+/**
+ * 用户对自动识别结果的手动修正。只开放识图与思考：
+ * 误开 tools / 图片输出会让请求直接失败，而识图、思考开错了最多被服务商忽略或报一次错，代价可控。
+ */
+export type ModelCapabilityOverrides = Partial<Pick<ModelCapabilities, 'vision' | 'thinking'>>;
+
+/** 思考强度。各协议的换算在 providers 适配器内完成。 */
+export type ThinkingEffort = 'low' | 'medium' | 'high';
+export const THINKING_EFFORTS: readonly ThinkingEffort[] = ['low', 'medium', 'high'];
+
 export interface ModelInfo {
   /** 发给 API 的模型名 */
   id: string;
@@ -50,7 +60,8 @@ export interface ChatRequest {
   tools?: ToolSpec[];
   maxTokens?: number;
   temperature?: number;
-  thinking?: { enabled: boolean; budgetTokens?: number };
+  /** budgetTokens 显式给出时优先；否则按 effort 换算（缺省为 medium）。 */
+  thinking?: { enabled: boolean; budgetTokens?: number; effort?: ThinkingEffort };
 }
 
 export type ProviderErrorKind =

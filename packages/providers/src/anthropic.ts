@@ -26,16 +26,17 @@ import {
   fileToText,
   isPdf,
   isTextMime,
+  normalizeModelId,
   parseDataUrl,
   placeholderText,
   resolveMedia,
   signaturesUsable,
+  thinkingBudget,
   toolInputObject,
   unsupportedFileNote,
 } from './util';
 
 const DEFAULT_BASE_URL = 'https://api.anthropic.com';
-const DEFAULT_THINKING_BUDGET = 8192;
 /** 不传 maxTokens 时的默认值：流式请求不怕超时，但也不必默认吃满 128K。 */
 const DEFAULT_MAX_TOKENS = 32_000;
 const EPHEMERAL = { type: 'ephemeral' } as const;
@@ -170,9 +171,10 @@ export function toAnthropicRequest(req: ChatRequest): MessageCreateParamsStreami
       (t): Tool => ({ name: t.name, description: t.description, input_schema: { type: 'object', ...t.inputSchema } as Tool['input_schema'] }),
     );
   }
-  if (req.thinking?.enabled && spec.capabilities.thinking) {
+  // 不再用内置表二次否决：调用方已按生效能力（含用户手动覆盖）决定是否开启
+  if (req.thinking?.enabled) {
     if (spec.thinkingStyle === 'budget') {
-      let budget = Math.max(1024, req.thinking.budgetTokens ?? DEFAULT_THINKING_BUDGET);
+      let budget = Math.max(1024, thinkingBudget(req.thinking));
       // API 要求 max_tokens > budget_tokens
       if (body.max_tokens <= budget) body.max_tokens = Math.min(budget + 4096, spec.maxOutputTokens);
       if (body.max_tokens <= budget) budget = Math.max(1024, body.max_tokens - 1024);
@@ -180,6 +182,8 @@ export function toAnthropicRequest(req: ChatRequest): MessageCreateParamsStreami
     } else {
       // 4.6+ 模型对 budget_tokens 已弃用/直接 400；新模型默认 display=omitted 会让思考文本为空
       body.thinking = { type: 'adaptive', display: 'summarized' };
+      // 第三方 Anthropic 兼容网关（国产模型等）不一定认识 output_config，发了可能直接 400，只对 Claude 发
+      if (normalizeModelId(req.model).startsWith('claude')) body.output_config = { effort: req.thinking.effort ?? 'medium' };
     }
   }
   // 不传 temperature：SDK 发送的 2026-10-21 版 API 在所有模型上都拒绝采样参数，开启思考时更是不允许

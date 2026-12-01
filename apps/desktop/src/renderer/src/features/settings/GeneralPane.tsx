@@ -7,6 +7,7 @@ import { useApp } from '../../stores/app';
 import { LANGUAGES, useT, type Language } from '../../i18n';
 import { ACCENTS, chatModelOptions, modeDetail, modeLabel, modelKey, modeOptions, parseModelKey } from './constants';
 import { errorMessage, SettingsGroup, SettingsPage, SettingsRow } from './parts';
+import { THINKING_LEVELS, thinkingLevelOf, thinkingLevelPatch, type ThinkingLevel } from '../../lib/thinking';
 
 type SearchProvider = NonNullable<AppSettings['searchProvider']>;
 
@@ -123,10 +124,12 @@ export function GeneralPane(): ReactElement {
           />
         </SettingsRow>
         <SettingsRow label={t('general.thinking')} description={t('general.thinking.desc')}>
-          <Switch
+          <SegmentedControl<ThinkingLevel>
             aria-label={t('general.thinking')}
-            checked={settings.thinkingEnabled}
-            onCheckedChange={(thinkingEnabled) => void update({ thinkingEnabled })}
+            size="sm"
+            options={THINKING_LEVELS.map((l) => ({ value: l.id, label: t(l.label) }))}
+            value={thinkingLevelOf(settings)}
+            onValueChange={(level) => void update(thinkingLevelPatch(level))}
           />
         </SettingsRow>
       </SettingsGroup>

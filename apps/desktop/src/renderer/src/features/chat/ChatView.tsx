@@ -22,6 +22,7 @@ import { Composer, type ComposerHandle, type ComposerValue } from './Composer';
 import { AssistantMessage, LiveAssistant, UserMessage, WorkingIndicator, type BranchControl, type ToolContextInfo } from './Messages';
 import type { BranchInfo } from '../../../../shared/api';
 import { useModelOptions, type ModelChoice } from './pickers';
+import { thinkingLevelOf, thinkingLevelPatch } from '../../lib/thinking';
 import { Welcome } from './Welcome';
 import { TodoPanel, useCurrentTodos } from './TodoPanel';
 import { useT } from '../../i18n';
@@ -356,7 +357,7 @@ export function ChatView(): ReactElement {
         cid = created.id;
       }
       scroll.pin();
-      await api.chat.send({ conversationId: cid, text, attachments, providerId: model.providerId, model: model.model, mode, thinking: settings.thinkingEnabled });
+      await api.chat.send({ conversationId: cid, text, attachments, providerId: model.providerId, model: model.model, mode, thinking: settings.thinkingEnabled, thinkingEffort: settings.thinkingEffort });
       return true;
     } catch (e) {
       toast.error((e as Error).message);
@@ -378,8 +379,8 @@ export function ChatView(): ReactElement {
       onModelChange={changeModel}
       mode={mode}
       onModeChange={changeMode}
-      thinking={settings.thinkingEnabled}
-      onThinkingChange={(v) => void useApp.getState().updateSettings({ thinkingEnabled: v })}
+      thinking={thinkingLevelOf(settings)}
+      onThinkingChange={(level) => void useApp.getState().updateSettings(thinkingLevelPatch(level))}
       onSend={send}
       onStop={() => activeId && void api.chat.stop(activeId)}
       onEditLast={editLast}

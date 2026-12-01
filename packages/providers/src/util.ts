@@ -5,6 +5,7 @@ import type {
   MediaOutputBlock,
   MediaSource,
   Protocol,
+  ThinkingEffort,
   ToolResultBlock,
 } from '@huaye/shared';
 import { newId } from '@huaye/shared';
@@ -161,4 +162,12 @@ export function normalizeModelId(id: string): string {
   m = m.replace(/^(?:[a-z]{2}\.)?anthropic\./, '');
   m = m.replace(/\[[^\]]*\]$/, '');
   return m;
+}
+
+/** 档位 → token 预算（Anthropic 4.5 及更早用）。中档 8192 与改版前的默认值一致，老用户感受不变。 */
+const EFFORT_BUDGET: Record<ThinkingEffort, number> = { low: 2048, medium: 8192, high: 24_576 };
+
+/** 显式 budgetTokens 优先，兼容只传预算的旧调用。 */
+export function thinkingBudget(thinking: { budgetTokens?: number; effort?: ThinkingEffort }): number {
+  return thinking.budgetTokens ?? EFFORT_BUDGET[thinking.effort ?? 'medium'];
 }
