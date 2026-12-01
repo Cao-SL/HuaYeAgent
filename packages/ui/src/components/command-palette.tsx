@@ -3,7 +3,9 @@ import { Command } from 'cmdk';
 import { Search } from 'lucide-react';
 import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { cn } from '../lib/cn';
-import { Kbd, parseShortcut } from './kbd';
+import { formatShortcut } from '../lib/platform';
+import { Kbd } from './kbd';
+import { glassSurface } from './popover';
 
 export interface CommandDialogProps {
   open: boolean;
@@ -48,29 +50,30 @@ export function CommandDialog({
           aria-describedby={undefined}
           className={cn(
             'fixed top-[14vh] left-1/2 z-50 w-[calc(100vw-32px)] max-w-[600px] -translate-x-1/2 overflow-hidden',
-            'rounded-xl border border-border bg-surface text-primary shadow-lg outline-none',
+            'rounded-xl',
+            glassSurface,
             'data-[state=open]:animate-dialog-in data-[state=closed]:animate-dialog-out',
             className,
           )}
         >
           <DialogPrimitive.Title className="sr-only">命令面板</DialogPrimitive.Title>
           <Command loop={loop} filter={filter} className="flex flex-col">
-            <div className="flex items-center gap-2.5 border-b border-border px-4">
+            <div className="flex items-center gap-2.5 border-b border-border px-3.5">
               <Search className="size-4.5 shrink-0 text-tertiary" strokeWidth={1.75} />
               <Command.Input
                 value={search}
                 onValueChange={onSearchChange}
                 placeholder={placeholder}
-                className="h-12 min-w-0 flex-1 bg-transparent text-md text-primary outline-none placeholder:text-tertiary"
+                className="h-11 min-w-0 flex-1 bg-transparent text-md text-primary outline-none placeholder:text-tertiary"
               />
               <Kbd size="sm">Esc</Kbd>
             </div>
-            <Command.List className="h-(--cmdk-list-height) max-h-[min(420px,56vh)] scroll-py-1.5 overflow-y-auto overscroll-contain p-1.5 transition-[height] duration-normal ease-standard">
+            <Command.List className="h-(--cmdk-list-height) max-h-[min(420px,56vh)] scroll-py-1 overflow-y-auto overscroll-contain p-1 transition-[height] duration-normal ease-standard">
               <Command.Empty className="flex h-20 items-center justify-center text-sm text-tertiary">{emptyText}</Command.Empty>
               {children}
             </Command.List>
             {footer === false ? null : (
-              <div className="flex h-9 items-center gap-4 border-t border-border bg-app px-4 text-xs text-tertiary">
+              <div className="flex h-8 items-center gap-4 border-t border-border px-3.5 text-xs text-tertiary">
                 {footer ?? (
                   <>
                     <span className="inline-flex items-center gap-1.5">
@@ -102,7 +105,7 @@ export const CommandGroup = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<
       <Command.Group
         ref={ref}
         className={cn(
-          '[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1',
+          '[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pt-1.5 [&_[cmdk-group-heading]]:pb-0.5',
           '[&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-tertiary',
           className,
         )}
@@ -114,7 +117,7 @@ export const CommandGroup = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<
 
 export const CommandSeparator = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<typeof Command.Separator>>(
   function CommandSeparator({ className, ...props }, ref) {
-    return <Command.Separator ref={ref} className={cn('-mx-1.5 my-1.5 h-px bg-border', className)} {...props} />;
+    return <Command.Separator ref={ref} className={cn('mx-2 my-1 h-px bg-border', className)} {...props} />;
   },
 );
 
@@ -134,18 +137,28 @@ export const CommandItem = forwardRef<HTMLDivElement, CommandItemProps>(function
     <Command.Item
       ref={ref}
       className={cn(
-        'relative flex h-9 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base text-primary outline-none select-none',
-        'data-[selected=true]:bg-subtle data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-45',
+        // 与菜单一致：选中项主色底白字，切换即时无过渡
+        'group/item relative flex h-8 cursor-default items-center gap-2 rounded-sm px-2 text-sm text-primary outline-none select-none',
+        'data-[selected=true]:bg-accent data-[selected=true]:text-on-accent',
+        'data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-40',
         '[&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-secondary [&_svg]:[stroke-width:1.75]',
-        'data-[selected=true]:[&_svg]:text-primary',
+        'data-[selected=true]:[&_svg]:text-on-accent',
         className,
       )}
       {...props}
     >
       {icon}
       <span className="min-w-0 truncate">{children}</span>
-      {description ? <span className="min-w-0 truncate text-sm text-tertiary">{description}</span> : null}
-      {shortcut ? <Kbd keys={parseShortcut(shortcut)} size="sm" className="ml-auto pl-3" /> : null}
+      {description ? (
+        <span className="min-w-0 truncate text-xs text-tertiary group-data-[selected=true]/item:text-on-accent/75">
+          {description}
+        </span>
+      ) : null}
+      {shortcut ? (
+        <span className="ml-auto shrink-0 pl-3 text-xs tracking-wide text-tertiary group-data-[selected=true]/item:text-on-accent/80">
+          {formatShortcut(shortcut)}
+        </span>
+      ) : null}
     </Command.Item>
   );
 });

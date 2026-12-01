@@ -12,6 +12,7 @@ const bridge: HuayeBridge = {
     };
   },
   platform: process.platform,
+  material: process.argv.includes('--huaye-material'),
 };
 
 contextBridge.exposeInMainWorld('huayeBridge', bridge);

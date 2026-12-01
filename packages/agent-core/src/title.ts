@@ -54,7 +54,10 @@ export function cleanTitle(s: string): string {
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean)[0]
-    ?.replace(/^(标题|title)\s*[:：]\s*/i, '')
+    // 部分模型会把标题写成 Markdown（"## xxx"、"**xxx**"）
+    ?.replace(/^[#>*\-\s]+/, '')
+    .replace(/[*_`]/g, '')
+    .replace(/^(标题|title)\s*[:：]\s*/i, '')
     .replace(/^["'「『《]+|["'」』》。.!！]+$/g, '')
     .slice(0, 40) ?? '';
 }

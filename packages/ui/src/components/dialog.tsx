@@ -70,9 +70,11 @@ export const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(func
         {...(description ? {} : { 'aria-describedby': undefined })}
         className={cn(
           'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-48px)] w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col',
-          'rounded-xl border border-border bg-surface p-6 text-primary shadow-lg outline-none',
+          'rounded-xl border border-border bg-surface text-primary shadow-lg outline-none',
           'data-[state=open]:animate-dialog-in data-[state=closed]:animate-dialog-out',
-          widths[size],
+          // cn 不做冲突合并：调用方自带宽度 / 内边距时不再叠加默认值，否则谁生效取决于 CSS 生成顺序
+          !/(^|\s)max-w-/.test(className ?? '') && widths[size],
+          !/(^|\s)p-/.test(className ?? '') && 'p-6',
           className,
         )}
         {...props}

@@ -3,7 +3,7 @@ import { relative, isAbsolute, join } from 'node:path';
 import { BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron';
 import { z } from 'zod';
 import { exportPptx, validateDeck, type ImageRef } from '@huaye/pptx';
-import { PERMISSION_MODES, messageText, newId, type CanonicalMessage, type ConversationRecord } from '@huaye/shared';
+import { messageText, newId, type CanonicalMessage, type ConversationRecord, type PermissionMode } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
 import { API_SHAPE, type CheckpointInfo, type HuayeApi } from '../shared/api';
 import type { AgentService } from './agent-service';
@@ -35,7 +35,7 @@ export interface IpcDeps {
 // ───────────── 入参 schema（渲染进程视为不可信输入） ─────────────
 const id = z.string().min(1).max(200);
 const relPath = z.string().max(4096);
-const modeSchema = z.enum(PERMISSION_MODES as unknown as [string, ...string[]]);
+const modeSchema = z.enum(['plan', 'ask', 'auto', 'full']) satisfies z.ZodType<PermissionMode>;
 const protocolSchema = z.enum(['openai', 'anthropic', 'gemini', 'mock']);
 const providerInput = z.object({
   id: id.optional(),
@@ -253,7 +253,7 @@ const SCHEMAS: Schemas = {
 function toMarkdown(conv: ConversationRecord, messages: CanonicalMessage[]): string {
   const out = [`# ${conv.title}`, ''];
   for (const m of messages) {
-    if (m.role === 'user' && m.content.every((b) => b.type === 'tool_result')) continue;
+    if (m.role === 'tool' || (m.role === 'user' && m.content.every((b) => b.type === 'tool_result'))) continue;
     const text = messageText(m).trim();
     const tools = m.content.filter((b) => b.type === 'tool_call').map((b) => (b.type === 'tool_call' ? `> 🔧 ${b.name}` : ''));
     if (!text && !tools.length) continue;

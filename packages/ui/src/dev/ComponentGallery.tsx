@@ -37,12 +37,14 @@ import {
   DropdownMenuTrigger,
 } from '../components/dropdown-menu';
 import { EmptyState } from '../components/empty-state';
+import { GroupedList, GroupedRow } from '../components/grouped-list';
 import { IconButton } from '../components/icon-button';
 import { ZoomableImage } from '../components/image-lightbox';
 import { Input } from '../components/input';
 import { Kbd } from '../components/kbd';
 import { Popover, PopoverContent, PopoverTrigger } from '../components/popover';
 import { ScrollArea } from '../components/scroll-area';
+import { SegmentedControl } from '../components/segmented-control';
 import { Select } from '../components/select';
 import { Skeleton } from '../components/skeleton';
 import { Spinner } from '../components/spinner';
@@ -189,6 +191,54 @@ function useSampleImage(): string {
   }, [theme]);
 }
 
+function SegmentedDemo() {
+  const [view, setView] = useState('chat');
+  const [layout, setLayout] = useState('list');
+  return (
+    <>
+      <Row label="md / 文字">
+        <SegmentedControl
+          aria-label="视图"
+          value={view}
+          onValueChange={setView}
+          options={[
+            { value: 'chat', label: '对话' },
+            { value: 'code', label: '编程' },
+            { value: 'image', label: '图像' },
+            { value: 'ppt', label: 'PPT', disabled: true },
+          ]}
+        />
+      </Row>
+      <Row label="sm / 仅图标">
+        <SegmentedControl
+          size="sm"
+          aria-label="布局"
+          value={layout}
+          onValueChange={setLayout}
+          options={[
+            { value: 'list', icon: <MessageSquare />, 'aria-label': '列表' },
+            { value: 'files', icon: <FileText />, 'aria-label': '文件' },
+            { value: 'term', icon: <Terminal />, 'aria-label': '终端' },
+          ]}
+        />
+      </Row>
+      <Row label="fullWidth">
+        <SegmentedControl
+          fullWidth
+          aria-label="视图"
+          value={view}
+          onValueChange={setView}
+          options={[
+            { value: 'chat', label: '对话' },
+            { value: 'code', label: '编程' },
+            { value: 'image', label: '图像' },
+          ]}
+        />
+      </Row>
+    </>
+  );
+}
+
 function StreamingDemo() {
   const [text, setText] = useState(SAMPLE_MARKDOWN);
   const [streaming, setStreaming] = useState(false);
@@ -283,22 +333,16 @@ export function ComponentGallery() {
           <span className="text-md font-semibold">组件预览</span>
           <Badge tone="accent">@huaye/ui</Badge>
           <div className="ml-auto flex items-center gap-3">
-            <Tabs value={theme} onValueChange={(v) => setTheme(v as ThemeMode)}>
-              <TabsList>
-                <TabsTrigger value="light">
-                  <Sun />
-                  亮色
-                </TabsTrigger>
-                <TabsTrigger value="dark">
-                  <Moon />
-                  暗色
-                </TabsTrigger>
-                <TabsTrigger value="system">
-                  <Monitor />
-                  系统
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
+            <SegmentedControl<ThemeMode>
+              aria-label="外观"
+              value={theme as ThemeMode}
+              onValueChange={setTheme}
+              options={[
+                { value: 'light', label: '亮色', icon: <Sun /> },
+                { value: 'dark', label: '暗色', icon: <Moon /> },
+                { value: 'system', label: '系统', icon: <Monitor /> },
+              ]}
+            />
             <div className="flex items-center gap-1.5" role="radiogroup" aria-label="主色">
               <Palette className="size-4 text-tertiary" strokeWidth={1.75} />
               {ACCENTS.map((a: Accent) => (
@@ -373,7 +417,7 @@ export function ComponentGallery() {
             <div className="grid gap-4 md:grid-cols-2">
               <div className="flex flex-col gap-3">
                 <Input placeholder="普通输入框" />
-                <Input placeholder="搜索会话…" leading={<Search />} trailing={<Kbd size="sm">Ctrl K</Kbd>} />
+                <Input placeholder="搜索会话…" leading={<Search />} trailing={<Kbd keys={['Ctrl', 'K']} size="sm" />} />
                 <Input placeholder="API Key 无效" invalid defaultValue="sk-invalid" />
                 <Input placeholder="已禁用" disabled />
                 <Input placeholder="小尺寸" size="sm" />
@@ -530,6 +574,57 @@ export function ComponentGallery() {
                 加载
               </Button>
             </Row>
+          </Section>
+
+          <Section title="SegmentedControl / GroupedList" description="macOS「系统设置」风格：内嵌分组、左标签右控件、行间 inset 分隔线">
+            <div className="grid gap-6 md:grid-cols-[1fr_320px]">
+              <div className="flex max-w-xl flex-col gap-5">
+                <GroupedList title="通用" footer="更改会立即生效，可在历史中撤销。">
+                  <GroupedRow label="外观" description="跟随系统时随 macOS / Windows 设置切换">
+                    <SegmentedControl<ThemeMode>
+                      size="sm"
+                      aria-label="外观"
+                      value={theme as ThemeMode}
+                      onValueChange={setTheme}
+                      options={[
+                        { value: 'light', label: '亮色' },
+                        { value: 'dark', label: '暗色' },
+                        { value: 'system', label: '自动' },
+                      ]}
+                    />
+                  </GroupedRow>
+                  <GroupedRow label="默认模型">
+                    <Select
+                      size="sm"
+                      aria-label="默认模型"
+                      value={model}
+                      onValueChange={setModel}
+                      options={[
+                        { value: 'claude', label: 'Claude' },
+                        { value: 'gpt', label: 'GPT' },
+                        { value: 'gemini', label: 'Gemini' },
+                      ]}
+                      className="w-32"
+                    />
+                  </GroupedRow>
+                  <GroupedRow label="发送后自动滚动到底部" htmlFor="pref-autoscroll">
+                    <Switch id="pref-autoscroll" size="sm" checked={switchOn} onCheckedChange={setSwitchOn} />
+                  </GroupedRow>
+                </GroupedList>
+                <GroupedList title="账户与数据">
+                  <GroupedRow icon={<Bot />} label="模型与 API Key" chevron onClick={() => toast('打开模型设置')} />
+                  <GroupedRow icon={<FolderOpen />} label="工作区" description="D:\Projects" chevron onClick={() => toast('打开工作区设置')} />
+                  <GroupedRow icon={<Trash />} label="清除缓存">
+                    <Button size="sm" variant="secondary" onClick={() => toastUndo('已清除缓存', () => toast('已恢复'))}>
+                      清除
+                    </Button>
+                  </GroupedRow>
+                </GroupedList>
+              </div>
+              <div className="flex flex-col gap-3">
+                <SegmentedDemo />
+              </div>
+            </div>
           </Section>
 
           <Section title="Tabs / Kbd / Badge / Spinner / Skeleton">

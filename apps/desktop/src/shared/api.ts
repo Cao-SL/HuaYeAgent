@@ -245,6 +245,8 @@ export interface HuayeBridge {
   invoke(channel: string, ...args: unknown[]): Promise<unknown>;
   on<E extends EventName>(event: E, cb: (payload: HuayeEvents[E]) => void): () => void;
   platform: string;
+  /** 窗口是否启用了系统材质（Mica / vibrancy），决定根背景是否透明 */
+  material: boolean;
 }
 
 /** API 命名空间与方法名，用于在 preload 中生成代理、在 main 中校验注册完整性 */

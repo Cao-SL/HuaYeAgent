@@ -2,6 +2,7 @@
 export { cn, type ClassValue } from './lib/cn';
 export { useResolvedTheme, type ResolvedTheme } from './lib/use-theme';
 export { copyText } from './lib/clipboard';
+export { isMacPlatform, formatKey, formatShortcut } from './lib/platform';
 
 // 基础组件
 export { Button, buttonBase, buttonVariants, type ButtonProps, type ButtonVariant, type ButtonSize } from './components/button';
@@ -23,7 +24,7 @@ export {
   DialogFooter,
   type DialogContentProps,
 } from './components/dialog';
-export { Popover, PopoverTrigger, PopoverAnchor, PopoverClose, PopoverContent, floatingSurface } from './components/popover';
+export { Popover, PopoverTrigger, PopoverAnchor, PopoverClose, PopoverContent, floatingSurface, glassSurface } from './components/popover';
 export {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -47,6 +48,14 @@ export {
 export { Toaster, toast, toastUndo, type ExternalToast, type ToasterProps } from './components/toast';
 export { Kbd, parseShortcut, type KbdProps } from './components/kbd';
 export { Tabs, TabsList, TabsTrigger, TabsContent, type TabsListProps } from './components/tabs';
+export {
+  SegmentedControl,
+  segmentedTrackClass,
+  segmentedItemClass,
+  type SegmentedControlProps,
+  type SegmentedOption,
+} from './components/segmented-control';
+export { GroupedList, GroupedRow, type GroupedListProps, type GroupedRowProps } from './components/grouped-list';
 export { ScrollArea, type ScrollAreaProps } from './components/scroll-area';
 export { Skeleton, type SkeletonProps } from './components/skeleton';
 export { Badge, type BadgeProps, type BadgeTone } from './components/badge';

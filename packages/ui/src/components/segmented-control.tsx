@@ -10,7 +10,7 @@ export const segmentedTrackClass =
  * 选中态统一用 data-state="active"（与 Radix Tabs 相同），两处共享样式。
  */
 export const segmentedItemClass =
-  'relative inline-flex h-full min-w-0 flex-1 items-center justify-center gap-1.5 rounded-sm px-2.5 whitespace-nowrap ' +
+  'relative inline-flex h-full min-w-0 items-center justify-center gap-1.5 rounded-sm px-2.5 whitespace-nowrap ' +
   'text-secondary outline-none select-none transition-[background-color,color,box-shadow] duration-fast ' +
   'hover:text-primary data-[state=active]:bg-elevated data-[state=active]:text-primary data-[state=active]:shadow-control ' +
   'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ' +
@@ -82,7 +82,7 @@ function SegmentedControlInner<T extends string>(
       className={cn(
         segmentedTrackClass,
         size === 'sm' ? 'h-6 text-xs' : 'h-7 text-sm',
-        fullWidth ? 'flex w-full' : undefined,
+        fullWidth ? 'w-full' : undefined,
         disabled && 'pointer-events-none opacity-50',
         className,
       )}
@@ -105,7 +105,7 @@ function SegmentedControlInner<T extends string>(
             disabled={disabled || opt.disabled}
             onClick={() => onValueChange(opt.value)}
             onKeyDown={(e) => onKeyDown(e, i)}
-            className={cn(segmentedItemClass, size === 'sm' && 'px-2')}
+            className={cn(segmentedItemClass, size === 'sm' && 'px-2', fullWidth && 'flex-1')}
           >
             {opt.icon}
             {opt.label != null ? <span className="truncate">{opt.label}</span> : null}

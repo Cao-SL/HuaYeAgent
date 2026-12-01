@@ -1,5 +1,6 @@
 import { app, BrowserWindow, nativeTheme, screen, shell } from 'electron';
 import { join } from 'node:path';
+import { release } from 'node:os';
 import type { Store } from '@huaye/storage';
 
 interface Bounds {
@@ -31,6 +32,9 @@ export function createMainWindow(store: Store): BrowserWindow {
   const isWin = process.platform === 'win32';
   const isMac = process.platform === 'darwin';
   const dark = nativeTheme.shouldUseDarkColors;
+  // Mica 需要 Windows 11 22H2（build 22621）及以上；更早的系统上透明窗口会露出黑底，退回不透明背景
+  const winBuild = isWin ? Number(release().split('.')[2] ?? 0) : 0;
+  const material = isMac || (isWin && winBuild >= 22621);
 
   const win = new BrowserWindow({
     ...bounds,
@@ -39,9 +43,9 @@ export function createMainWindow(store: Store): BrowserWindow {
     show: false,
     title: 'HuaYe Agent',
     // Mica / vibrancy 需要透明窗口底色，侧栏才能透出系统材质
-    backgroundColor: isWin || isMac ? '#00000000' : dark ? '#141416' : '#F7F7F8',
+    backgroundColor: material ? '#00000000' : dark ? '#141416' : '#F7F7F8',
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
-    ...(isWin ? { titleBarOverlay: overlayColors(dark), backgroundMaterial: 'mica' as const } : {}),
+    ...(isWin ? { titleBarOverlay: overlayColors(dark), ...(material ? { backgroundMaterial: 'mica' as const } : {}) } : {}),
     ...(isMac ? { vibrancy: 'sidebar' as const, trafficLightPosition: { x: 16, y: 15 } } : {}),
     ...(!isWin && !isMac ? { titleBarOverlay: overlayColors(dark) } : {}),
     icon: join(__dirname, '../../resources/icon.png'),
@@ -51,6 +55,7 @@ export function createMainWindow(store: Store): BrowserWindow {
       sandbox: true,
       nodeIntegration: false,
       spellcheck: false,
+      additionalArguments: material ? ['--huaye-material'] : [],
     },
   });
 

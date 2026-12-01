@@ -191,8 +191,54 @@ async function bootstrap(): Promise<void> {
   });
 
   if (process.platform === 'darwin') {
+    // macOS 原生菜单：菜单项加速键会先于页面捕获按键，因此通过 app:command 转发给渲染进程
+    const cmd = (command: string) => () => send('app:command', { command });
     Menu.setApplicationMenu(
-      Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]),
+      Menu.buildFromTemplate([
+        {
+          label: app.name,
+          submenu: [
+            { role: 'about', label: '关于 HuaYe Agent' },
+            { type: 'separator' },
+            { label: '设置…', accelerator: 'Cmd+,', click: cmd('settings') },
+            { type: 'separator' },
+            { role: 'services' },
+            { type: 'separator' },
+            { role: 'hide' },
+            { role: 'hideOthers' },
+            { role: 'unhide' },
+            { type: 'separator' },
+            { role: 'quit' },
+          ],
+        },
+        {
+          label: '文件',
+          submenu: [
+            { label: '新对话', accelerator: 'Cmd+N', click: cmd('new') },
+            { label: '打开文件夹…', accelerator: 'Cmd+O', click: cmd('open-folder') },
+            { type: 'separator' },
+            { role: 'close' },
+          ],
+        },
+        { role: 'editMenu' },
+        {
+          label: '显示',
+          submenu: [
+            { label: '命令面板', accelerator: 'Cmd+K', click: cmd('palette') },
+            { label: '侧栏', accelerator: 'Cmd+B', click: cmd('toggle-sidebar') },
+            { label: '工作区', accelerator: 'Cmd+J', click: cmd('toggle-panel') },
+            { type: 'separator' },
+            { role: 'resetZoom' },
+            { role: 'zoomIn' },
+            { role: 'zoomOut' },
+            { type: 'separator' },
+            { role: 'togglefullscreen' },
+            ...(!app.isPackaged ? [{ type: 'separator' as const }, { role: 'reload' as const }, { role: 'toggleDevTools' as const }] : []),
+          ],
+        },
+        { role: 'windowMenu' },
+        { role: 'help', submenu: [{ label: '快捷键', accelerator: 'Cmd+/', click: cmd('shortcuts') }] },
+      ]),
     );
   } else {
     Menu.setApplicationMenu(null);

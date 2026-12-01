@@ -13,7 +13,7 @@ export interface KbdProps extends HTMLAttributes<HTMLElement> {
 const keyClass = (size: 'sm' | 'md') =>
   cn(
     'inline-flex items-center justify-center rounded-sm border border-border bg-subtle font-sans font-medium whitespace-nowrap text-secondary',
-    size === 'sm' ? 'h-4.5 min-w-4.5 px-1 text-[11px] leading-none' : 'h-5 min-w-5 px-1.5 text-xs leading-none',
+    size === 'sm' ? 'h-4.5 min-w-4.5 px-1 text-2xs leading-none' : 'h-5 min-w-5 px-1.5 text-xs leading-none',
   );
 
 /**

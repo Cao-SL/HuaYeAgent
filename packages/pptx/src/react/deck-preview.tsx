@@ -23,7 +23,7 @@ const THUMB_W = 168;
 const CSS = `
 .hy-pptx{--hy-bg:var(--bg-app,#F7F7F8);--hy-surface:var(--bg-surface,#FFFFFF);--hy-subtle:var(--bg-subtle,#F0F0F2);--hy-border:var(--border,#E6E6EA);--hy-text:var(--text-primary,#1A1A1E);--hy-text2:var(--text-secondary,#5F5F6B);--hy-text3:var(--text-tertiary,#9494A0);--hy-accent:var(--accent,#5B5BD6);--hy-accent-hover:var(--accent-hover,#4C4CC4);--hy-ease:cubic-bezier(0.2,0,0,1)}
 .hy-pptx:focus{outline:none}
-.hy-pptx-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;min-width:32px;padding:0 10px;border-radius:8px;border:none;background:transparent;color:var(--hy-text2);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:background-color 120ms var(--hy-ease),color 120ms var(--hy-ease),transform 120ms var(--hy-ease)}
+.hy-pptx-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;min-width:32px;padding:0 10px;border-radius:8px;border:none;background:transparent;color:var(--hy-text2);font:inherit;font-size:13px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background-color 120ms var(--hy-ease),color 120ms var(--hy-ease),transform 120ms var(--hy-ease)}
 .hy-pptx-btn:hover:not(:disabled){background:var(--hy-subtle);color:var(--hy-text)}
 .hy-pptx-btn:active:not(:disabled){transform:scale(0.97)}
 .hy-pptx-btn:disabled{opacity:.38;cursor:default}
@@ -74,6 +74,25 @@ function useElementSize<T extends HTMLElement>(): [RefObject<T | null>, { w: num
   return [ref, size];
 }
 
+function useWidthOf(ref: RefObject<HTMLElement | null>): number {
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = (): void => setW(el.clientWidth);
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref]);
+  return w;
+}
+
+/** 容器窄于此宽度时改为上下布局：主视图在上，缩略图横向排在下方 */
+const COMPACT_BELOW = 640;
+const COMPACT_THUMB_W = 112;
+
 function useWindowSize(active: boolean): { w: number; h: number } {
   const get = (): { w: number; h: number } =>
     typeof window === 'undefined' ? { w: 1280, h: 720 } : { w: window.innerWidth, h: window.innerHeight };
@@ -103,6 +122,8 @@ export function DeckPreview({ deck, onSlideChange, index: controlled, resolveIma
   const rootRef = useRef<HTMLDivElement>(null);
   const thumbRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const win = useWindowSize(presenting);
+  const rootW = useWidthOf(rootRef);
+  const compact = rootW > 0 && rootW < COMPACT_BELOW;
 
   // 受控 index 变化时同步（渲染期调整 state，避免 effect 回弹）
   if (controlled !== prevControlled) {
@@ -215,6 +236,7 @@ export function DeckPreview({ deck, onSlideChange, index: controlled, resolveIma
       aria-label={`演示文稿预览：${deck.title}`}
       style={{
         display: 'flex',
+        flexDirection: compact ? 'column' : 'row',
         height: '100%',
         minHeight: 320,
         background: 'var(--hy-bg)',
@@ -226,14 +248,18 @@ export function DeckPreview({ deck, onSlideChange, index: controlled, resolveIma
       <style>{CSS}</style>
       <nav
         aria-label="幻灯片缩略图"
-        style={{ width: THUMB_W + 52, flex: 'none', overflowY: 'auto', padding: '16px 12px 16px 8px', display: 'flex', flexDirection: 'column', gap: 12 }}
+        style={
+          compact
+            ? { order: 2, flex: 'none', overflowX: 'auto', overflowY: 'hidden', padding: '4px 12px 12px', display: 'flex', flexDirection: 'row', gap: 8 }
+            : { width: THUMB_W + 52, flex: 'none', overflowY: 'auto', padding: '16px 12px 16px 8px', display: 'flex', flexDirection: 'column', gap: 12 }
+        }
       >
         {laid.slides.map((s, i) => {
           const src = deck.slides[i];
           if (!src) return null;
           return (
             <div key={src.id ?? i} className="hy-pptx-row" data-active={i === current} style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-              <span className="hy-pptx-num">{i + 1}</span>
+              {!compact && <span className="hy-pptx-num">{i + 1}</span>}
               <button
                 ref={(el) => {
                   thumbRefs.current[i] = el;
@@ -246,7 +272,7 @@ export function DeckPreview({ deck, onSlideChange, index: controlled, resolveIma
                 onClick={() => go(i)}
                 tabIndex={-1}
               >
-                <SlideView slide={src} theme={laid.theme} width={THUMB_W} laidOut={s} resolveImageUrl={resolveImageUrl} />
+                <SlideView slide={src} theme={laid.theme} width={compact ? COMPACT_THUMB_W : THUMB_W} laidOut={s} resolveImageUrl={resolveImageUrl} />
                 {s.warnings.length > 0 && (
                   <span
                     aria-label="有排版提示"
@@ -259,7 +285,7 @@ export function DeckPreview({ deck, onSlideChange, index: controlled, resolveIma
         })}
       </nav>
 
-      <main style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', padding: '16px 24px 12px 12px', gap: 12 }}>
+      <main style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', padding: compact ? '12px 12px 8px' : '16px 24px 12px 12px', gap: 12 }}>
         <div ref={stageRef} style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           {slide && ls && stageW > 0 && (
             <div className="hy-pptx-stage-card">

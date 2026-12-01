@@ -94,6 +94,14 @@ export const useChat = create<ChatState>((set, get) => ({
           runs: { ...s.runs, [cid]: { runId: e.runId, startedAt: Date.now(), live: null, progress: {}, approvals: [], running: {} } },
           lastEnd: { ...s.lastEnd, [cid]: undefined },
         });
+        // 发送 / 重新生成 / 编辑重发都会在服务端改写历史（追加用户消息或截断），运行开始时与服务端对齐
+        void api.conversations.messages(cid).then((fetched) => {
+          const cur = get().messages[cid] ?? [];
+          const known = new Set(fetched.map((m) => m.id));
+          const lastFetched = fetched.at(-1)?.createdAt ?? 0;
+          const extras = cur.filter((m) => !known.has(m.id) && m.createdAt >= lastFetched);
+          set({ messages: { ...get().messages, [cid]: [...fetched, ...extras] } });
+        });
         break;
       case 'message_start':
         if (!run) {
@@ -177,13 +185,14 @@ export const useChat = create<ChatState>((set, get) => ({
 export function indexToolResults(messages: CanonicalMessage[]): Map<string, ToolResultBlock> {
   const map = new Map<string, ToolResultBlock>();
   for (const m of messages) {
-    if (m.role !== 'user') continue;
+    if (m.role !== 'tool' && m.role !== 'user') continue;
     for (const b of m.content) if (b.type === 'tool_result') map.set(b.callId, b);
   }
   return map;
 }
 
-/** 只含工具结果的 user 消息不单独显示 */
+/** 工具结果消息（role=tool，或旧数据中只含 tool_result 的 user 消息）不单独显示 */
 export function isToolResultMessage(m: CanonicalMessage): boolean {
+  if (m.role === 'tool') return true;
   return m.role === 'user' && m.content.length > 0 && m.content.every((b) => b.type === 'tool_result');
 }

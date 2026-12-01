@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Toaster as SonnerToaster, toast, type ExternalToast, type ToasterProps } from 'sonner';
 import { cn } from '../lib/cn';
 import { useResolvedTheme } from '../lib/use-theme';
+import { glassSurface } from './popover';
 import { Spinner } from './spinner';
 
 export { toast };
@@ -35,19 +36,19 @@ export function Toaster({ toastOptions, className, ...props }: ToasterProps) {
         unstyled: true,
         classNames: {
           toast: cn(
-            'group flex w-(--width) items-center gap-3 rounded-xl border border-border bg-surface py-2.5 pr-2.5 pl-4',
-            'text-base text-primary shadow-sm',
+            'group flex w-(--width) items-center gap-2.5 rounded-xl py-2 pr-2 pl-3.5 text-sm',
+            glassSurface,
           ),
           content: 'flex min-w-0 flex-1 flex-col gap-0.5',
           title: 'font-medium leading-snug',
-          description: 'text-sm text-secondary leading-snug',
+          description: 'text-xs text-secondary leading-snug',
           icon: 'flex shrink-0 items-center',
           actionButton: cn(
-            'h-7 shrink-0 rounded-md px-2.5 text-sm font-medium text-accent transition-colors',
+            'h-6 shrink-0 rounded-sm px-2 text-sm font-medium text-accent transition-colors',
             'hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-accent',
           ),
           cancelButton:
-            'h-7 shrink-0 rounded-md px-2.5 text-sm font-medium text-secondary transition-colors hover:bg-subtle hover:text-primary',
+            'h-6 shrink-0 rounded-sm px-2 text-sm font-medium text-secondary transition-colors hover:bg-subtle hover:text-primary',
           closeButton: 'text-tertiary hover:text-primary',
           ...toastOptions?.classNames,
         },

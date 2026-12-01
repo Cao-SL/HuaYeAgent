@@ -258,6 +258,9 @@
   --color-control-hover: var(--bg-control-hover);
   --color-glass-border: var(--border-glass);
   --color-toggle-off: var(--toggle-off);
+  /* 反色实心按钮（停止生成等），跟随明暗自动反转 */
+  --color-inverse: var(--text-primary);
+  --color-on-inverse: var(--bg-app);
 
   /* 文字色只注册到 text-*，避免出现语义混乱的 bg-primary */
   --text-color-primary: var(--text-primary);
@@ -287,6 +290,9 @@
 
 @theme {
   /* 字号阶梯：12 辅助 · 13 侧栏/标签 · 14 界面正文 · 15 对话正文 · 17 小标题 · 20 标题 · 28 空状态 */
+  /* 键帽、徽标等极小文字 */
+  --text-2xs: 11px;
+  --text-2xs--line-height: 1.2;
   --text-xs: 12px;
   --text-xs--line-height: 1.5;
   --text-sm: 13px;
@@ -376,12 +382,15 @@
     background-color: var(--bg-app);
     color: var(--text-primary);
     font-family: var(--font-ui);
-    font-size: 13px;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
     font-feature-settings: 'cv11', 'ss01';
+  }
+  /* 界面正文 13px（Mac 风格）只设在 body：html 保持 16px，Tailwind 的 rem 间距 / 尺寸才与 DESIGN.md 的像素值一致 */
+  body {
+    font-size: 13px;
   }
 
   ::selection {

@@ -1,4 +1,4 @@
-import { createImageGenerator, createVideoGenerator, listMediaModels } from '@huaye/media';
+import { createImageGenerator, createVideoGenerator, defaultMediaModel, listMediaModels } from '@huaye/media';
 import type { GeneratedMedia, ImageGenRequest, MediaProgress, VideoGenRequest } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
 import type { MediaModelOption } from '../shared/api';
@@ -11,10 +11,17 @@ export class MediaService {
     const s = this.store.getSettings();
     const providerId = kind === 'image' ? s.imageProviderId : s.videoProviderId;
     const model = kind === 'image' ? s.imageModel : s.videoModel;
-    if (!providerId || !model) return null;
-    const p = this.store.getProvider(providerId);
-    if (!p || !p.enabled) return null;
-    return { providerId, model };
+    if (providerId && model) {
+      const p = this.store.getProvider(providerId);
+      if (p?.enabled) return { providerId, model };
+    }
+    // 未显式选择时自动使用第一个支持该能力的已配置服务：填好 OpenAI / Gemini Key 即可生成图片
+    for (const p of this.store.listProviders()) {
+      if (!p.enabled || (!p.hasKey && p.protocol !== 'mock')) continue;
+      const m = defaultMediaModel(p.protocol, kind);
+      if (m) return { providerId: p.id, model: m };
+    }
+    return null;
   }
 
   imageAvailable(): boolean {

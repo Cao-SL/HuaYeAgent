@@ -300,6 +300,7 @@ describe('misc', () => {
 
   it('title helpers', () => {
     expect(cleanTitle('标题：「如何学习 Rust」。')).toBe('如何学习 Rust');
+    expect(cleanTitle('## **演示回复**')).toBe('演示回复');
     expect(fallbackTitle('  ')).toBe('新对话');
     expect(fallbackTitle('a'.repeat(30))).toHaveLength(21);
   });
