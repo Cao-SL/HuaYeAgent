@@ -101,6 +101,21 @@ describe('Store', () => {
     expect(s.usageSummary(c.id)).toEqual([{ model: 'gpt', inputTokens: 11, outputTokens: 6, messages: 2 }]);
   });
 
+  it('audit keeps structured refs and tolerates legacy / malformed rows', () => {
+    const summaryRef = { key: 'action.shell', params: { command: 'ls' } };
+    const reasonRef = { key: 'decision.execAsk', params: { mode: { key: 'decision.mode.ask' } } };
+    s.addAudit({ ts: 1, tool: 'shell', kind: 'execute', summary: '执行 ls', summaryRef, verdict: 'ask', reason: '请求模式：执行命令前需要确认', reasonRef });
+    // 旧版本写入的记录没有引用列；损坏的 JSON 也不应让列表读取失败
+    s.db
+      .prepare(`INSERT INTO audit_log(ts, tool, kind, summary, verdict, reason, reason_ref) VALUES(2, 'read_file', 'read', '读取 a', 'allow', 'ok', '{"bad":1}')`)
+      .run();
+    const [legacy, fresh] = s.listAudit();
+    expect(fresh).toMatchObject({ summary: '执行 ls', summaryRef, reasonRef });
+    expect(legacy).toMatchObject({ summary: '读取 a', reason: 'ok' });
+    expect(legacy!.summaryRef).toBeUndefined();
+    expect(legacy!.reasonRef).toBeUndefined();
+  });
+
   it('rules, audit, decks, checkpoints, secrets', () => {
     const r = s.addRule({ effect: 'allow', pattern: 'Shell(git status*)', scope: 'global' });
     expect(s.listRules()).toHaveLength(1);

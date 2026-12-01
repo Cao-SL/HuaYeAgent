@@ -21,6 +21,7 @@ import {
   type SubagentRunner,
   type Tool,
   type ToolContext,
+  type ToolDescribeContext,
 } from '@huaye/agent-core';
 import { createPermissionChecker, suggestPattern } from '@huaye/permissions';
 import { createExecutor, createGuardedFs, detectShell } from '@huaye/sandbox';
@@ -47,7 +48,7 @@ import type { ProviderService } from './provider-service';
 import type { WebService } from './web-service';
 import type { SkillsService } from './skills-service';
 import { gitSnapshot } from './git';
-import { mt } from './i18n';
+import { mt, mtText } from './i18n';
 import { anchorAt, fork, startOf, summarize, switchTo, type BranchBook } from './branches';
 import type { BranchInfo } from '../shared/api';
 
@@ -85,8 +86,18 @@ function localDate(): string {
 }
 
 /** 子代理进度里显示的一句话：工具标题 + 最有辨识度的参数 */
-function describeCall(reg: ToolRegistry<ToolServices>, name: string, input: unknown): string {
+/** 子代理进度里的一步（只给用户看）：优先用工具自己的结构化摘要以跟随界面语言，不行再退回「工具名 + 主参数」 */
+function describeCall(reg: ToolRegistry<ToolServices>, name: string, input: unknown, dctx: ToolDescribeContext): string {
   const t = reg.get(name);
+  const parsed = t?.inputSchema.safeParse(input);
+  if (t && parsed?.success) {
+    try {
+      const action = t.describe(parsed.data, dctx);
+      return mtText(action.summaryRef, action.summary);
+    } catch {
+      // describe 可能因路径越界等抛错；进度文字不值得因此中断，用下面的简述
+    }
+  }
   const obj = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
   const arg = ['path', 'pattern', 'command', 'url', 'query'].map((k) => obj[k]).find((v) => typeof v === 'string');
   return `${t?.title ?? name}${typeof arg === 'string' ? ` ${arg.slice(0, 80)}` : ''}`;
@@ -438,7 +449,12 @@ export class AgentService {
       }
     }
 
-    const makeDeps = (rs: FileReadState, emitEvent: (e: AgentEvent) => void, registry: ToolRegistry<ToolServices>): AgentDeps<ToolServices> => ({
+    const describeContext = (): ToolDescribeContext => ({
+      cwd,
+      projectRoot,
+      resolvePath: (p) => (/^([a-zA-Z]:[\\/]|[\\/])/.test(p) ? p : join(cwd, p)),
+    });
+    const makeDeps = (rs: FileReadState,emitEvent: (e: AgentEvent) => void, registry: ToolRegistry<ToolServices>): AgentDeps<ToolServices> => ({
       provider,
       tools: registry,
       permissions: this.checker,
@@ -453,7 +469,7 @@ export class AgentService {
             this.approvals.delete(request.id);
             reject(new Error('cancelled'));
           });
-          if (settings.notifications) this.d.notify(mt('notify.approval'), request.action.summary);
+          if (settings.notifications) this.d.notify(mt('notify.approval'), mtText(request.action.summaryRef, request.action.summary));
         }),
       toolContext: (call, signal, progress): ToolContext<ToolServices> => ({
         cwd,
@@ -468,11 +484,7 @@ export class AgentService {
         readState: rs,
         services,
       }),
-      describeContext: () => ({
-        cwd,
-        projectRoot,
-        resolvePath: (p) => (/^([a-zA-Z]:[\\/]|[\\/])/.test(p) ? p : join(cwd, p)),
-      }),
+      describeContext,
       resolveMedia: (msgs) => this.d.assets.resolveMessages(msgs),
       saveImageOutput: async (mimeType, b64) =>
         (await this.d.assets.save(Buffer.from(b64, 'base64'), { mimeType, conversationId: conv.id })).id,
@@ -484,8 +496,10 @@ export class AgentService {
           tool: action.tool,
           kind: action.kind,
           summary: action.summary,
+          summaryRef: action.summaryRef,
           verdict: decision.verdict,
           reason: decision.reason,
+          reasonRef: decision.reasonRef,
           detail: { callId: call.id, command: action.command, paths: action.paths, hosts: action.hosts },
         }),
       auditOutcome: (id, outcome) => store.setAuditOutcome(id, outcome),
@@ -520,7 +534,9 @@ export class AgentService {
               for (const b of e.message.content) {
                 if (b.type !== 'tool_call') continue;
                 steps++;
-                tctx.progress(`${input.description} · 第 ${steps} 步：${describeCall(sub, b.name, b.input)}`);
+                tctx.progress(
+                  mt('subagent.progress', { description: input.description, step: steps, action: describeCall(sub, b.name, b.input, describeContext()) }),
+                );
               }
             }
           },

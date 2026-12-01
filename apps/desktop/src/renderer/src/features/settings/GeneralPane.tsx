@@ -19,7 +19,9 @@ export function GeneralPane(): ReactElement {
   const update = useApp((s) => s.updateSettings);
   const t = useT();
 
-  const modelOptions = useMemo(() => chatModelOptions(providers, models), [providers, models]);
+  // 演示服务名随语言显示，所以语言也是依赖
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const modelOptions = useMemo(() => chatModelOptions(providers, models), [providers, models, t.lang]);
   const defaultKey =
     settings.defaultProviderId && settings.defaultModel ? modelKey(settings.defaultProviderId, settings.defaultModel) : undefined;
 

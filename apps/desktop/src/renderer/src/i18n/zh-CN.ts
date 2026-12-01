@@ -1,3 +1,5 @@
+import { ACTION_TEXT_ZH } from '@huaye/shared';
+
 /**
  * 简体中文文案，是所有界面文案的唯一来源：新增 key 先加在这里，en-US 缺 key 会直接编译失败。
  *
@@ -687,4 +689,6 @@ export const zhCN = {
   'deck.notes': '备注',
   'deck.presentMode': '演示模式',
   'deck.exitPresent': '退出演示',
+  // 操作摘要与权限原因的模板由 @huaye/shared 统一提供（包内要用同一份中文写审计库），这里并入以便 t() 与键集合校验覆盖
+  ...ACTION_TEXT_ZH,
 } as const;

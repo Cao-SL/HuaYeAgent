@@ -31,7 +31,8 @@ export class UpdateService {
   }
 
   getStatus(): UpdateStatus {
-    return this.status;
+    // 禁用原因在读取时才翻译：构造发生在启动时，之后用户可能切换了语言
+    return this.status.state === 'disabled' ? { state: 'disabled', reason: mt('update.devBuild') } : this.status;
   }
 
   start(): void {
@@ -50,7 +51,7 @@ export class UpdateService {
   }
 
   check(): Promise<UpdateStatus> {
-    if (!this.o.enabled) return Promise.resolve(this.status);
+    if (!this.o.enabled) return Promise.resolve(this.getStatus());
     // 下载中 / 已就绪时再检查会重新触发下载，没有意义
     if (this.status.state === 'downloading' || this.status.state === 'ready') return Promise.resolve(this.status);
     this.inflight ??= this.runCheck().finally(() => {

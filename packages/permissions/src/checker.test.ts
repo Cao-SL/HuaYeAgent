@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { ActionDescriptor, PermissionContext, PermissionMode, PermissionRule, ToolKind, Verdict } from '@huaye/shared';
+import {
+  actionText,
+  localizeAction,
+  type ActionDescriptor,
+  type PermissionContext,
+  type PermissionMode,
+  type PermissionRule,
+  type ToolKind,
+  type Verdict,
+} from '@huaye/shared';
 import { createPermissionChecker } from './checker';
 
 const checker = createPermissionChecker({ platform: 'linux', homeDir: '/home/alice' });
@@ -220,5 +229,47 @@ describe('规则优先级：黑名单 → deny → allow → 模式默认', () =
   });
   it('非法规则被忽略', () => {
     expect(checker.check(sh('git status'), ctx('ask', { rules: [rule('Shell(git')] })).verdict).toBe('ask');
+  });
+});
+
+describe('结构化原因（界面按语言渲染）', () => {
+  const en = (d: { reasonRef?: Parameters<typeof localizeAction>[0] }) => (d.reasonRef ? localizeAction(d.reasonRef, 'en-US') : null);
+
+  it('每条判定都带 reasonRef，且其中文渲染与存档的 reason 完全一致', () => {
+    const actions = [
+      ...Object.values(sample),
+      sh('echo hi > /tmp/out.txt'),
+      sh('cat <<EOF\nx\nEOF'),
+      sh('rm -rf /'),
+      sh('   '),
+      { tool: 'read_file', kind: 'read', summary: '', paths: ['/home/alice/.ssh/id_rsa'] } satisfies ActionDescriptor,
+      { tool: 'web_fetch', kind: 'network', summary: '', hosts: ['a.com', 'b.com'] } satisfies ActionDescriptor,
+    ];
+    for (const mode of ['plan', 'ask', 'auto', 'full'] as const) {
+      for (const a of actions) {
+        const d = checker.check(a, ctx(mode, { rules: [rule('Shell(git status*)')] }));
+        expect(d.reasonRef, d.reason).toBeDefined();
+        expect(actionText(d.reasonRef!)).toBe(d.reason);
+        expect(en(d), d.reason).not.toMatch(/[一-鿿]/);
+      }
+    }
+  });
+
+  it('英文原因：模式名、命令、主机列表、重定向与黑名单', () => {
+    expect(en(checker.check(sh('npm install lodash'), ctx('auto')))).toBe(
+      'Auto edit: “npm install lodash” isn’t on the auto-allow list, so it needs confirmation',
+    );
+    expect(en(checker.check({ tool: 'web_fetch', kind: 'network', summary: '', hosts: ['a.com', 'b.com'] }, ctx('ask')))).toBe(
+      'Ask first: network access (a.com, b.com) needs confirmation',
+    );
+    expect(en(checker.check(sh('echo hi > /tmp/out.txt'), ctx('auto')))).toBe(
+      'Auto edit: modifying files outside the workspace needs confirmation (redirects to /tmp/out.txt)',
+    );
+    expect(en(checker.check({ tool: 'read_file', kind: 'read', summary: '', paths: ['/home/alice/.ssh/id_rsa'] }, ctx('full')))).toBe(
+      'Blocked for safety: reading the SSH key folder isn’t allowed (/home/alice/.ssh/id_rsa)',
+    );
+    expect(en(checker.check(sh('git status'), ctx('ask', { rules: [rule('Shell(git status*)')] })))).toBe(
+      'Matches allow rule Shell(git status*)',
+    );
   });
 });

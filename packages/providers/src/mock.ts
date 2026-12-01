@@ -17,7 +17,51 @@ export function splitWords(text: string): string[] {
   return out;
 }
 
-function demoReply(question: string): string {
+const CJK_RE = /[぀-ヿ㐀-鿿가-힯豈-﫿]/;
+
+/**
+ * 演示回复跟随用户的语言：不含中日韩字符就用英文。
+ * mock 拿不到界面语言设置，按输入判断最接近真实模型的行为；E2E 发中文并断言「演示回复」，仍走中文分支。
+ */
+export function prefersEnglish(text: string): boolean {
+  // 生成标题的请求把对话包成「用户：… 助手：…」，这两个标签是给模型的固定中文，不代表用户的语言
+  return !CJK_RE.test(text.replace(/(^|\n)(用户|助手)：/g, '$1'));
+}
+
+function demoReplyEn(question: string): string {
+  const q = question.trim() || '(empty message)';
+  return [
+    `## Demo reply`,
+    ``,
+    `You asked: “${q}”`,
+    ``,
+    `This is a deterministic reply from the **mock** model, used for development and end-to-end tests:`,
+    ``,
+    `- Supports Markdown headings and lists`,
+    `- Supports inline math $E=mc^2$`,
+    `- Supports code blocks and tables`,
+    ``,
+    '```ts',
+    `function greet(name: string): string {`,
+    '  return `Hello, ${name}!`;',
+    `}`,
+    '```',
+    ``,
+    `| Capability | Status |`,
+    `| --- | --- |`,
+    `| Streaming | ✅ |`,
+    `| Tool calls | ✅ |`,
+    ``,
+    `Block math:`,
+    ``,
+    `$$`,
+    `\\int_0^1 x^2 \\, dx = \\frac{1}{3}`,
+    `$$`,
+  ].join('\n');
+}
+
+export function demoReply(question: string): string {
+  if (prefersEnglish(question)) return demoReplyEn(question);
   const q = question.trim() || '（空消息）';
   return [
     `## 演示回复`,
@@ -103,7 +147,9 @@ export class MockProvider extends BaseProvider {
         .replace(/\s+/g, ' ')
         .trim();
       const short = summary.length > 80 ? `${summary.slice(0, 80)}…` : summary;
-      const text = `工具结果：${short}`;
+      // `/tool` 命令本身不带语言信息：去掉命令后没剩下文字时保持中文（E2E 断言「工具结果」）
+      const rest = lastUserText(req.messages).replace(TOOL_RE, '').trim();
+      const text = rest && prefersEnglish(rest) ? `Tool result: ${short}` : `工具结果：${short}`;
       yield* this.streamText(text, signal);
       yield { type: 'usage', usage: { inputTokens, outputTokens: approxTokens(text) } };
       yield { type: 'done', stopReason: 'end' };
@@ -138,7 +184,9 @@ export class MockProvider extends BaseProvider {
 
     let outputText = '';
     if (req.thinking?.enabled) {
-      const thought = `用户在问「${question.slice(0, 40)}」，我先组织一个包含多种格式的演示回答。`;
+      const thought = prefersEnglish(question)
+        ? `The user is asking “${question.slice(0, 40)}”. I’ll put together a demo answer that uses several formats.`
+        : `用户在问「${question.slice(0, 40)}」，我先组织一个包含多种格式的演示回答。`;
       outputText += thought;
       yield* this.streamText(thought, signal, 'thinking_delta');
     }

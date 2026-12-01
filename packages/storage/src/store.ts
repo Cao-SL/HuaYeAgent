@@ -1,5 +1,6 @@
 import {
   DEFAULT_SETTINGS,
+  localizedTextSchema,
   newId,
   type AppSettings,
   type Asset,
@@ -8,6 +9,7 @@ import {
   type CheckpointRecord,
   type ConversationRecord,
   type DeckRecord,
+  type LocalizedText,
   type McpServerRecord,
   type ModelRecord,
   type PermissionRule,
@@ -37,6 +39,12 @@ const json = <T>(v: unknown, fallback: T): T => {
   } catch {
     return fallback;
   }
+};
+
+/** 结构化文案引用来自数据库，格式不对（被手改、版本错乱）时当作没有，界面会退回中文原文 */
+const localizedRef = (v: unknown): LocalizedText | undefined => {
+  const r = localizedTextSchema.safeParse(json<unknown>(v, undefined));
+  return r.success ? r.data : undefined;
 };
 
 export class Store {
@@ -685,8 +693,8 @@ export class Store {
   addAudit(e: Omit<AuditEntry, 'id'>): number {
     const res = this.db
       .prepare(
-        `INSERT INTO audit_log(ts, conversation_id, run_id, tool, kind, summary, verdict, reason, outcome, detail)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO audit_log(ts, conversation_id, run_id, tool, kind, summary, verdict, reason, outcome, detail, summary_ref, reason_ref)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         e.ts,
@@ -699,6 +707,8 @@ export class Store {
         e.reason,
         e.outcome ?? null,
         e.detail === undefined ? null : JSON.stringify(e.detail),
+        e.summaryRef ? JSON.stringify(e.summaryRef) : null,
+        e.reasonRef ? JSON.stringify(e.reasonRef) : null,
       );
     return Number(res.lastInsertRowid);
   }
@@ -723,8 +733,10 @@ export class Store {
       tool: String(r.tool),
       kind: String(r.kind),
       summary: String(r.summary),
+      summaryRef: localizedRef(r.summary_ref),
       verdict: r.verdict as AuditEntry['verdict'],
       reason: String(r.reason),
+      reasonRef: localizedRef(r.reason_ref),
       outcome: str(r.outcome) as AuditEntry['outcome'],
       detail: json(r.detail, undefined),
     }));

@@ -268,14 +268,16 @@ function AuditGroup(): ReactElement {
         <div className="max-h-80 divide-y divide-border overflow-y-auto">
           {entries.map((e) => {
             const v = VERDICT[e.verdict];
+            const summary = t.text(e.summaryRef, e.summary);
+            const reason = t.text(e.reasonRef, e.reason);
             return (
               <div key={e.id} className="flex min-h-9 items-center gap-3 px-3.5 py-1.5 text-xs">
                 <span className="w-24 shrink-0 font-mono text-tertiary tabular-nums">{formatTime(e.ts)}</span>
                 <span className="w-28 shrink-0 truncate font-mono text-secondary" title={e.tool}>
                   {e.tool}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-sm text-primary" title={e.reason ? `${e.summary}\n${e.reason}` : e.summary}>
-                  {e.summary}
+                <span className="min-w-0 flex-1 truncate text-sm text-primary" title={reason ? `${summary}\n${reason}` : summary}>
+                  {summary}
                 </span>
                 {e.outcome ? (
                   <span className={cn('shrink-0 text-tertiary', e.outcome === 'error' && 'text-danger')}>{t(OUTCOME[e.outcome])}</span>

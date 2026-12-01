@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppUpdater } from 'electron-updater';
 import type { UpdateStatus } from '../shared/api';
+import { initMainI18n } from './i18n';
 import { CHECK_INTERVAL_MS, describeUpdateError, FIRST_CHECK_DELAY_MS, UpdateService } from './updater';
 
 type CheckImpl = (u: FakeUpdater) => Promise<unknown>;
@@ -52,6 +53,19 @@ describe('UpdateService', () => {
     expect(await svc.check()).toEqual({ state: 'disabled', reason: '开发版本不检查更新' });
     svc.start();
     expect(load).not.toHaveBeenCalled();
+  });
+
+  it('禁用原因在读取时按当前语言翻译（启动后切换语言也生效）', async () => {
+    let lang: 'zh-CN' | 'en-US' = 'zh-CN';
+    initMainI18n(() => lang);
+    try {
+      const svc = new UpdateService({ enabled: false, load: vi.fn(), emit: () => undefined });
+      lang = 'en-US';
+      expect(svc.getStatus()).toEqual({ state: 'disabled', reason: 'Development builds don’t check for updates' });
+      expect(await svc.check()).toEqual({ state: 'disabled', reason: 'Development builds don’t check for updates' });
+    } finally {
+      initMainI18n(() => 'zh-CN');
+    }
   });
 
   it('没有新版本时进入 latest，并按配置关闭退出时自动安装', async () => {

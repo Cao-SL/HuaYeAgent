@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
+import type { LocalizedText } from '@huaye/shared';
 import { useApp } from '../stores/app';
-import { translate, translateRich, type Language, type MessageKey, type MessageParams } from './core';
+import { translate, translateRich, translateText, type Language, type MessageKey, type MessageParams } from './core';
 
 export * from './core';
 
@@ -8,6 +9,8 @@ export interface Translator {
   (key: MessageKey, params?: MessageParams): string;
   /** 参数含 React 节点时使用 */
   rich(key: MessageKey, params: Readonly<Record<string, ReactNode>>): ReactNode;
+  /** 渲染包内产出的结构化文案；没有 ref 或无法识别时显示 fallback */
+  text(ref: LocalizedText | undefined, fallback: string): string;
   readonly lang: Language;
 }
 
@@ -21,6 +24,7 @@ export function useT(): Translator {
     return Object.assign(fn, {
       rich: (key: MessageKey, params: Readonly<Record<string, ReactNode>>) =>
         translateRich(lang, key, params),
+      text: (ref: LocalizedText | undefined, fallback: string) => translateText(lang, ref, fallback),
       lang,
     });
   }, [lang]);

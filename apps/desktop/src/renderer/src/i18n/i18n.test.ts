@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { detectLanguage, getLanguage, setLanguage, t, translate, type MessageKey } from './core';
+import { detectLanguage, getLanguage, setLanguage, t, translate, translateText, type MessageKey } from './core';
 import { enUS } from './en-US';
 import { zhCN } from './zh-CN';
 
@@ -65,6 +65,27 @@ describe('translate', () => {
     expect(t('common.newChat')).toBe(enUS['common.newChat']);
     setLanguage('zh-CN');
     expect(t('common.newChat')).toBe(zhCN['common.newChat']);
+  });
+});
+
+describe('translateText (permission summaries and reasons)', () => {
+  const summaryRef = { key: 'action.webFetch', params: { url: 'https://example.com' } };
+  const reasonRef = {
+    key: 'decision.networkHostsAsk',
+    params: { mode: { key: 'decision.mode.ask' }, hosts: ['example.com'] },
+  };
+
+  it('formats structured refs in both languages', () => {
+    expect(translateText('en-US', summaryRef, 'x')).toBe('Fetch https://example.com');
+    expect(translateText('zh-CN', summaryRef, 'x')).toBe('读取网页 https://example.com');
+    expect(translateText('en-US', reasonRef, 'x')).toBe('Ask first: network access (example.com) needs confirmation');
+    expect(translateText('zh-CN', reasonRef, 'x')).toBe('请求模式：访问网络（example.com）需要确认');
+  });
+
+  it('falls back to the stored text for legacy rows and unknown keys', () => {
+    expect(translateText('en-US', undefined, '读取 a.txt')).toBe('读取 a.txt');
+    expect(translateText('en-US', { key: 'action.fromNewerVersion' }, '旧文本')).toBe('旧文本');
+    expect(translateText('en-US', { key: 'common.newChat', params: { x: { key: 'missing' } } }, '旧文本')).toBe('旧文本');
   });
 });
 

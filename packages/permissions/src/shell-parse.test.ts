@@ -62,8 +62,8 @@ describe('parseShell / splitCommand', () => {
   });
 
   it('未闭合引号与 heredoc 标记为 unsafe', () => {
-    expect(parseShell('echo "abc').unsafe).toContain('引号未闭合');
-    expect(parseShell('cat <<EOF\nhi\nEOF').unsafe).toContain('包含 heredoc');
+    expect(parseShell('echo "abc').unsafe).toContain('quoteUnclosed');
+    expect(parseShell('cat <<EOF\nhi\nEOF').unsafe).toContain('heredoc');
   });
 
   it('注释被忽略', () => {

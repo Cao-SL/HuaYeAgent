@@ -135,6 +135,11 @@ const MIGRATIONS: string[] = [
     created_at INTEGER NOT NULL
   );
   `,
+  // 操作摘要 / 判定原因的结构化引用（LocalizedText JSON），界面按语言渲染；旧记录为 NULL，退回中文原文
+  `
+  ALTER TABLE audit_log ADD COLUMN summary_ref TEXT;
+  ALTER TABLE audit_log ADD COLUMN reason_ref TEXT;
+  `,
 ];
 
 export type Db = DatabaseSync;

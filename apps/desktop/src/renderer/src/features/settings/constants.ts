@@ -1,7 +1,7 @@
 import type { AccentSetting, ModelRecord, PermissionMode, Protocol, ProviderError, ProviderErrorKind, ProviderRecord } from '@huaye/shared';
 import { PERMISSION_MODES } from '@huaye/shared';
 import type { BadgeTone, SelectOption } from '@huaye/ui';
-import { getLanguage, t, type MessageKey } from '../../i18n/core';
+import { DICTIONARIES, getLanguage, t, type MessageKey } from '../../i18n/core';
 
 // 以下文案都在调用时翻译（而不是模块加载时求值），这样切换语言后重新渲染即可生效
 
@@ -21,6 +21,16 @@ export function protocolLabel(p: Protocol): string {
 /** 新建服务时按协议给一个默认名字，省去用户命名；名字会存进数据库，取创建时的界面语言 */
 export function protocolDefaultName(p: Protocol): string {
   return p === 'mock' ? t('protocol.mockName') : { openai: 'OpenAI', anthropic: 'Anthropic', gemini: 'Gemini' }[p];
+}
+
+/**
+ * 显示用的服务名。演示服务的默认名是按创建时语言存进数据库的（E2E / 引导页自动创建），
+ * 只要用户没改过名，就按当前语言显示；用户自己起的名字原样显示。
+ */
+export function providerDisplayName(p: Pick<ProviderRecord, 'name' | 'protocol'>): string {
+  if (p.protocol !== 'mock') return p.name;
+  const isDefault = Object.values(DICTIONARIES).some((d) => d['protocol.mockName'] === p.name);
+  return isDefault ? t('protocol.mockName') : p.name;
 }
 
 export function protocolOptions(): SelectOption<Protocol>[] {
@@ -90,11 +100,10 @@ export function chatModelOptions(providers: ProviderRecord[], models: ModelRecor
   const enabled = new Map(providers.filter((p) => p.enabled).map((p) => [p.id, p]));
   return models
     .filter((m) => m.enabled && enabled.has(m.providerId))
-    .map((m) => ({
-      value: modelKey(m.providerId, m.id),
-      label: m.displayName || m.id,
-      description: enabled.get(m.providerId)?.name,
-    }));
+    .map((m) => {
+      const p = enabled.get(m.providerId);
+      return { value: modelKey(m.providerId, m.id), label: m.displayName || m.id, description: p ? providerDisplayName(p) : undefined };
+    });
 }
 
 export function formatTokens(n: number): string {

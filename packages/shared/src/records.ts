@@ -1,3 +1,4 @@
+import type { LocalizedText } from './localized';
 import type { ModelInfo, Protocol } from './models';
 import type { PermissionMode, Verdict } from './permissions';
 import type { SandboxLevel } from './runtime';
@@ -68,8 +69,11 @@ export interface AuditEntry {
   tool: string;
   kind: string;
   summary: string;
+  /** 旧版本写入的记录没有结构化引用，界面退回 summary / reason 原文 */
+  summaryRef?: LocalizedText;
   verdict: Verdict;
   reason: string;
+  reasonRef?: LocalizedText;
   outcome?: 'ok' | 'error' | 'denied' | 'cancelled';
   detail?: unknown;
 }

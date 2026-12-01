@@ -14,6 +14,7 @@ import type { ModelRecord, PermissionMode } from '@huaye/shared';
 import { MODES, modeMeta } from '../../lib/modes';
 import { useApp } from '../../stores/app';
 import { useT } from '../../i18n';
+import { providerDisplayName } from '../settings/constants';
 
 export interface ModelChoice {
   providerId?: string;
@@ -23,13 +24,16 @@ export interface ModelChoice {
 export function useModelOptions(): Array<{ providerId: string; providerName: string; models: ModelRecord[] }> {
   const providers = useApp((s) => s.providers);
   const models = useApp((s) => s.models);
+  // 演示服务名随语言显示，语言变化也要重算
+  const lang = useApp((s) => s.settings.language);
   return useMemo(
     () =>
       providers
         .filter((p) => p.enabled && (p.hasKey || p.protocol === 'mock'))
-        .map((p) => ({ providerId: p.id, providerName: p.name, models: models.filter((m) => m.providerId === p.id && m.enabled) }))
+        .map((p) => ({ providerId: p.id, providerName: providerDisplayName(p), models: models.filter((m) => m.providerId === p.id && m.enabled) }))
         .filter((g) => g.models.length > 0),
-    [providers, models],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- lang 不在回调里直接读取，但决定 providerDisplayName 的结果
+    [providers, models, lang],
   );
 }
 

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import TurndownService from 'turndown';
+import { summaryOf } from '@huaye/shared';
 import { defineTool, textResult } from '@huaye/agent-core';
 import type { ToolServices } from './services';
 
@@ -28,7 +29,9 @@ export const shellTool = defineTool<{ command: string; timeout_ms?: number; desc
   describe: (i, ctx) => ({
     tool: 'shell',
     kind: 'execute',
-    summary: i.description ? `${i.description}：${i.command}` : `执行 ${i.command}`,
+    ...(i.description
+      ? summaryOf('action.shellDescribed', { description: i.description, command: i.command })
+      : summaryOf('action.shell', { command: i.command })),
     command: i.command,
     paths: [ctx.cwd],
   }),
@@ -87,7 +90,7 @@ export const webFetchTool = defineTool<{ url: string }, ToolServices>({
     } catch {
       // 校验阶段已保证是 URL，这里只是兜底
     }
-    return { tool: 'web_fetch', kind: 'network', summary: `读取网页 ${i.url}`, hosts: [host] };
+    return { tool: 'web_fetch', kind: 'network', ...summaryOf('action.webFetch', { url: i.url }), hosts: [host] };
   },
   async execute(i, ctx) {
     if (!/^https?:\/\//i.test(i.url)) return textResult('只支持 http/https 链接', true);
@@ -113,7 +116,7 @@ export const webSearchTool = defineTool<{ query: string }, ToolServices>({
   kind: 'network',
   readOnly: true,
   timeoutMs: 30_000,
-  describe: (i) => ({ tool: 'web_search', kind: 'network', summary: `搜索「${i.query}」`, hosts: ['search'] }),
+  describe: (i) => ({ tool: 'web_search', kind: 'network', ...summaryOf('action.webSearch', { query: i.query }), hosts: ['search'] }),
   async execute(i, ctx) {
     const search = ctx.services.web?.search;
     if (!search) return textResult('未配置搜索服务，请在设置 → 工具 中配置搜索 API Key。', true);

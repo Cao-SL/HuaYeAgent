@@ -3,6 +3,7 @@ import { accessSync, chmodSync, constants, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { newId } from '@huaye/shared';
+import { mt } from './i18n';
 
 interface PtyLike {
   write(data: string): void;
@@ -143,7 +144,7 @@ export class TerminalService {
       resize: () => undefined,
       kill: () => child.kill(),
     });
-    this.onData(id, `\x1b[2m（简易终端模式：未加载 node-pty，交互式程序不可用）\x1b[0m\r\n`);
+    this.onData(id, `\x1b[2m${mt('terminal.pipeMode')}\x1b[0m\r\n`);
     return id;
   }
 
