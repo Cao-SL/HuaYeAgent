@@ -9,9 +9,9 @@
 | 里程碑 | 目标 | 可演示结果 | 状态 |
 | --- | --- | --- | --- |
 | M0 工程基建 | monorepo、Electron 壳、质量门禁、设计系统 | 带三栏布局与亮暗主题的空壳应用能启动，`pnpm verify` 全绿 | REVIEW |
-| M1 模型 + 对话 | 三协议接入、富文本对话 | 配置 key 后与任一模型流式聊天，Markdown/公式/代码正常 | DOING |
-| M2 Agent 核心 | 工具循环、文件工具、权限 | 在项目里让 Agent 读改文件，按模式弹出审批 | DOING |
-| M3 编程工作台 | 项目/文件/沙箱/终端/Git/回滚 | 完整的"AI 改代码 → 看 Diff → 运行 → 回滚"闭环 | DOING |
+| M1 模型 + 对话 | 三协议接入、富文本对话 | 配置 key 后与任一模型流式聊天，Markdown/公式/代码正常 | REVIEW |
+| M2 Agent 核心 | 工具循环、文件工具、权限 | 在项目里让 Agent 读改文件，按模式弹出审批 | REVIEW |
+| M3 编程工作台 | 项目/文件/沙箱/终端/Git/回滚 | 完整的"AI 改代码 → 看 Diff → 运行 → 回滚"闭环 | REVIEW |
 | M4 多媒体 | 图片、视频生成与展示 | 对话中生成图片和视频并内联播放 | REVIEW |
 | M5 PPT | Deck 生成、预览、导出 | 一句话生成 PPT，应用内预览，导出 .pptx 可在 PowerPoint 打开 | REVIEW |
 | M6 扩展与发布 | MCP、搜索、i18n、打包更新 | 可安装的 v1.0 安装包 | DOING |
@@ -46,7 +46,7 @@
 | M1-09 | Markdown 渲染器：GFM、Shiki、KaTeX、Mermaid、复制代码、流式补全 | F2.2 F2.3 F2.4 | M0-04 | M | REVIEW |
 | M1-10 | 附件：图片/文件粘贴拖拽、asset 存储、`huaye-asset://` 协议、多模态发送 | F2.5 | M1-08 | M | REVIEW |
 | M1-11 | 思考过程折叠、自动标题、系统提示词预设、用量统计 | F2.7 F2.8 F1.8 | M1-08 | M | REVIEW |
-| M1-12 | 编辑重发与回复分支切换 | F2.6 | M1-08 | M | DOING |
+| M1-12 | 编辑重发与回复分支切换 | F2.6 | M1-08 | M | REVIEW |
 | M1-13 | 首次启动向导：Key 前缀识别协议、后台测连接与拉模型、示例提示卡片 | F6.5 | M1-06 | M | REVIEW |
 | M1-14 | 命令面板（Ctrl+K）、全局快捷键、快捷键速查；输入框 `/` 命令与 `↑` 编辑 | F6.6 | M1-08 | M | REVIEW |
 
@@ -56,16 +56,16 @@
 | --- | --- | --- | --- | --- | --- |
 | M2-01 | agent-core：Tool 接口、注册表、AgentEvent、循环（步数上限、取消、并发只读） | F3.3 | M1-05 | M | REVIEW |
 | M2-02 | GuardedFs：realpath 越界检测、符号链接防逃逸 | F3.5 | M0-01 | S | REVIEW |
-| M2-03 | fs 工具：read / write / edit（精确替换）/ glob / grep / list；按 ADR 0002 §3 护栏：`FileReadState` 先读后改、读后外部修改检测、可操作的错误信息 | F3.3 ADR0002 | M2-01, M2-02 | M | DOING |
+| M2-03 | fs 工具：read / write / edit（精确替换）/ glob / grep / list；按 ADR 0002 §3 护栏：`FileReadState` 先读后改、读后外部修改检测、可操作的错误信息 | F3.3 ADR0002 | M2-01, M2-02 | M | REVIEW |
 | M2-04 | permissions：四模式默认表、规则语法与匹配、硬性黑名单、shell 命令拆分判定 | F3.4 | M0-01 | M | REVIEW |
 | M2-05 | 审批队列 + UI 审批卡片（一次/本会话/总是/拒绝+理由）；规则持久化 | F3.4 | M2-04, M1-08 | M | REVIEW |
 | M2-06 | 审计日志落库与查看页 | F3.4 | M2-04 | S | REVIEW |
 | M2-07 | 工具调用在对话中的展示（参数、结果折叠、文件 Diff 卡片） | F3.6 | M2-03, M1-09 | M | REVIEW |
-| M2-08 | 上下文管理：token 估算、自动压缩、AGENTS.md 项目记忆注入；按 ADR 0002 §4 组装：静态前缀（无日期/模式）+ 提醒注入通道 + 缓存断点 | F3.11 ADR0002 | M2-01, M1-03 | M | DOING |
+| M2-08 | 上下文管理：token 估算、自动压缩、AGENTS.md 项目记忆注入；按 ADR 0002 §4 组装：静态前缀（无日期/模式）+ 提醒注入通道 + 缓存断点 | F3.11 ADR0002 | M2-01, M1-03 | M | REVIEW |
 | M2-09 | 计划模式（只读 → 输出计划 → 用户批准 → 切换执行模式） | F3.10 | M2-05 | S | REVIEW |
-| M2-10 | HarnessProfile：`anthropic-style` / `codex-style`、工具对外名称映射与描述覆盖、按模型匹配 | ADR0002 | M2-01 | M | TODO |
-| M2-11 | TodoWrite 工具 + 消息下方任务列表 UI（单一 in_progress） | ADR0002 | M2-07 | M | TODO |
-| M2-12 | 评测集（10～20 个 fixture 任务 + 自动判定）+ 与 Claude Code 的 A/B 跑分脚本（真实 API，CI 不跑） | ADR0002 | M2-03, M2-08, M2-10 | M | TODO |
+| M2-10 | HarnessProfile：`anthropic-style` / `codex-style`、工具对外名称映射与描述覆盖、按模型匹配 | ADR0002 | M2-01 | M | REVIEW |
+| M2-11 | TodoWrite 工具 + 消息下方任务列表 UI（单一 in_progress） | ADR0002 | M2-07 | M | REVIEW |
+| M2-12 | 评测集（10～20 个 fixture 任务 + 自动判定）+ 与 Claude Code 的 A/B 跑分脚本（真实 API，CI 不跑） | ADR0002 | M2-03, M2-08, M2-10 | M | REVIEW |
 
 ## M3 编程工作台
 
@@ -80,7 +80,7 @@
 | M3-07 | 集成终端（node-pty + xterm.js） | F3.8 | M3-01 | M | REVIEW |
 | M3-08 | Git 面板：状态、Diff、暂存、提交、分支切换 | F3.9 | M3-02 | M | REVIEW |
 | M3-09 | web_fetch 工具（HTML→Markdown，受网络权限控制） | F3.15 | M2-04 | S | REVIEW |
-| M3-10 | codex-style 的 `apply_patch` 工具（参考 Codex CLI 实现，保留 Apache-2.0 声明），经 GuardedFs 写入 | ADR0002 | M2-10, M2-03 | M | TODO |
+| M3-10 | codex-style 的 `apply_patch` 工具（参考 Codex CLI 实现，保留 Apache-2.0 声明），经 GuardedFs 写入 | ADR0002 | M2-10, M2-03 | M | REVIEW |
 
 ## M4 图片与视频
 
@@ -110,12 +110,12 @@
 | --- | --- | --- | --- | --- | --- |
 | M6-01 | MCP 客户端（stdio / HTTP），工具纳入权限体系 | F3.12 | M2-04 | M | REVIEW |
 | M6-02 | 网页搜索工具（可配置搜索服务） | F3.15 | M3-09 | S | REVIEW |
-| M6-03 | i18n（中/英） | F6.2 | M1-08 | M | TODO |
-| M6-04 | electron-builder 打包（NSIS/dmg）+ 自动更新 | F6.3 | M0-04 | M | DOING |
-| M6-05 | 自定义指令 / Skills | F3.14 | M2-01 | M | TODO |
-| M6-06 | 子 Agent | F3.13 | M2-01 | M | TODO |
+| M6-03 | i18n（中/英） | F6.2 | M1-08 | M | DOING |
+| M6-04 | electron-builder 打包（NSIS/dmg）+ 自动更新 | F6.3 | M0-04 | M | REVIEW |
+| M6-05 | 自定义指令 / Skills | F3.14 | M2-01 | M | REVIEW |
+| M6-06 | 子 Agent | F3.13 | M2-01 | M | REVIEW |
 | M6-07 | 会话导出 | F2.10 | M1-07 | S | REVIEW |
-| M6-08 | 工具与指南按需加载：deferred 工具 + `tool_search`；PPT/媒体指南移出常驻 system（与 M6-05 一起设计） | ADR0002 | M2-10, M6-05 | M | TODO |
+| M6-08 | 工具与指南按需加载：deferred 工具 + `tool_search`；PPT/媒体指南移出常驻 system（与 M6-05 一起设计） | ADR0002 | M2-10, M6-05 | M | REVIEW |
 
 ## 关键路径
 
