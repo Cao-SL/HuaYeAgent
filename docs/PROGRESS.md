@@ -15,7 +15,7 @@
 - 适配器以请求为准，不再用内置表否决，手动开启思考的未知模型也能生效。
 - 修复：设置对话框里的 Toast「撤销」原本点不动（继承了模态的 pointer-events: none）。
 - 按用户反馈，设置侧栏图标改为线性、无色块。
-- 状态：REVIEW（分支 `feat/m6-09-model-caps-effort`）。
+- 状态：DONE（已合并到 main）。
 - 遗留：OpenAI 兼容的第三方模型（DeepSeek / Qwen 等）思考参数各家不同，暂不发送。`apps/desktop/release-upd/` 是本地升级测试的产物，可以删除。
 
 ---
