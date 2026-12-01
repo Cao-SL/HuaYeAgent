@@ -14,7 +14,7 @@
 | M3 编程工作台 | 项目/文件/沙箱/终端/Git/回滚 | 完整的"AI 改代码 → 看 Diff → 运行 → 回滚"闭环 | REVIEW |
 | M4 多媒体 | 图片、视频生成与展示 | 对话中生成图片和视频并内联播放 | REVIEW |
 | M5 PPT | Deck 生成、预览、导出 | 一句话生成 PPT，应用内预览，导出 .pptx 可在 PowerPoint 打开 | REVIEW |
-| M6 扩展与发布 | MCP、搜索、i18n、打包更新 | 可安装的 v1.0 安装包 | DOING |
+| M6 扩展与发布 | MCP、搜索、i18n、打包更新 | 可安装的 v1.0 安装包 | REVIEW |
 
 ## M0 工程基建
 
@@ -110,7 +110,7 @@
 | --- | --- | --- | --- | --- | --- |
 | M6-01 | MCP 客户端（stdio / HTTP），工具纳入权限体系 | F3.12 | M2-04 | M | REVIEW |
 | M6-02 | 网页搜索工具（可配置搜索服务） | F3.15 | M3-09 | S | REVIEW |
-| M6-03 | i18n（中/英） | F6.2 | M1-08 | M | DOING |
+| M6-03 | i18n（中/英） | F6.2 | M1-08 | M | REVIEW |
 | M6-04 | electron-builder 打包（NSIS/dmg）+ 自动更新 | F6.3 | M0-04 | M | REVIEW |
 | M6-05 | 自定义指令 / Skills | F3.14 | M2-01 | M | REVIEW |
 | M6-06 | 子 Agent | F3.13 | M2-01 | M | REVIEW |

@@ -5,6 +5,42 @@
 
 ---
 
+## 2026-12-01 · 自研 harness 落地、回复分支、技能/子代理、i18n、打包收尾
+
+- **ADR 0002 harness 全部落地**（M2-03、M2-08、M2-10、M2-11、M3-10、M6-05、M6-06、M6-08）：
+  - 先读后改护栏（FileReadState）；
+  - 静态 system prompt，日期、模式、git 等动态信息改走 `<system-reminder>`；
+  - HarnessProfile：anthropic-style / codex-style 的工具名与参数映射；
+  - codex 风格的 `apply_patch`；
+  - TodoWrite 加输入框上方的任务清单；
+  - `task` 子代理（explore / general）；
+  - Skills（SKILL.md）与全局指示设置页；
+  - 媒体、PPT、MCP 工具改为 deferred，经 `tool_search` 按需加载。
+- **M2-12 评测集**：12 个 fixture 任务，用 `pnpm eval` 跑真实端点，结果 12/12。根据评测发现做了两处改进：
+  - 提示词：不要在 shell 里用 rg / find / cat，临时脚本用 node；
+  - 权限：auto 模式下 `node --test` 和单个测试文件不再要求审批。
+- **M1-12 回复分支**：重新生成和编辑重发会保留旧版本，可以在 ‹ n/m › 之间切换。
+  - 修复：重新生成后，被截断的旧回复仍残留在界面上。原因是运行开始与服务端对齐消息时，按 createdAt 判断"新到"消息，误留了旧尾部。
+- **M6-03 i18n**：简体中文和英文可即时切换。入口有三个：设置 → 通用、命令面板、首次启动按系统语言自动选择。
+  - `packages/ui` 经 `UiStringsProvider` 取文案，主进程有独立的小字典（菜单、通知、更新）。
+  - 给模型看的文本（提示词、工具结果）保持中文。
+- **M6-04 打包**：重新打出 Windows 安装包（x64 / arm64 / 通用），实测打包版：
+  - 集成终端走真实 PTY（resize 后宽度从 100 变为 77）；
+  - 无更新源时，「关于」页显示「无法连接更新服务器」，不影响使用；
+  - 修复：更新状态会重复推送给界面。
+  - 新增 [RELEASE.md](RELEASE.md)。macOS 包无法在本机构建或测试，由 CI 的 macos-latest 跑 verify + E2E；签名和公证尚未配置，所需步骤写在 RELEASE.md 中。
+- **验证**：
+  - `pnpm verify`：717 个测试通过；
+  - E2E：7/7；
+  - 真实模型（openai 协议）亮/暗截图已检查，覆盖任务清单、版本切换、技能页和英文界面。
+- **ROADMAP**：全部任务都已是 `REVIEW`，等待人工验收。
+- **遗留**：
+  - mac 真机验证与签名；
+  - 更新服务器部署；
+  - 权限摘要与 mock 回复的英文化；
+  - 评测集难度不足，需要增加更难的任务并多次运行；
+  - node-pty 在终端被 kill 时会向 stderr 打印 `AttachConsole failed`（上游已知问题，无功能影响）。
+
 ## 2026-12-01 · 真实模型联调、退出卡死修复、E2E 与打包
 
 - **真实端点联调**：用户提供的 OpenAI/Anthropic 兼容中转（地址与 key 只放在被忽略的 `.env`，模板见 `.env.example`）。`pnpm test:live` 7 项全绿（OpenAI/Anthropic 的流式文本和工具调用，外加 gpt-image-1 生图）。
