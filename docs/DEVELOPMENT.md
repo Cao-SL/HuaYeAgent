@@ -15,6 +15,7 @@
 | --- | --- | --- |
 | [PRD.md](PRD.md) | 需求与编号（F*.*） | 人提出，AI 可起草 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 架构、包边界、核心接口 | 架构变化时 AI 更新，重大变化配 ADR |
+| [DESIGN.md](DESIGN.md) | 交互与视觉规范、UI 验收清单 | 视觉方向由人确认，AI 维护细则 |
 | [adr/](adr/) | 架构决策记录 | AI 起草，人确认 |
 | [ROADMAP.md](ROADMAP.md) | 里程碑与任务看板（**状态唯一来源**） | AI 每次开工/收工更新 |
 | [tasks/](tasks/) | 每个任务的任务卡（计划 + 验收 + 实施记录） | AI |
@@ -84,6 +85,7 @@ TODO ──开工──▶ DOING ──自查通过──▶ REVIEW ──人验
 - [ ] 核心包新增逻辑有单元测试；修 bug 附回归测试
 - [ ] 无密钥/个人信息进入仓库
 - [ ] 包边界未被破坏（packages 不依赖 electron，不反向依赖 apps）
+- [ ] UI 任务：亮/暗主题截图检查，通过 [DESIGN.md](DESIGN.md) 第 6 节 UI 验收清单
 - [ ] 相关文档（架构、PRD、README）已同步
 
 ## 7. 远端与 CI

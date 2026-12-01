@@ -8,7 +8,7 @@ HuaYe Agent：Electron 桌面端 AI Agent 工作台（多模型对话 / 编程 /
 1. [docs/PROGRESS.md](docs/PROGRESS.md) 最近 3 条 —— 上次做到哪
 2. [docs/ROADMAP.md](docs/ROADMAP.md) —— 任务看板，状态唯一来源
 3. 当前任务卡 `docs/tasks/<ID>.md`（没有就按模板新建）
-4. 需要时：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、[docs/PRD.md](docs/PRD.md)、[docs/adr/](docs/adr/)
+4. 需要时：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、[docs/PRD.md](docs/PRD.md)、[docs/DESIGN.md](docs/DESIGN.md)（UI 任务必读）、[docs/adr/](docs/adr/)
 
 流程细节见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)，以下是必须遵守的摘要。
 
@@ -31,6 +31,14 @@ HuaYe Agent：Electron 桌面端 AI Agent 工作台（多模型对话 / 编程 /
 - 工具实现不得直接 `import fs` / `child_process`，必须通过 `ToolContext` 提供的 `fs` / `exec`（保证权限与沙箱生效）。
 - 渲染进程无 Node 能力，只通过 `window.huaye.*`（preload 暴露的 typed IPC）访问主进程。
 - 文件命名 kebab-case；React 组件 PascalCase；测试文件与源码同目录 `*.test.ts`。
+
+## UI 规则（产品核心目标：操作简单便捷、界面赏心悦目）
+
+- 任何 UI 工作先读 [docs/DESIGN.md](docs/DESIGN.md)，严格按其布局、token、交互规范实现。
+- 颜色、字号、间距、圆角、阴影、动效时长只能用设计 token（CSS 变量 / Tailwind 主题映射），禁止硬编码。
+- 业务代码只用 `packages/ui` 封装的组件；缺组件先在 `packages/ui` 补齐并加入组件预览页。
+- 优先就地操作与可撤销，不新增模态确认框；每个新功能考虑快捷键与命令面板入口。
+- UI 任务收工前：实际启动应用，**亮色和暗色各截图检查**，逐项过 DESIGN.md 第 6 节 UI 验收清单。
 - 注释写"为什么"，不写"做了什么"。
 
 ## 常用命令

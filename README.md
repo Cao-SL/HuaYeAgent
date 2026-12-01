@@ -25,6 +25,7 @@ Electron · TypeScript · React · Tailwind · pnpm monorepo · SQLite · Vitest
 | [PRD](docs/PRD.md) | 产品需求 |
 | [架构](docs/ARCHITECTURE.md) | 架构设计与核心接口 |
 | [路线图](docs/ROADMAP.md) | 里程碑与任务看板 |
+| [设计规范](docs/DESIGN.md) | 交互与视觉规范 |
 | [开发流程](docs/DEVELOPMENT.md) | 分支、提交、任务、验收规范 |
 | [CLAUDE.md](CLAUDE.md) | AI 开发规则 |
 
