@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -22,7 +22,14 @@ function makeCtx(readState = new FileReadState()): ToolContext<ToolServices> {
     signal: new AbortController().signal,
     progress: () => undefined,
     readState,
-    services: { assets: { save: async () => { throw new Error('unused'); }, read: async () => null } },
+    services: {
+      assets: {
+        save: async () => {
+          throw new Error('unused');
+        },
+        read: async () => null,
+      },
+    },
   };
 }
 
@@ -33,7 +40,8 @@ async function run<I>(tool: Tool<I, ToolServices>, input: I): Promise<{ text: st
 }
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'huaye-fs-tools-'));
+  // 解析成真实路径：CI 的临时目录是符号链接（macOS /var）或 8.3 短路径（Windows），读取状态按真实路径记录
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'huaye-fs-tools-')));
   ctx = makeCtx();
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -50,8 +58,12 @@ describe('先读后改护栏', () => {
   it('读过之后可以编辑，编辑后可以连续再编辑而不必回读', async () => {
     writeFileSync(join(dir, 'a.txt'), 'hello world\n');
     await run(readFileTool, { path: 'a.txt' });
-    expect((await run(editFileTool, { path: 'a.txt', old_string: 'hello', new_string: 'hi' })).isError).toBe(false);
-    expect((await run(editFileTool, { path: 'a.txt', old_string: 'world', new_string: 'there' })).isError).toBe(false);
+    expect((await run(editFileTool, { path: 'a.txt', old_string: 'hello', new_string: 'hi' })).isError).toBe(
+      false,
+    );
+    expect(
+      (await run(editFileTool, { path: 'a.txt', old_string: 'world', new_string: 'there' })).isError,
+    ).toBe(false);
     expect(readFileSync(join(dir, 'a.txt'), 'utf8')).toBe('hi there\n');
   });
 
@@ -65,7 +77,9 @@ describe('先读后改护栏', () => {
     expect(r.isError).toBe(true);
     expect(r.text).toContain('重新读取');
     await run(readFileTool, { path: 'a.txt' });
-    expect((await run(editFileTool, { path: 'a.txt', old_string: 'one', new_string: '1' })).isError).toBe(false);
+    expect((await run(editFileTool, { path: 'a.txt', old_string: 'one', new_string: '1' })).isError).toBe(
+      false,
+    );
   });
 
   it('write_file 覆盖已有文件需先读，新建文件不受限', async () => {
@@ -100,12 +114,20 @@ describe('edit_file 错误提示', () => {
   });
 
   it('只有空白不同的时候指出缩进问题', async () => {
-    const r = await run(editFileTool, { path: 'm.js', old_string: 'function a() {\n    return 1;\n}', new_string: 'x' });
+    const r = await run(editFileTool, {
+      path: 'm.js',
+      old_string: 'function a() {\n    return 1;\n}',
+      new_string: 'x',
+    });
     expect(r.text).toContain('缩进');
   });
 
   it('首行能找到时给出行号', async () => {
-    const r = await run(editFileTool, { path: 'm.js', old_string: 'function b() {\n  return 3;', new_string: 'x' });
+    const r = await run(editFileTool, {
+      path: 'm.js',
+      old_string: 'function b() {\n  return 3;',
+      new_string: 'x',
+    });
     expect(r.text).toContain('第 4 行');
   });
 
@@ -164,7 +186,11 @@ describe('glob / grep', () => {
   });
 
   it('grep 多行匹配', async () => {
-    const r = await run(grepTool, { pattern: 'foo = 1;\\nconst bar', multiline: true, output_mode: 'content' });
+    const r = await run(grepTool, {
+      pattern: 'foo = 1;\\nconst bar',
+      multiline: true,
+      output_mode: 'content',
+    });
     expect(r.text).toContain('old.ts:1:');
   });
 });
