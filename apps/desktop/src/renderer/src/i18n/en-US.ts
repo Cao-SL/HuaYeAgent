@@ -1,3 +1,4 @@
+import { ACTION_TEXT_EN } from '@huaye/shared';
 import type { Messages } from './types';
 
 /** 英文文案：类型为 Messages，缺少或多出 key 都会编译报错。菜单项用 Title Case，其余用 sentence case。 */
@@ -704,4 +705,5 @@ export const enUS: Messages = {
   'deck.notes': 'Notes',
   'deck.presentMode': 'Presentation mode',
   'deck.exitPresent': 'Exit presentation',
+  ...ACTION_TEXT_EN,
 };

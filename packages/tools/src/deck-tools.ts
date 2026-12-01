@@ -11,7 +11,7 @@ import {
   type Deck,
 } from '@huaye/pptx';
 import { defineTool, textResult, type ToolOutput } from '@huaye/agent-core';
-import type { DeckRecord } from '@huaye/shared';
+import { lt, summaryOf, type DeckRecord } from '@huaye/shared';
 import type { ToolServices } from './services';
 
 /** 宽容入参：真正的校验交给 validateDeck，以便把可读的错误回传给模型修正 */
@@ -43,7 +43,7 @@ export const createDeckTool = defineTool<Record<string, unknown>, ToolServices>(
   describe: (i) => ({
     tool: DECK_TOOL_NAME,
     kind: 'generate',
-    summary: `创建演示文稿「${typeof i.title === 'string' ? i.title : '未命名'}」`,
+    ...summaryOf('action.deckCreate', { title: typeof i.title === 'string' ? i.title : lt('action.deckUntitled') }),
   }),
   async execute(input, ctx) {
     const decks = ctx.services.decks;
@@ -73,7 +73,7 @@ export const updateSlideTool = defineTool<Record<string, unknown>, ToolServices>
   describe: (i) => ({
     tool: SLIDE_PATCH_TOOL_NAME,
     kind: 'generate',
-    summary: `修改幻灯片：${String(i.op ?? '')} 第 ${String(i.index ?? '?')} 页`,
+    ...summaryOf('action.deckEdit', { op: String(i.op ?? ''), index: String(i.index ?? '?') }),
   }),
   async execute(input, ctx) {
     const decks = ctx.services.decks;

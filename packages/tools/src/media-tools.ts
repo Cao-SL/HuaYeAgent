@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { defineTool, textResult } from '@huaye/agent-core';
-import type { MediaOutputBlock } from '@huaye/shared';
+import { summaryOf, type MediaOutputBlock } from '@huaye/shared';
 import type { ToolServices } from './services';
 
 const ASPECTS = ['1:1', '16:9', '9:16', '4:3', '3:4'] as const;
@@ -27,7 +27,7 @@ export const generateImageTool = defineTool<
   loading: 'deferred',
   summary: '根据文字描述生成图片（也可基于参考图修改）',
   timeoutMs: 300_000,
-  describe: (i) => ({ tool: 'generate_image', kind: 'generate', summary: `生成图片：${i.prompt.slice(0, 60)}` }),
+  describe: (i) => ({ tool: 'generate_image', kind: 'generate', ...summaryOf('action.generateImage', { prompt: i.prompt.slice(0, 60) }) }),
   async execute(i, ctx) {
     const media = ctx.services.media;
     if (!media?.imageAvailable()) {
@@ -92,7 +92,7 @@ export const generateVideoTool = defineTool<
   loading: 'deferred',
   summary: '根据文字描述生成短视频（耗时较长）',
   timeoutMs: 15 * 60_000,
-  describe: (i) => ({ tool: 'generate_video', kind: 'generate', summary: `生成视频：${i.prompt.slice(0, 60)}` }),
+  describe: (i) => ({ tool: 'generate_video', kind: 'generate', ...summaryOf('action.generateVideo', { prompt: i.prompt.slice(0, 60) }) }),
   async execute(i, ctx) {
     const media = ctx.services.media;
     if (!media?.videoAvailable()) {

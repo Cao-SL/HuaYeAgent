@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { initMainI18n, MAIN_DICTIONARIES, mt } from './i18n';
+import { initMainI18n, MAIN_DICTIONARIES, mt, mtText } from './i18n';
 
 function placeholders(text: string): string[] {
   return [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1] ?? '').sort();
@@ -24,6 +24,17 @@ describe('main-process i18n', () => {
     lang = 'en-US';
     expect(mt('menu.newChat')).toBe('New Chat');
     expect(mt('error.providerDisabled', { name: 'X' })).toBe('The model provider “X” is turned off');
+  });
+
+  it('mtText renders structured action text in the current language, falling back to stored text', () => {
+    let lang: 'zh-CN' | 'en-US' = 'en-US';
+    initMainI18n(() => lang);
+    const ref = { key: 'action.webFetch', params: { url: 'https://example.com' } };
+    expect(mtText(ref, '读取网页 https://example.com')).toBe('Fetch https://example.com');
+    lang = 'zh-CN';
+    expect(mtText(ref, 'x')).toBe('读取网页 https://example.com');
+    expect(mtText(undefined, '旧摘要')).toBe('旧摘要');
+    expect(mtText({ key: 'action.fromTheFuture' }, '旧摘要')).toBe('旧摘要');
   });
 
   it('falls back to Chinese when settings cannot be read', () => {

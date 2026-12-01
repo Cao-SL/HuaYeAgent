@@ -56,7 +56,7 @@ export function ApprovalCard({ request, primary }: { request: ApprovalRequest; p
             <ShieldAlert className="size-4 text-warning" strokeWidth={1.75} />
             {t('approval.title')}
           </div>
-          <div className="mt-1.5 text-sm text-primary">{action.summary}</div>
+          <div className="mt-1.5 text-sm text-primary">{t.text(action.summaryRef, action.summary)}</div>
           {action.command && (
             <pre className="selectable mt-2 max-h-40 overflow-auto rounded-md bg-subtle px-3 py-2 font-mono text-xs whitespace-pre-wrap break-all text-primary">
               {action.command}
@@ -74,7 +74,7 @@ export function ApprovalCard({ request, primary }: { request: ApprovalRequest; p
           {action.hosts && action.hosts.length > 0 && (
             <div className="mt-2 font-mono text-xs text-secondary">{action.hosts.join(', ')}</div>
           )}
-          <div className="mt-1.5 text-xs text-tertiary">{request.reason}</div>
+          <div className="mt-1.5 text-xs text-tertiary">{t.text(request.reasonRef, request.reason)}</div>
 
           {denying ? (
             <div className="mt-3 flex items-center gap-2">

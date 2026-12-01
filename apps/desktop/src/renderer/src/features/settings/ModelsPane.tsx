@@ -7,7 +7,13 @@ import { api } from '../../lib/api';
 import { useApp } from '../../stores/app';
 import { useT } from '../../i18n';
 import { t as translate } from '../../i18n/core';
-import { describeProviderError, protocolDefaultName, protocolLabel, protocolOptions as baseProtocolOptions } from './constants';
+import {
+  describeProviderError,
+  protocolDefaultName,
+  protocolLabel,
+  protocolOptions as baseProtocolOptions,
+  providerDisplayName,
+} from './constants';
 import {
   deleteWithUndo,
   Disclosure,
@@ -131,8 +137,8 @@ function ProviderCard({
             className={cn('size-4 shrink-0 text-tertiary transition-transform duration-normal ease-standard', expanded && 'rotate-90')}
             strokeWidth={1.75}
           />
-          <span className="truncate text-sm font-medium text-primary" title={provider?.name}>
-            {provider ? provider.name : t('models.newProvider')}
+          <span className="truncate text-sm font-medium text-primary" title={provider ? providerDisplayName(provider) : undefined}>
+            {provider ? providerDisplayName(provider) : t('models.newProvider')}
           </span>
           {provider ? (
             <>
@@ -150,7 +156,7 @@ function ProviderCard({
         </button>
         {provider ? (
           <Switch
-            aria-label={t('common.enableName', { name: provider.name })}
+            aria-label={t('common.enableName', { name: providerDisplayName(provider) })}
             checked={provider.enabled}
             onCheckedChange={(v) => void toggleEnabled(v)}
           />
@@ -304,7 +310,7 @@ function ProviderEditor({
   const remove = () => {
     if (!provider) return;
     onCancel();
-    deleteWithUndo(`provider:${provider.id}`, t('common.deletedName', { name: provider.name }), async () => {
+    deleteWithUndo(`provider:${provider.id}`, t('common.deletedName', { name: providerDisplayName(provider) }), async () => {
       try {
         await api.providers.delete(provider.id);
       } catch (e) {

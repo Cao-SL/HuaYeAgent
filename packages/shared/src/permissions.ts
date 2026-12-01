@@ -1,3 +1,5 @@
+import type { LocalizedText } from './localized';
+
 export type PermissionMode = 'plan' | 'ask' | 'auto' | 'full';
 
 export const PERMISSION_MODES: Array<{ id: PermissionMode; label: string; description: string }> = [
@@ -14,8 +16,10 @@ export type ToolKind = 'read' | 'write' | 'execute' | 'network' | 'generate' | '
 export interface ActionDescriptor {
   tool: string;
   kind: ToolKind;
-  /** 给人看的一句话，如「编辑 src/app.ts」 */
+  /** 给人看的一句话，如「编辑 src/app.ts」；始终是中文，写入审计库，也会出现在发给模型的文字里 */
   summary: string;
+  /** summary 的结构化版本，界面据此按当前语言渲染；缺省时（如第三方工具）界面退回 summary */
+  summaryRef?: LocalizedText;
   /** 涉及的绝对路径 */
   paths?: string[];
   /** shell 命令原文 */
@@ -28,7 +32,10 @@ export type Verdict = 'allow' | 'deny' | 'ask';
 
 export interface Decision {
   verdict: Verdict;
+  /** 中文原因：写入审计库，拒绝时反馈给模型 */
   reason: string;
+  /** reason 的结构化版本，供界面按当前语言渲染 */
+  reasonRef?: LocalizedText;
   ruleId?: string;
 }
 
@@ -74,6 +81,7 @@ export interface ApprovalRequest {
   callId: string;
   action: ActionDescriptor;
   reason: string;
+  reasonRef?: LocalizedText;
   /** 「总是允许」时建议写入的规则模式 */
   suggestedPattern?: string;
 }

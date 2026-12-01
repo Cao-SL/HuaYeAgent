@@ -277,7 +277,7 @@ function toMarkdown(conv: ConversationRecord, messages: CanonicalMessage[]): str
     const text = messageText(m).trim();
     const tools = m.content.filter((b) => b.type === 'tool_call').map((b) => (b.type === 'tool_call' ? `> 🔧 ${b.name}` : ''));
     if (!text && !tools.length) continue;
-    out.push(m.role === 'user' ? '## 🧑 用户' : '## 🤖 助手', '');
+    out.push(`## ${mt(m.role === 'user' ? 'export.user' : 'export.assistant')}`, '');
     if (tools.length) out.push(...tools, '');
     if (text) out.push(text, '');
   }

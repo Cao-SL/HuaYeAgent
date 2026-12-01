@@ -1,11 +1,15 @@
-import type {
-  ActionDescriptor,
-  Decision,
-  PermissionChecker,
-  PermissionContext,
-  PermissionMode,
-  PermissionRule,
-  Verdict,
+import {
+  actionText,
+  lt,
+  type ActionDescriptor,
+  type ActionTextKey,
+  type Decision,
+  type LocalizedParam,
+  type LocalizedText,
+  type PermissionChecker,
+  type PermissionContext,
+  type PermissionRule,
+  type Verdict,
 } from '@huaye/shared';
 import { checkCommandBlacklist, checkPathBlacklist, type BlacklistEnv } from './blacklist';
 import { classifyCommand, nestedScript, stripWrappers } from './command-analysis';
@@ -19,7 +23,7 @@ import {
   parseRule,
   type ParsedRule,
 } from './rules';
-import { parseShell, type ShellSegment } from './shell-parse';
+import { parseShell, type ShellSegment, type UnsafeReason } from './shell-parse';
 
 export interface PermissionCheckerOptions {
   /** 默认 process.platform；测试时可模拟其他平台 */
@@ -30,17 +34,17 @@ export interface PermissionCheckerOptions {
   extraSensitivePaths?: string[];
 }
 
-const MODE_LABEL: Record<PermissionMode, string> = {
-  plan: '只读模式',
-  ask: '请求模式',
-  auto: '自动模式',
-  full: '完全模式',
-};
-
 const SEVERITY: Record<Verdict, number> = { allow: 0, ask: 1, deny: 2 };
 
-function decide(verdict: Verdict, reason: string, ruleId?: string): Decision {
-  return ruleId ? { verdict, reason, ruleId } : { verdict, reason };
+type Params = Readonly<Record<string, LocalizedParam>>;
+
+/**
+ * 原因同时给出中文文本与结构化引用：文本写审计库、反馈给模型，引用给界面按当前语言渲染。
+ * 两者出自同一份模板，所以中文界面与存档永远一致。
+ */
+function decide(verdict: Verdict, ref: LocalizedText, ruleId?: string): Decision {
+  const d: Decision = { verdict, reason: actionText(ref), reasonRef: ref };
+  return ruleId ? { ...d, ruleId } : d;
 }
 
 /** 取最严格的结论；同级时保留第一个（原因更贴近首个问题）。 */
@@ -69,7 +73,8 @@ interface EvalContext {
   bl: BlacklistEnv;
   allow: CompiledRule[];
   deny: CompiledRule[];
-  label: string;
+  /** 以当前模式名开头的原因，如「请求模式：…」 */
+  say: (key: ActionTextKey, params?: Params) => LocalizedText;
 }
 
 function writableRoots(ctx: PermissionContext): string[] {
@@ -81,34 +86,37 @@ function shorten(cmd: string, max = 60): string {
   return s.length > max ? `${s.slice(0, max)}…` : s;
 }
 
+const ruleAllow = (r: CompiledRule) => decide('allow', lt('decision.ruleAllow', { pattern: r.rule.pattern }), r.rule.id);
+const ruleDeny = (r: CompiledRule) => decide('deny', lt('decision.ruleDeny', { pattern: r.rule.pattern }), r.rule.id);
+
 // ------------------------------------------------------------ 路径
 
 function evaluatePath(e: EvalContext, access: 'read' | 'write', absPath: string): Decision {
-  const { ctx, env, label } = e;
+  const { ctx, env, say } = e;
   for (const r of e.allow) {
     if (r.parsed.type === access && matchPathPattern(r.parsed.pattern, absPath, ctx.projectRoot, env)) {
       if (ctx.mode === 'plan' && access === 'write') break; // 只读模式不允许规则放行写入
-      return decide('allow', `命中允许规则 ${r.rule.pattern}`, r.rule.id);
+      return ruleAllow(r);
     }
   }
   const roots = writableRoots(ctx);
   const inWorkspace = roots.some((r) => isWithin(env, absPath, r));
   if (access === 'read') {
-    if (ctx.mode === 'ask' && !inWorkspace) return decide('ask', `${label}：读取工作区外的文件需要确认`);
-    return decide('allow', `${label}：读取文件自动允许`);
+    if (ctx.mode === 'ask' && !inWorkspace) return decide('ask', say('decision.readOutsideAsk'));
+    return decide('allow', say('decision.readAuto'));
   }
   switch (ctx.mode) {
     case 'plan':
-      return decide('deny', `${label}：禁止修改文件`);
+      return decide('deny', say('decision.writeDenied'));
     case 'ask':
-      return decide('ask', `${label}：修改文件前需要确认`);
+      return decide('ask', say('decision.writeAsk'));
     case 'auto':
-      if (!ctx.projectRoot) return decide('ask', `${label}：未打开项目，修改文件需要确认`);
+      if (!ctx.projectRoot) return decide('ask', say('decision.writeNoProject'));
       return inWorkspace
-        ? decide('allow', `${label}：工作区内文件修改自动允许`)
-        : decide('ask', `${label}：修改工作区外的文件需要确认`);
+        ? decide('allow', say('decision.writeWorkspaceAuto'))
+        : decide('ask', say('decision.writeOutsideAsk'));
     case 'full':
-      return decide('allow', `${label}：文件修改自动允许`);
+      return decide('allow', say('decision.writeAuto'));
   }
 }
 
@@ -121,20 +129,25 @@ interface SegmentItem {
 }
 
 /** 展开全部会被执行的子命令：顶层、命令替换内部、`bash -c` 内层脚本。 */
-function collectSegments(command: string, depth = 0, nested = false, unsafe: Set<string> = new Set()): { items: SegmentItem[]; unsafe: Set<string> } {
+function collectSegments(
+  command: string,
+  depth = 0,
+  nested = false,
+  unsafe: Set<UnsafeReason> = new Set(),
+): { items: SegmentItem[]; unsafe: Set<UnsafeReason> } {
   const parsed = parseShell(command);
   parsed.unsafe.forEach((u) => unsafe.add(u));
   const items: SegmentItem[] = [];
   for (const seg of parsed.segments) {
     items.push({ seg, nested });
     if (depth >= 4) {
-      unsafe.add('命令嵌套过深');
+      unsafe.add('nestedTooDeep');
       continue;
     }
     for (const sub of seg.substitutions) items.push(...collectSegments(sub, depth + 1, true, unsafe).items);
     const inner = nestedScript(stripWrappers(seg.argv).argv);
     if (inner) {
-      unsafe.add('包含嵌套 shell 脚本');
+      unsafe.add('nestedShell');
       items.push(...collectSegments(inner, depth + 1, true, unsafe).items);
     }
   }
@@ -144,7 +157,7 @@ function collectSegments(command: string, depth = 0, nested = false, unsafe: Set
 const NULL_DEVICES = /^(\/dev\/(null|stdout|stderr|tty)|nul|NUL|\$null)$/i;
 
 function evaluateSegment(e: EvalContext, seg: ShellSegment): Decision {
-  const { ctx, label } = e;
+  const { ctx, say } = e;
   const results: Decision[] = [];
   const text = shorten(seg.raw);
 
@@ -152,7 +165,7 @@ function evaluateSegment(e: EvalContext, seg: ShellSegment): Decision {
   if (ctx.mode !== 'plan') {
     for (const r of e.allow) {
       if (r.parsed.type === 'shell' && matchShellPattern(r.parsed.pattern, seg.raw)) {
-        byRule = decide('allow', `命中允许规则 ${r.rule.pattern}`, r.rule.id);
+        byRule = ruleAllow(r);
         break;
       }
     }
@@ -164,24 +177,24 @@ function evaluateSegment(e: EvalContext, seg: ShellSegment): Decision {
     const cls = classifyCommand(seg.argv);
     switch (ctx.mode) {
       case 'full':
-        results.push(decide('allow', `${label}：命令自动执行`));
+        results.push(decide('allow', say('decision.execAuto')));
         break;
       case 'plan':
         results.push(
           cls === 'readonly'
             ? ctx.projectRoot
-              ? decide('allow', `${label}：只读命令允许执行`)
-              : decide('ask', `${label}：未打开项目，执行命令需要确认`)
-            : decide('deny', `${label}：禁止执行非只读命令「${text}」`),
+              ? decide('allow', say('decision.execReadonlyAllowed'))
+              : decide('ask', say('decision.execNoProject'))
+            : decide('deny', say('decision.execNotReadonlyDenied', { command: text })),
         );
         break;
       case 'ask':
-        results.push(decide('ask', `${label}：执行命令前需要确认`));
+        results.push(decide('ask', say('decision.execAsk')));
         break;
       case 'auto':
-        if (cls === 'other') results.push(decide('ask', `${label}：命令「${text}」不在自动允许清单中，需要确认`));
-        else if (!ctx.projectRoot) results.push(decide('ask', `${label}：未打开项目，执行命令需要确认`));
-        else results.push(decide('allow', `${label}：${cls === 'readonly' ? '只读命令' : '安全开发命令'}自动允许`));
+        if (cls === 'other') results.push(decide('ask', say('decision.execNotAllowlisted', { command: text })));
+        else if (!ctx.projectRoot) results.push(decide('ask', say('decision.execNoProject')));
+        else results.push(decide('allow', say(cls === 'readonly' ? 'decision.execReadonlyAuto' : 'decision.execSafeDevAuto')));
         break;
     }
   }
@@ -190,26 +203,29 @@ function evaluateSegment(e: EvalContext, seg: ShellSegment): Decision {
     const isRead = rd.op.startsWith('<') && rd.op !== '<>';
     if (!isRead && NULL_DEVICES.test(rd.target)) continue;
     if (rd.dynamic) {
-      if (ctx.mode !== 'full') results.push(decide(ctx.mode === 'plan' && !isRead ? 'deny' : 'ask', `${label}：重定向目标无法静态确定，需要确认`));
+      if (ctx.mode !== 'full') results.push(decide(ctx.mode === 'plan' && !isRead ? 'deny' : 'ask', say('decision.redirectDynamic')));
       continue;
     }
     const abs = expandCommandPath(e.env, rd.target, ctx.projectRoot);
     const d = evaluatePath(e, isRead ? 'read' : 'write', abs);
-    results.push(d.verdict === 'allow' ? d : { ...d, reason: `${d.reason}（重定向到 ${rd.target}）` });
+    results.push(
+      d.verdict === 'allow' ? d : decide(d.verdict, lt('decision.redirectTo', { reason: d.reasonRef ?? d.reason, target: rd.target }), d.ruleId),
+    );
   }
-  return strictest(results, decide('allow', `${label}：空命令`));
+  return strictest(results, decide('allow', say('decision.emptySegment')));
 }
 
 function evaluateCommand(e: EvalContext, command: string): Decision {
-  const { ctx, label } = e;
-  if (!command.trim()) return decide('ask', '命令为空，无法判定');
+  const { ctx, say } = e;
+  if (!command.trim()) return decide('ask', lt('decision.commandEmpty'));
   const { items, unsafe } = collectSegments(command);
-  if (items.length === 0) return decide('ask', '无法解析命令，需要确认');
+  if (items.length === 0) return decide('ask', lt('decision.commandUnparsable'));
   const decisions = items.filter((i) => !i.nested || i.seg.argv.length > 0).map((i) => evaluateSegment(e, i.seg));
   if (unsafe.size > 0 && ctx.mode !== 'full') {
-    decisions.push(decide('ask', `${label}：命令${[...unsafe].join('、')}，无法安全判定，需要确认`));
+    const issues = [...unsafe].map((u) => lt(`decision.unsafe.${u}`));
+    decisions.push(decide('ask', say('decision.execUnsafe', { issues })));
   }
-  return strictest(decisions, decide('ask', '无法解析命令，需要确认'));
+  return strictest(decisions, decide('ask', lt('decision.commandUnparsable')));
 }
 
 // ------------------------------------------------------------ 主流程
@@ -217,12 +233,12 @@ function evaluateCommand(e: EvalContext, command: string): Decision {
 function denyRuleHit(e: EvalContext, action: ActionDescriptor): Decision | null {
   for (const r of e.deny) {
     if (matchRule(r.parsed, action, e.ctx, { mode: 'any', pathEnv: e.env })) {
-      return decide('deny', `命中拒绝规则 ${r.rule.pattern}`, r.rule.id);
+      return ruleDeny(r);
     }
     // 嵌套 / 替换命令里的子命令同样受 deny 规则约束
     if (r.parsed.type === 'shell' && action.command) {
       const hit = collectSegments(action.command).items.some((i) => matchShellPattern(r.parsed.pattern, i.seg.raw));
-      if (hit) return decide('deny', `命中拒绝规则 ${r.rule.pattern}`, r.rule.id);
+      if (hit) return ruleDeny(r);
     }
   }
   return null;
@@ -242,38 +258,41 @@ function blacklistHit(e: EvalContext, action: ActionDescriptor): Decision | null
 }
 
 function modeDefault(e: EvalContext, action: ActionDescriptor): Decision {
-  const { ctx, label } = e;
+  const { ctx, say } = e;
   const m = ctx.mode;
+  // paths 非空时 strictest 必有结果，兜底值不会被用到
+  const unreachable = decide('allow', say('decision.readOpAuto'));
   switch (action.kind) {
     case 'meta':
-      return decide('allow', '元操作无需确认');
+      return decide('allow', lt('decision.meta'));
     case 'read':
-      if (action.paths?.length) return strictest(action.paths.map((p) => evaluatePath(e, 'read', p)), decide('allow', ''));
-      return decide('allow', `${label}：读取操作自动允许`);
+      if (action.paths?.length) return strictest(action.paths.map((p) => evaluatePath(e, 'read', p)), unreachable);
+      return decide('allow', say('decision.readOpAuto'));
     case 'write':
-      if (action.paths?.length) return strictest(action.paths.map((p) => evaluatePath(e, 'write', p)), decide('allow', ''));
-      if (m === 'plan') return decide('deny', `${label}：禁止修改文件`);
-      if (m === 'full') return decide('allow', `${label}：文件修改自动允许`);
-      return decide('ask', `${label}：无法确定写入位置，需要确认`);
+      if (action.paths?.length) return strictest(action.paths.map((p) => evaluatePath(e, 'write', p)), unreachable);
+      if (m === 'plan') return decide('deny', say('decision.writeDenied'));
+      if (m === 'full') return decide('allow', say('decision.writeAuto'));
+      return decide('ask', say('decision.writeUnknownAsk'));
     case 'execute':
       if (action.command !== undefined) return evaluateCommand(e, action.command);
-      if (m === 'plan') return decide('deny', `${label}：禁止执行命令`);
-      if (m === 'full') return decide('allow', `${label}：命令自动执行`);
-      return decide('ask', `${label}：执行操作需要确认`);
+      if (m === 'plan') return decide('deny', say('decision.execDenied'));
+      if (m === 'full') return decide('allow', say('decision.execAuto'));
+      return decide('ask', say('decision.execOpAsk'));
     case 'network': {
-      if (m === 'plan') return decide('deny', `${label}：禁止访问网络`);
-      if (m === 'full') return decide('allow', `${label}：网络访问自动允许`);
+      if (m === 'plan') return decide('deny', say('decision.networkDenied'));
+      if (m === 'full') return decide('allow', say('decision.networkAuto'));
       const hosts = action.hosts ?? [];
       const rules = e.allow.filter((r) => r.parsed.type === 'network');
       if (hosts.length > 0) {
         const hits = hosts.map((h) => rules.find((r) => matchHostPattern(r.parsed.pattern, h)));
-        if (hits.every(Boolean)) return decide('allow', `命中允许规则 ${hits[0]!.rule.pattern}`, hits[0]!.rule.id);
+        if (hits.every(Boolean)) return ruleAllow(hits[0]!);
       }
-      return decide('ask', `${label}：访问网络${hosts.some(Boolean) ? `（${hosts.filter(Boolean).join('、')}）` : ''}需要确认`);
+      const named = hosts.filter(Boolean);
+      return decide('ask', named.length > 0 ? say('decision.networkHostsAsk', { hosts: named }) : say('decision.networkAsk'));
     }
     case 'generate':
-      if (m === 'plan' || m === 'ask') return decide('ask', `${label}：生成内容需要确认`);
-      return decide('allow', `${label}：生成内容自动允许`);
+      if (m === 'plan' || m === 'ask') return decide('ask', say('decision.generateAsk'));
+      return decide('allow', say('decision.generateAuto'));
   }
 }
 
@@ -292,13 +311,14 @@ export function createPermissionChecker(opts: PermissionCheckerOptions = {}): Pe
         const parsed = parse(rule.pattern);
         if (parsed) compiled.push({ rule, parsed });
       }
+      const mode = lt(`decision.mode.${ctx.mode}`);
       const e: EvalContext = {
         ctx,
         env,
         bl: { pathEnv: env, cwd: ctx.projectRoot, writableRoots: writableRoots(ctx), extraSensitivePaths: opts.extraSensitivePaths },
         allow: compiled.filter((c) => c.rule.effect === 'allow'),
         deny: compiled.filter((c) => c.rule.effect === 'deny'),
-        label: MODE_LABEL[ctx.mode],
+        say: (key, params) => lt(key, { mode, ...params }),
       };
 
       // 1. 硬性黑名单
@@ -313,7 +333,7 @@ export function createPermissionChecker(opts: PermissionCheckerOptions = {}): Pe
         for (const r of e.allow) {
           if (r.parsed.type === 'tool' && matchToolName(r.parsed.toolPattern ?? '*', action.tool)) {
             if (r.parsed.pattern === '*' || matchRule(r.parsed, action, ctx, { mode: 'all', pathEnv: env })) {
-              return decide('allow', `命中允许规则 ${r.rule.pattern}`, r.rule.id);
+              return ruleAllow(r);
             }
           }
         }

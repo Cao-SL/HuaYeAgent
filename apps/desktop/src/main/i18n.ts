@@ -1,4 +1,4 @@
-import type { AppSettings } from '@huaye/shared';
+import { localizeAction, type AppSettings, type LocalizedText } from '@huaye/shared';
 
 /**
  * 主进程里少量直接给用户看的文案（macOS 菜单、系统通知、原生对话框、更新状态、发送失败提示）。
@@ -39,6 +39,13 @@ const zhCN = {
   'update.checksum': '更新包校验失败，请稍后重试',
   'update.signature': '更新包签名校验失败',
   'update.unknown': '未知错误',
+  'error.checkpointMissing': '检查点不存在',
+  'subagent.progress': '{description} · 第 {step} 步：{action}',
+  'export.user': '🧑 用户',
+  'export.assistant': '🤖 助手',
+  'mcp.noCommand': '未填写启动命令',
+  'mcp.noUrl': '未填写服务地址',
+  'terminal.pipeMode': '（简易终端模式：未加载 node-pty，交互式程序不可用）',
 } as const;
 
 export type MainMessageKey = keyof typeof zhCN;
@@ -77,6 +84,13 @@ const enUS: { readonly [K in MainMessageKey]: string } = {
   'update.checksum': 'The update failed verification — please try again later',
   'update.signature': 'The update’s signature couldn’t be verified',
   'update.unknown': 'Unknown error',
+  'error.checkpointMissing': 'This checkpoint no longer exists',
+  'subagent.progress': '{description} · step {step}: {action}',
+  'export.user': '🧑 User',
+  'export.assistant': '🤖 Assistant',
+  'mcp.noCommand': 'No launch command entered',
+  'mcp.noUrl': 'No server URL entered',
+  'terminal.pipeMode': '(Basic terminal mode: node-pty isn’t loaded, so interactive programs won’t work)',
 };
 
 export const MAIN_DICTIONARIES: Record<MainLanguage, { readonly [K in MainMessageKey]: string }> = {
@@ -92,14 +106,25 @@ export function initMainI18n(getLanguage: () => MainLanguage): void {
   currentLanguage = getLanguage;
 }
 
-export function mt(key: MainMessageKey, params?: Readonly<Record<string, string | number>>): string {
-  let lang: MainLanguage;
+function language(): MainLanguage {
   try {
-    lang = currentLanguage();
+    return currentLanguage();
   } catch {
     // 数据库已关闭（退出过程中）时仍要能给出文案
-    lang = 'zh-CN';
+    return 'zh-CN';
   }
+}
+
+/**
+ * 渲染包内产出的结构化文案（操作摘要、权限原因），模板在 @huaye/shared。
+ * ref 缺失或含未知 key 时退回中文原文，与渲染进程的兜底一致。
+ */
+export function mtText(ref: LocalizedText | undefined, fallback: string): string {
+  return ref ? (localizeAction(ref, language()) ?? fallback) : fallback;
+}
+
+export function mt(key: MainMessageKey, params?: Readonly<Record<string, string | number>>): string {
+  const lang = language();
   const text = MAIN_DICTIONARIES[lang]?.[key] ?? zhCN[key];
   if (!params) return text;
   return text.replace(/\{(\w+)\}/g, (m, name: string) => (name in params ? String(params[name]) : m));

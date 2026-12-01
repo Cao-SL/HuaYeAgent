@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { CanonicalMessage } from '@huaye/shared';
+import { summaryOf, type CanonicalMessage } from '@huaye/shared';
 import { defineTool, textResult, type Tool, type ToolRegistry } from './tool';
 import { externalName, internalName, type HarnessProfile } from './profile';
 
@@ -47,7 +47,7 @@ export function createToolSearchTool<S>(registry: ToolRegistry<S>, profile: () =
     inputSchema: z.object({ query: z.string().min(1).describe('"select:名称,名称" 或关键词') }),
     kind: 'read',
     readOnly: true,
-    describe: (i) => ({ tool: 'tool_search', kind: 'read', summary: `加载工具 ${i.query}` }),
+    describe: (i) => ({ tool: 'tool_search', kind: 'read', ...summaryOf('action.toolSearch', { query: i.query }) }),
     async execute(i) {
       const p = profile();
       const deferred = registry.list().filter((t) => t.loading === 'deferred') as Array<Tool<unknown, unknown>>;

@@ -6,3 +6,4 @@ export * from './runtime';
 export * from './media';
 export * from './agent';
 export * from './records';
+export * from './localized';

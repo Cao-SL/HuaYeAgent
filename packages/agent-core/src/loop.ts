@@ -299,6 +299,7 @@ async function runToolCall<S>(
       callId: call.id,
       action,
       reason: decision.reason,
+      ...(decision.reasonRef ? { reasonRef: decision.reasonRef } : {}),
     };
     deps.emit({ type: 'approval_request', runId, request });
     let resp: ApprovalResponse;

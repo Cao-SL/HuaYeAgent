@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { CanonicalMessage } from '@huaye/shared';
+import { summaryOf, type CanonicalMessage } from '@huaye/shared';
 import { defineTool, textResult, type Tool, type ToolContext, type ToolOutput } from './tool';
 
 // ───────────────────────── TodoWrite（ADR 0002 §6） ─────────────────────────
@@ -39,7 +39,7 @@ export function createTodoWriteTool<S>(): Tool<{ todos: TodoItem[] }, S> {
     inputSchema: todoSchema,
     kind: 'read',
     readOnly: true,
-    describe: (i) => ({ tool: 'todo_write', kind: 'read', summary: `更新任务清单（${i.todos.length} 项）` }),
+    describe: (i) => ({ tool: 'todo_write', kind: 'read', ...summaryOf('action.todo', { count: i.todos.length }) }),
     async execute(i) {
       const doing = i.todos.filter((t) => t.status === 'in_progress').length;
       if (doing > 1) return textResult(`同一时间只能有一个任务处于 in_progress，当前有 ${doing} 个。请修正后重新提交完整列表。`, true);
@@ -96,7 +96,7 @@ export function createTaskTool<S>(runner: SubagentRunner<S>): Tool<TaskInput, S>
     // explore 子代理只读，可与其他只读调用并发；general 的写操作在子代理内部逐个走权限判定
     readOnly: true,
     timeoutMs: 30 * 60_000,
-    describe: (i) => ({ tool: 'task', kind: 'read', summary: `子代理：${i.description}` }),
+    describe: (i) => ({ tool: 'task', kind: 'read', ...summaryOf('action.subagent', { description: i.description }) }),
     execute: (i, ctx) => runner(i, ctx),
   });
 }
@@ -127,7 +127,7 @@ export function createSkillTool<S>(source: SkillSource): Tool<{ skill: string; a
     }),
     kind: 'read',
     readOnly: true,
-    describe: (i) => ({ tool: 'skill', kind: 'read', summary: `加载技能 ${i.skill}` }),
+    describe: (i) => ({ tool: 'skill', kind: 'read', ...summaryOf('action.skill', { skill: i.skill }) }),
     async execute(i) {
       const all = source.list();
       const info = all.find((s) => s.name === i.skill) ?? all.find((s) => s.name.toLowerCase() === i.skill.toLowerCase());

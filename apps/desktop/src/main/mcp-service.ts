@@ -3,10 +3,11 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { defineTool, type Tool, type ToolOutput } from '@huaye/agent-core';
-import type { ImageBlock, McpServerRecord, TextBlock } from '@huaye/shared';
+import { summaryOf, type ImageBlock, type McpServerRecord, type TextBlock } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
 import type { ToolServices } from '@huaye/tools';
 import type { McpStatus } from '../shared/api';
+import { mt } from './i18n';
 
 interface McpToolDef {
   name: string;
@@ -88,7 +89,7 @@ export class McpService {
     try {
       const client = new Client({ name: 'huaye-agent', version: '0.1.0' });
       if (server.transport === 'stdio') {
-        if (!server.command) throw new Error('未填写启动命令');
+        if (!server.command) throw new Error(mt('mcp.noCommand'));
         await client.connect(
           new StdioClientTransport({
             command: server.command,
@@ -98,7 +99,7 @@ export class McpService {
           }),
         );
       } else {
-        if (!server.url) throw new Error('未填写服务地址');
+        if (!server.url) throw new Error(mt('mcp.noUrl'));
         await client.connect(new StreamableHTTPClientTransport(new URL(server.url)));
       }
       const { tools } = await client.listTools();
@@ -133,7 +134,9 @@ export class McpService {
             describe: (i) => ({
               tool: name,
               kind: readOnly ? 'read' : 'execute',
-              summary: `调用 ${conn.server.name} 的 ${def.name}${Object.keys(i).length ? `：${JSON.stringify(i).slice(0, 120)}` : ''}`,
+              ...(Object.keys(i).length
+                ? summaryOf('action.mcpArgs', { server: conn.server.name, tool: def.name, args: JSON.stringify(i).slice(0, 120) })
+                : summaryOf('action.mcp', { server: conn.server.name, tool: def.name })),
             }),
             execute: async (input, ctx): Promise<ToolOutput> => {
               const raw = await client.callTool({ name: def.name, arguments: input }, undefined, { signal: ctx.signal });

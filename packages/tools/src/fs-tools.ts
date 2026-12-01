@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { summaryOf } from '@huaye/shared';
 import { defineTool, textResult, type ToolContext, type ToolOutput } from '@huaye/agent-core';
 import type { ToolServices } from './services';
 
@@ -81,7 +82,7 @@ export const readFileTool = defineTool<{ path: string; offset?: number; limit?: 
   }),
   kind: 'read',
   readOnly: true,
-  describe: (i, ctx) => ({ tool: 'read_file', kind: 'read', summary: `读取 ${i.path}`, paths: [ctx.resolvePath(i.path)] }),
+  describe: (i, ctx) => ({ tool: 'read_file', kind: 'read', ...summaryOf('action.read', { path: i.path }), paths: [ctx.resolvePath(i.path)] }),
   async execute(i, ctx): Promise<ToolOutput> {
     const st = await ctx.fs.stat(i.path);
     if (!st) return textResult(`文件不存在：${i.path}。可以用 glob 按文件名查找正确路径。`, true);
@@ -141,7 +142,7 @@ export const writeFileTool = defineTool<{ path: string; content: string }, ToolS
     content: z.string().describe('完整文件内容'),
   }),
   kind: 'write',
-  describe: (i, ctx) => ({ tool: 'write_file', kind: 'write', summary: `写入 ${i.path}`, paths: [ctx.resolvePath(i.path)] }),
+  describe: (i, ctx) => ({ tool: 'write_file', kind: 'write', ...summaryOf('action.write', { path: i.path }), paths: [ctx.resolvePath(i.path)] }),
   async execute(i, ctx) {
     const existed = await ctx.fs.stat(i.path);
     if (existed?.type === 'dir') return textResult(`${i.path} 是目录，不能写入文件内容。`, true);
@@ -175,7 +176,7 @@ export const editFileTool = defineTool<
     replace_all: z.boolean().optional().describe('替换所有出现处，默认 false'),
   }),
   kind: 'write',
-  describe: (i, ctx) => ({ tool: 'edit_file', kind: 'write', summary: `编辑 ${i.path}`, paths: [ctx.resolvePath(i.path)] }),
+  describe: (i, ctx) => ({ tool: 'edit_file', kind: 'write', ...summaryOf('action.edit', { path: i.path }), paths: [ctx.resolvePath(i.path)] }),
   async execute(i, ctx) {
     const st = await ctx.fs.stat(i.path);
     if (!st) {
@@ -223,7 +224,7 @@ export const listDirTool = defineTool<{ path?: string }, ToolServices>({
   describe: (i, ctx) => ({
     tool: 'list_dir',
     kind: 'read',
-    summary: `列出 ${i.path ?? '.'}`,
+    ...summaryOf('action.listDir', { path: i.path ?? '.' }),
     paths: [ctx.resolvePath(i.path ?? '.')],
   }),
   async execute(i, ctx) {
@@ -253,7 +254,7 @@ export const globTool = defineTool<{ pattern: string; path?: string }, ToolServi
   }),
   kind: 'read',
   readOnly: true,
-  describe: (i, ctx) => ({ tool: 'glob', kind: 'read', summary: `查找 ${i.pattern}`, paths: [ctx.resolvePath(i.path ?? '.')] }),
+  describe: (i, ctx) => ({ tool: 'glob', kind: 'read', ...summaryOf('action.glob', { pattern: i.pattern }), paths: [ctx.resolvePath(i.path ?? '.')] }),
   async execute(i, ctx) {
     const base = i.path ? await ctx.fs.resolve(i.path, 'read') : ctx.fs.cwd;
     const files = await ctx.fs.glob(i.pattern, { cwd: base, limit: 2000 });
@@ -329,7 +330,7 @@ export const grepTool = defineTool<GrepInput, ToolServices>({
   }),
   kind: 'read',
   readOnly: true,
-  describe: (i, ctx) => ({ tool: 'grep', kind: 'read', summary: `搜索 /${i.pattern}/`, paths: [ctx.resolvePath(i.path ?? '.')] }),
+  describe: (i, ctx) => ({ tool: 'grep', kind: 'read', ...summaryOf('action.grep', { pattern: i.pattern }), paths: [ctx.resolvePath(i.path ?? '.')] }),
   async execute(i, ctx) {
     let re: RegExp;
     try {

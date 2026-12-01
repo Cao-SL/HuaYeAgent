@@ -28,9 +28,24 @@ export interface ShellSegment {
 
 export interface ParsedShell {
   segments: ShellSegment[];
-  /** 无法安全静态判定的原因（中文），非空时调用方应降级为询问 */
-  unsafe: string[];
+  /** 无法安全静态判定的原因，非空时调用方应降级为询问 */
+  unsafe: UnsafeReason[];
 }
+
+/**
+ * 无法静态判定的原因代码；对应 @huaye/shared 里 `decision.unsafe.<code>` 文案模板。
+ * 用代码而不是中文，是为了让界面能按当前语言显示。
+ */
+export type UnsafeReason =
+  | 'redirectNoTarget'
+  | 'substitutionUnclosed'
+  | 'backtick'
+  | 'dollarParen'
+  | 'processSubst'
+  | 'quoteUnclosed'
+  | 'heredoc'
+  | 'nestedTooDeep'
+  | 'nestedShell';
 
 const ESCAPABLE = new Set([' ', '\t', '"', "'", ';', '&', '|', '<', '>', '$', '`', '(', ')', '#', '*', '?', '[', ']', '{', '}', '!']);
 
@@ -69,7 +84,7 @@ function findClosingBacktick(s: string, open: number): number {
 
 export function parseShell(command: string): ParsedShell {
   const segments: ShellSegment[] = [];
-  const unsafe = new Set<string>();
+  const unsafe = new Set<UnsafeReason>();
   const n = command.length;
 
   let segStart = 0;
@@ -95,7 +110,7 @@ export function parseShell(command: string): ParsedShell {
   const endSegment = (op: SeparatorOp | null, end: number, nextStart: number) => {
     pushWord();
     if (pendingRedirect) {
-      unsafe.add('重定向缺少目标');
+      unsafe.add('redirectNoTarget');
       pendingRedirect = null;
     }
     const stop = commentAt !== null && commentAt >= segStart && commentAt < end ? commentAt : end;
@@ -111,7 +126,7 @@ export function parseShell(command: string): ParsedShell {
     const openIdx = kind === '`' ? i : i + 1;
     const close = kind === '`' ? findClosingBacktick(command, i) : findClosingParen(command, openIdx);
     if (close < 0) {
-      unsafe.add('命令替换未闭合');
+      unsafe.add('substitutionUnclosed');
       word = (word ?? '') + command.slice(i);
       wordDynamic = true;
       return n;
@@ -119,7 +134,7 @@ export function parseShell(command: string): ParsedShell {
     let inner = command.slice(openIdx + 1, close);
     if (kind === '$(' && inner.startsWith('(') && inner.endsWith(')')) inner = inner.slice(1, -1); // $(( )) 算术
     cur.substitutions.push(inner);
-    unsafe.add(kind === '`' ? '包含反引号命令替换' : kind === '$(' ? '包含命令替换 $(...)' : '包含进程替换');
+    unsafe.add(kind === '`' ? 'backtick' : kind === '$(' ? 'dollarParen' : 'processSubst');
     word = (word ?? '') + command.slice(i, close + 1);
     wordDynamic = true;
     return close + 1;
@@ -133,7 +148,7 @@ export function parseShell(command: string): ParsedShell {
     if (c === "'") {
       const close = command.indexOf("'", i + 1);
       if (close < 0) {
-        unsafe.add('引号未闭合');
+        unsafe.add('quoteUnclosed');
         word = (word ?? '') + command.slice(i + 1);
         i = n;
       } else {
@@ -171,7 +186,7 @@ export function parseShell(command: string): ParsedShell {
         word += d;
         j++;
       }
-      if (!closed) unsafe.add('引号未闭合');
+      if (!closed) unsafe.add('quoteUnclosed');
       i = j;
       continue;
     }
@@ -250,7 +265,7 @@ export function parseShell(command: string): ParsedShell {
           op = '<<<';
           j += 2;
         } else {
-          unsafe.add('包含 heredoc');
+          unsafe.add('heredoc');
           op = '<<';
           j += 1;
         }

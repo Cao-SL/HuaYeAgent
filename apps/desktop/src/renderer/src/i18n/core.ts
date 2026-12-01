@@ -1,5 +1,5 @@
 import { createElement, Fragment, type ReactNode } from 'react';
-import { DEFAULT_SETTINGS } from '@huaye/shared';
+import { DEFAULT_SETTINGS, formatLocalized, type LocalizedText } from '@huaye/shared';
 import { enUS } from './en-US';
 import type { Language, MessageKey, MessageParams, Messages } from './types';
 import { zhCN } from './zh-CN';
@@ -70,6 +70,16 @@ export function translateRich(
   }
   if (last < raw.length) out.push(raw.slice(last));
   return out;
+}
+
+/**
+ * 渲染包内产出的结构化文案（操作摘要、权限原因）。
+ * 旧审计记录、第三方工具没有 ref，或 ref 含本版本不认识的 key 时，退回主进程给的中文原文。
+ */
+export function translateText(lang: Language, ref: LocalizedText | undefined, fallback: string): string {
+  if (!ref) return fallback;
+  const dict: Readonly<Record<string, string>> = DICTIONARIES[lang];
+  return formatLocalized(ref, (k) => (Object.hasOwn(dict, k) ? dict[k] : undefined), lang) ?? fallback;
 }
 
 /** 非 React 代码使用：按当前语言翻译 */

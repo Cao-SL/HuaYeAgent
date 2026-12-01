@@ -2,6 +2,7 @@
  * 内置硬性黑名单：任何模式、任何用户规则都无法放行。
  * 目标是拦截「不可挽回」的操作，同时避免误杀日常命令（如 `rm -rf ./dist`）。
  */
+import { lt, type LocalizedText } from '@huaye/shared';
 import { commandName, DOWNLOADERS, INTERPRETERS, nestedScript, stripWrappers } from './command-analysis';
 import { expandCommandPath, isFsRoot, isWithin, samePath, type PathEnv } from './path-utils';
 import { parseShell, type ParsedShell, type ShellSegment } from './shell-parse';
@@ -15,58 +16,81 @@ export interface BlacklistEnv {
   extraSensitivePaths?: string[];
 }
 
+type SensitiveKind =
+  | 'ssh'
+  | 'aws'
+  | 'gpg'
+  | 'azure'
+  | 'kube'
+  | 'docker'
+  | 'gcloud'
+  | 'netrc'
+  | 'gitCredentials'
+  | 'pgpass'
+  | 'passwordStore'
+  | 'keyring'
+  | 'browser'
+  | 'browserCookies'
+  | 'windowsCredentials'
+  | 'windowsDpapi'
+  | 'shadow'
+  | 'sudoers'
+  | 'custom';
+
 interface LabeledPath {
   path: string;
-  label: string;
+  label: LocalizedText;
 }
+
+const S = (k: SensitiveKind): LocalizedText => lt(`decision.sensitive.${k}`);
 
 /** 密钥 / 凭据 / 浏览器配置等敏感位置（读写都禁止）。 */
 export function sensitivePaths(env: PathEnv, extra: string[] = []): LabeledPath[] {
   const h = (...p: string[]) => env.api.join(env.homeDir, ...p);
   const list: LabeledPath[] = [
-    { path: h('.ssh'), label: 'SSH 密钥目录' },
-    { path: h('.aws'), label: 'AWS 凭据目录' },
-    { path: h('.gnupg'), label: 'GPG 密钥目录' },
-    { path: h('.azure'), label: 'Azure 凭据目录' },
-    { path: h('.kube'), label: 'Kubernetes 凭据目录' },
-    { path: h('.docker', 'config.json'), label: 'Docker 凭据' },
-    { path: h('.config', 'gcloud'), label: 'Google Cloud 凭据目录' },
-    { path: h('.netrc'), label: '.netrc 凭据' },
-    { path: h('.git-credentials'), label: 'Git 凭据' },
-    { path: h('.pgpass'), label: 'PostgreSQL 凭据' },
-    { path: h('.password-store'), label: '密码库' },
-    { path: h('.local', 'share', 'keyrings'), label: '系统钥匙串' },
+    { path: h('.ssh'), label: S('ssh') },
+    { path: h('.aws'), label: S('aws') },
+    { path: h('.gnupg'), label: S('gpg') },
+    { path: h('.azure'), label: S('azure') },
+    { path: h('.kube'), label: S('kube') },
+    { path: h('.docker', 'config.json'), label: S('docker') },
+    { path: h('.config', 'gcloud'), label: S('gcloud') },
+    { path: h('.netrc'), label: S('netrc') },
+    { path: h('.git-credentials'), label: S('gitCredentials') },
+    { path: h('.pgpass'), label: S('pgpass') },
+    { path: h('.password-store'), label: S('passwordStore') },
+    { path: h('.local', 'share', 'keyrings'), label: S('keyring') },
     // 浏览器配置（Cookie、保存的密码）
-    { path: h('.mozilla'), label: '浏览器配置' },
-    { path: h('.config', 'google-chrome'), label: '浏览器配置' },
-    { path: h('.config', 'chromium'), label: '浏览器配置' },
-    { path: h('.config', 'BraveSoftware'), label: '浏览器配置' },
-    { path: h('.config', 'microsoft-edge'), label: '浏览器配置' },
-    { path: h('Library', 'Keychains'), label: '系统钥匙串' },
-    { path: h('Library', 'Cookies'), label: '浏览器 Cookie' },
-    { path: h('Library', 'Safari'), label: '浏览器配置' },
-    { path: h('Library', 'Application Support', 'Google', 'Chrome'), label: '浏览器配置' },
-    { path: h('Library', 'Application Support', 'Firefox'), label: '浏览器配置' },
-    { path: h('Library', 'Application Support', 'Microsoft Edge'), label: '浏览器配置' },
-    { path: h('Library', 'Application Support', 'BraveSoftware'), label: '浏览器配置' },
+    { path: h('.mozilla'), label: S('browser') },
+    { path: h('.config', 'google-chrome'), label: S('browser') },
+    { path: h('.config', 'chromium'), label: S('browser') },
+    { path: h('.config', 'BraveSoftware'), label: S('browser') },
+    { path: h('.config', 'microsoft-edge'), label: S('browser') },
+    { path: h('Library', 'Keychains'), label: S('keyring') },
+    { path: h('Library', 'Cookies'), label: S('browserCookies') },
+    { path: h('Library', 'Safari'), label: S('browser') },
+    { path: h('Library', 'Application Support', 'Google', 'Chrome'), label: S('browser') },
+    { path: h('Library', 'Application Support', 'Firefox'), label: S('browser') },
+    { path: h('Library', 'Application Support', 'Microsoft Edge'), label: S('browser') },
+    { path: h('Library', 'Application Support', 'BraveSoftware'), label: S('browser') },
   ];
   if (env.platform === 'win32') {
     const local = h('AppData', 'Local');
     const roaming = h('AppData', 'Roaming');
     list.push(
-      { path: env.api.join(local, 'Google', 'Chrome', 'User Data'), label: '浏览器配置' },
-      { path: env.api.join(local, 'Microsoft', 'Edge', 'User Data'), label: '浏览器配置' },
-      { path: env.api.join(local, 'BraveSoftware'), label: '浏览器配置' },
-      { path: env.api.join(roaming, 'Mozilla', 'Firefox'), label: '浏览器配置' },
-      { path: env.api.join(roaming, 'Opera Software'), label: '浏览器配置' },
-      { path: env.api.join(local, 'Microsoft', 'Credentials'), label: 'Windows 凭据' },
-      { path: env.api.join(roaming, 'Microsoft', 'Credentials'), label: 'Windows 凭据' },
-      { path: env.api.join(roaming, 'Microsoft', 'Protect'), label: 'Windows 数据保护密钥' },
+      { path: env.api.join(local, 'Google', 'Chrome', 'User Data'), label: S('browser') },
+      { path: env.api.join(local, 'Microsoft', 'Edge', 'User Data'), label: S('browser') },
+      { path: env.api.join(local, 'BraveSoftware'), label: S('browser') },
+      { path: env.api.join(roaming, 'Mozilla', 'Firefox'), label: S('browser') },
+      { path: env.api.join(roaming, 'Opera Software'), label: S('browser') },
+      { path: env.api.join(local, 'Microsoft', 'Credentials'), label: S('windowsCredentials') },
+      { path: env.api.join(roaming, 'Microsoft', 'Credentials'), label: S('windowsCredentials') },
+      { path: env.api.join(roaming, 'Microsoft', 'Protect'), label: S('windowsDpapi') },
     );
   } else {
-    list.push({ path: '/etc/shadow', label: '系统密码文件' }, { path: '/etc/sudoers', label: 'sudo 配置' });
+    list.push({ path: '/etc/shadow', label: S('shadow') }, { path: '/etc/sudoers', label: S('sudoers') });
   }
-  for (const p of extra) list.push({ path: p, label: '敏感路径' });
+  for (const p of extra) list.push({ path: p, label: S('custom') });
   return list;
 }
 
@@ -92,12 +116,14 @@ export function isSystemPath(env: PathEnv, absPath: string): boolean {
   return systemPaths(env).some((s) => isWithin(env, absPath, s));
 }
 
-/** 对单个路径的黑名单检查，返回中文原因或 null。 */
-export function checkPathBlacklist(absPath: string, access: 'read' | 'write', env: BlacklistEnv): string | null {
+/** 对单个路径的黑名单检查，返回原因引用（中文文本用 actionText 渲染）或 null。 */
+export function checkPathBlacklist(absPath: string, access: 'read' | 'write', env: BlacklistEnv): LocalizedText | null {
   const s = findSensitive(env.pathEnv, absPath, env.extraSensitivePaths);
-  if (s) return `安全黑名单：禁止${access === 'read' ? '读取' : '写入'}${s.label}（${absPath}）`;
+  if (s) {
+    return lt(access === 'read' ? 'decision.blacklist.readSensitive' : 'decision.blacklist.writeSensitive', { label: s.label, path: absPath });
+  }
   if (access === 'write' && isSystemPath(env.pathEnv, absPath) && !env.writableRoots.some((r) => isWithin(env.pathEnv, absPath, r))) {
-    return `安全黑名单：禁止修改系统关键目录（${absPath}）`;
+    return lt('decision.blacklist.systemDir', { path: absPath });
   }
   return null;
 }
@@ -149,8 +175,8 @@ function nonFlagArgs(args: string[], flagPattern: RegExp = /^-/): string[] {
 
 const CMD_FLAG = /^\/[a-zA-Z](:\S*)?$/;
 
-function checkRecursiveDelete(name: string, args: string[], env: BlacklistEnv): string | null {
-  const reason = '安全黑名单：禁止递归删除根目录、盘符根或家目录';
+function checkRecursiveDelete(name: string, args: string[], env: BlacklistEnv): LocalizedText | null {
+  const reason = lt('decision.blacklist.recursiveDelete');
   if (name === 'rm') {
     if (args.includes('--no-preserve-root')) return reason;
     const recursive = args.some((a) => a === '--recursive' || /^-[a-zA-Z]*[rR][a-zA-Z]*$/.test(a));
@@ -167,7 +193,7 @@ function checkRecursiveDelete(name: string, args: string[], env: BlacklistEnv): 
   return null;
 }
 
-function checkFindDelete(args: string[], env: BlacklistEnv): string | null {
+function checkFindDelete(args: string[], env: BlacklistEnv): LocalizedText | null {
   const deletes = args.includes('-delete') || args.some((a, i) => (a === '-exec' || a === '-execdir') && commandName(args[i + 1]) === 'rm');
   if (!deletes) return null;
   const roots: string[] = [];
@@ -175,19 +201,19 @@ function checkFindDelete(args: string[], env: BlacklistEnv): string | null {
     if (a.startsWith('-') || a === '(' || a === '!') break;
     roots.push(a);
   }
-  return roots.some((r) => isCatastrophicTarget(r, env)) ? '安全黑名单：禁止在根目录或家目录批量删除' : null;
+  return roots.some((r) => isCatastrophicTarget(r, env)) ? lt('decision.blacklist.bulkDelete') : null;
 }
 
-function checkRecursivePerm(name: string, args: string[], env: BlacklistEnv): string | null {
+function checkRecursivePerm(name: string, args: string[], env: BlacklistEnv): LocalizedText | null {
   if (!['chmod', 'chown', 'chgrp'].includes(name)) return null;
   if (!args.some((a) => a === '--recursive' || /^-[a-zA-Z]*R[a-zA-Z]*$/.test(a))) return null;
-  return nonFlagArgs(args).slice(1).some((t) => isCatastrophicTarget(t, env)) ? '安全黑名单：禁止递归修改根目录或家目录的权限' : null;
+  return nonFlagArgs(args).slice(1).some((t) => isCatastrophicTarget(t, env)) ? lt('decision.blacklist.recursivePerm') : null;
 }
 
 const DISK_DEVICE = /^(\/dev\/(sd|hd|vd|xvd|nvme|mmcblk|disk|rdisk|md|dm-|mapper|loop)|\\\\\.\\(physicaldrive|[a-z]:))/i;
 
-function checkDisk(name: string, args: string[]): string | null {
-  const reason = '安全黑名单：禁止格式化或直接写入磁盘';
+function checkDisk(name: string, args: string[]): LocalizedText | null {
+  const reason = lt('decision.blacklist.disk');
   if (name === 'format' || name === 'diskpart' || name === 'format-volume' || name === 'clear-disk' || name === 'initialize-disk') return reason;
   if (name === 'mkfs' || name.startsWith('mkfs.') || name === 'mke2fs' || name === 'mkswap' || name === 'wipefs' || name.startsWith('newfs')) return reason;
   if (name === 'sfdisk' || name === 'parted' || name === 'sgdisk') return reason;
@@ -205,8 +231,8 @@ function checkDisk(name: string, args: string[]): string | null {
   return null;
 }
 
-function checkPower(name: string, args: string[]): string | null {
-  const reason = '安全黑名单：禁止关机或重启';
+function checkPower(name: string, args: string[]): LocalizedText | null {
+  const reason = lt('decision.blacklist.power');
   if (['shutdown', 'reboot', 'halt', 'poweroff', 'stop-computer', 'restart-computer'].includes(name)) return reason;
   if ((name === 'init' || name === 'telinit') && ['0', '6'].includes(args[0] ?? '')) return reason;
   if ((name === 'systemctl' || name === 'loginctl') && ['poweroff', 'reboot', 'halt', 'kexec'].includes(args[0] ?? '')) return reason;
@@ -298,7 +324,7 @@ function looksLikePathArg(t: string): string {
   return eq > 0 && /^-{0,2}[\w-]+=/.test(t) ? t.slice(eq + 1) : t;
 }
 
-function checkSegment(seg: ShellSegment, env: BlacklistEnv, pipelineDownload: boolean, depth: number): string | null {
+function checkSegment(seg: ShellSegment, env: BlacklistEnv, pipelineDownload: boolean, depth: number): LocalizedText | null {
   const stripped = stripWrappers(seg.argv);
   const argv = stripped.argv;
   const name = commandName(argv[0]);
@@ -313,9 +339,9 @@ function checkSegment(seg: ShellSegment, env: BlacklistEnv, pipelineDownload: bo
   if (r) return r;
 
   if (INTERPRETERS.has(name)) {
-    if (pipelineDownload) return '安全黑名单：禁止下载远程脚本后直接执行（curl … | sh）';
+    if (pipelineDownload) return lt('decision.blacklist.remoteScriptPipe');
     if (seg.substitutions.some((s) => parseShell(s).segments.some((x) => DOWNLOADERS.has(commandName(stripWrappers(x.argv).argv[0]))))) {
-      return '安全黑名单：禁止下载远程脚本后直接执行';
+      return lt('decision.blacklist.remoteScript');
     }
   }
 
@@ -324,7 +350,7 @@ function checkSegment(seg: ShellSegment, env: BlacklistEnv, pipelineDownload: bo
     if (t.includes('$') && !/^(\$HOME|\$\{HOME\}|\$env:USERPROFILE)/i.test(t)) continue;
     const abs = expandCommandPath(env.pathEnv, t, env.cwd);
     if (isSystemPath(env.pathEnv, abs) && !env.writableRoots.some((w) => isWithin(env.pathEnv, abs, w))) {
-      return `安全黑名单：禁止修改系统关键目录（${t}）`;
+      return lt('decision.blacklist.systemDir', { path: t });
     }
   }
 
@@ -332,14 +358,14 @@ function checkSegment(seg: ShellSegment, env: BlacklistEnv, pipelineDownload: bo
   for (const t of args) {
     if (t.startsWith('-') && !t.includes('=')) continue;
     const s = findSensitive(env.pathEnv, expandCommandPath(env.pathEnv, looksLikePathArg(t), env.cwd), env.extraSensitivePaths);
-    if (s) return `安全黑名单：禁止访问${s.label}`;
+    if (s) return lt('decision.blacklist.accessSensitive', { label: s.label });
   }
 
   for (const rd of seg.redirects) {
     if (rd.dynamic && !/^(\$HOME|\$\{HOME\})/.test(rd.target)) continue;
     const abs = expandCommandPath(env.pathEnv, rd.target, env.cwd);
     const access = rd.op.startsWith('<') && rd.op !== '<>' ? 'read' : 'write';
-    if (access === 'write' && DISK_DEVICE.test(rd.target)) return '安全黑名单：禁止格式化或直接写入磁盘';
+    if (access === 'write' && DISK_DEVICE.test(rd.target)) return lt('decision.blacklist.disk');
     const p = checkPathBlacklist(abs, access, env);
     if (p) return p;
   }
@@ -358,11 +384,11 @@ function checkSegment(seg: ShellSegment, env: BlacklistEnv, pipelineDownload: bo
   return null;
 }
 
-/** 对整条命令做黑名单检查，返回中文原因或 null。 */
-export function checkCommandBlacklist(command: string, env: BlacklistEnv, depth = 0, parsed?: ParsedShell): string | null {
-  if (FORK_BOMBS.some((re) => re.test(command))) return '安全黑名单：禁止 fork bomb';
-  if (PS_REMOTE_EXEC.some((re) => re.test(command))) return '安全黑名单：禁止下载远程脚本后直接执行';
-  if (SENSITIVE_TEXT.test(command)) return '安全黑名单：禁止访问密钥 / 凭据敏感目录';
+/** 对整条命令做黑名单检查，返回原因引用或 null。 */
+export function checkCommandBlacklist(command: string, env: BlacklistEnv, depth = 0, parsed?: ParsedShell): LocalizedText | null {
+  if (FORK_BOMBS.some((re) => re.test(command))) return lt('decision.blacklist.forkBomb');
+  if (PS_REMOTE_EXEC.some((re) => re.test(command))) return lt('decision.blacklist.remoteScript');
+  if (SENSITIVE_TEXT.test(command)) return lt('decision.blacklist.secretsText');
 
   const p = parsed ?? parseShell(command);
   let pipelineDownload = false;

@@ -4,6 +4,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { newId, type CheckpointRecord, type GuardedFs } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
+import { mt } from './i18n';
 
 /**
  * 检查点：每轮 Agent 运行第一次修改某个文件前，保存其原始内容。
@@ -73,7 +74,7 @@ export class CheckpointManager {
   /** 撤销该检查点以及其后所有检查点的改动 */
   async revert(checkpointId: string): Promise<{ restored: number }> {
     const target = this.findCheckpoint(checkpointId);
-    if (!target) throw new Error('检查点不存在');
+    if (!target) throw new Error(mt('error.checkpointMissing'));
     const all = this.store.listCheckpoints(target.conversationId).filter((c) => c.createdAt >= target.createdAt);
     // 从新到旧依次恢复，最终每个文件回到最早快照的状态
     let restored = 0;

@@ -178,6 +178,7 @@ async function bootstrap(): Promise<void> {
 
   // E2E / 演示：自动准备一个本地模拟模型服务
   if (process.env.HUAYE_MOCK === '1' && !store.listProviders().some((p) => p.protocol === 'mock')) {
+    // 默认名存中文即可：渲染进程的 providerDisplayName 认得各语言的默认名，会按当前语言显示
     const p = store.upsertProvider({ name: '演示模型', protocol: 'mock', apiKey: '', enabled: true });
     await providers.test(p.id);
     const first = store.listModels(p.id)[0];

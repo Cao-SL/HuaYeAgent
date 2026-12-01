@@ -3,22 +3,30 @@ import { toast } from '@huaye/ui';
 import type { UpdateStatus } from '../../../../shared/api';
 import { api, onEvent } from '../../lib/api';
 import { t } from '../../i18n/core';
+import { useApp } from '../../stores/app';
 
 /** 订阅主进程推送的更新状态；首次挂载时主动拉一次，避免错过之前的推送。 */
 export function useUpdateStatus(): UpdateStatus | null {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
+  const lang = useApp((s) => s.settings.language);
+  const pulled = useRef(false);
+  useEffect(() => {
+    const off = onEvent('updates:status', (s) => setStatus(s));
+    return off;
+  }, []);
   useEffect(() => {
     let alive = true;
-    const off = onEvent('updates:status', (s) => setStatus(s));
+    const first = !pulled.current;
+    pulled.current = true;
     api.updates
       .status()
-      .then((s) => alive && setStatus((cur) => cur ?? s))
+      // 首次拉取不覆盖已收到的推送（推送更新）；切换语言后的重拉要覆盖，主进程按新语言给出禁用原因
+      .then((s) => alive && setStatus((cur) => (first ? (cur ?? s) : s)))
       .catch(() => undefined);
     return () => {
       alive = false;
-      off();
     };
-  }, []);
+  }, [lang]);
   return status;
 }
 

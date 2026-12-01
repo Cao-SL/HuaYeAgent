@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createProvider } from './factory';
-import { splitWords } from './mock';
+import { demoReply, prefersEnglish, splitWords } from './mock';
 import { collect, config, msg, textOf, toolCalls } from './testing/fake-fetch';
 
 const fast = createProvider(config('mock', { baseURL: 'mock://fast', apiKey: '' }));
@@ -19,6 +19,32 @@ describe('mock 适配器', () => {
     expect(events.filter((e) => e.type === 'text_delta').length).toBeGreaterThan(10);
     expect(events.at(-2)?.type).toBe('usage');
     expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'end' });
+  });
+
+  it('不含中日韩字符的提问用英文回复，结构与中文版一致', async () => {
+    const events = await collect(fast.stream({ model: 'mock-fast', messages: [msg('user', 'Explain relativity')] }, signal()));
+    const text = textOf(events);
+    expect(text).toMatch(/^## Demo reply$/m);
+    expect(text).toContain('Explain relativity');
+    expect(text).toMatch(/^- /m);
+    expect(text).toContain('$E=mc^2$');
+    expect(text).toContain('```ts');
+    expect(text).toMatch(/^\| Capability \| Status \|$/m);
+    expect(text).toContain('$$\n\\int_0^1');
+    expect(text).not.toMatch(/[一-鿿]/);
+  });
+
+  it('语言判断：含中文、日文、韩文任一即视为非英文', () => {
+    expect(prefersEnglish('hello world')).toBe(true);
+    expect(prefersEnglish('')).toBe(true);
+    expect(prefersEnglish('hello 世界')).toBe(false);
+    expect(prefersEnglish('こんにちは')).toBe(false);
+    expect(prefersEnglish('안녕하세요')).toBe(false);
+    // 标题生成请求的固定中文标签不算用户语言
+    expect(prefersEnglish('用户：hello\n\n助手：## Demo reply')).toBe(true);
+    expect(prefersEnglish('用户：你好\n\n助手：## 演示回复')).toBe(false);
+    expect(demoReply('你好')).toMatch(/^## 演示回复/);
+    expect(demoReply('hi')).toMatch(/^## Demo reply/);
   });
 
   it('确定性：同样输入得到同样输出', async () => {
@@ -49,6 +75,23 @@ describe('mock 适配器', () => {
     );
     expect(textOf(events)).toBe('工具结果：a.txt b.txt');
     expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'end' });
+  });
+
+  it('工具结果摘要：/tool 前带英文说明时用英文', async () => {
+    const events = await collect(
+      fast.stream(
+        {
+          model: 'mock-fast',
+          messages: [
+            msg('user', 'please list /tool ls {}'),
+            msg('assistant', [{ type: 'tool_call', id: 'c1', name: 'ls', input: {} }]),
+            msg('tool', [{ type: 'tool_result', callId: 'c1', name: 'ls', content: [{ type: 'text', text: 'a.txt' }] }]),
+          ],
+        },
+        signal(),
+      ),
+    );
+    expect(textOf(events)).toBe('Tool result: a.txt');
   });
 
   it('开启 thinking 时先产出思考', async () => {

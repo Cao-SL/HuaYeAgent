@@ -9,7 +9,7 @@
  * 模型的"肌肉记忆"（见 ADR 0002 §2）。
  */
 import { z } from 'zod';
-import { PathViolationError } from '@huaye/shared';
+import { PathViolationError, summaryOf } from '@huaye/shared';
 import {
   defineTool,
   textResult,
@@ -753,14 +753,16 @@ function collectPaths(ops: PatchOp[]): string[] {
   return out;
 }
 
-function describeSummary(ops: PatchOp[], files: number): string {
+function describeSummary(ops: PatchOp[], files: number): ReturnType<typeof summaryOf> {
   if (files === 1 && ops.length === 1) {
     const op = ops[0]!;
-    if (op.type === 'add') return `新建 ${op.path}`;
-    if (op.type === 'delete') return `删除 ${op.path}`;
-    return op.movePath !== undefined ? `修改并移动 ${op.path} → ${op.movePath}` : `修改 ${op.path}`;
+    if (op.type === 'add') return summaryOf('action.patchAdd', { path: op.path });
+    if (op.type === 'delete') return summaryOf('action.patchDelete', { path: op.path });
+    return op.movePath !== undefined
+      ? summaryOf('action.patchMove', { path: op.path, to: op.movePath })
+      : summaryOf('action.patchUpdate', { path: op.path });
   }
-  return `修改 ${files} 个文件`;
+  return summaryOf('action.patchMany', { count: files });
 }
 
 export const applyPatchTool = defineTool<{ patch: string }, ToolServices>({
@@ -789,7 +791,7 @@ export const applyPatchTool = defineTool<{ patch: string }, ToolServices>({
       seen.add(key);
       paths.push(abs);
     }
-    return { tool: 'apply_patch', kind: 'write', summary: describeSummary(ops, paths.length), paths };
+    return { tool: 'apply_patch', kind: 'write', ...describeSummary(ops, paths.length), paths };
   },
   async execute(i, ctx): Promise<ToolOutput> {
     try {
