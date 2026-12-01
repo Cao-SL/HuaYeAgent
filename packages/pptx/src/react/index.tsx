@@ -8,5 +8,5 @@
  * 未解析的引用与 `{placeholder}` 显示占位图。
  */
 export { SlideView, type SlideViewProps, type ResolveImageUrl } from './slide-view';
-export { DeckPreview, type DeckPreviewProps } from './deck-preview';
+export { DeckPreview, DEFAULT_DECK_PREVIEW_STRINGS, type DeckPreviewProps, type DeckPreviewStrings } from './deck-preview';
 export { ChartSvg } from './chart-svg';

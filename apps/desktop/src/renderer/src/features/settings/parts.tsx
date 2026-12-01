@@ -210,8 +210,8 @@ export function deleteWithUndo(key: string, message: string, commit: () => Promi
   toastUndo(
     message,
     () => {
-      const t = pending.get(key);
-      if (t) clearTimeout(t);
+      const timer = pending.get(key);
+      if (timer) clearTimeout(timer);
       pending.delete(key);
       emit();
     },

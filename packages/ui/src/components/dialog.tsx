@@ -2,6 +2,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { forwardRef, type ComponentPropsWithoutRef, type HTMLAttributes, type ReactNode } from 'react';
 import { cn } from '../lib/cn';
+import { useUiStrings } from '../lib/ui-strings';
 import { IconButton } from './icon-button';
 
 export const Dialog = DialogPrimitive.Root;
@@ -61,6 +62,7 @@ export const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(func
   { title, description, footer, size = 'md', showClose = true, className, children, ...props },
   ref,
 ) {
+  const strings = useUiStrings();
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -86,13 +88,13 @@ export const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(func
           </div>
         ) : (
           // Radix 用 aria-labelledby 指向标题，会盖过调用方的 aria-label，所以把它作为隐藏标题的文本
-          <DialogPrimitive.Title className="sr-only">{props['aria-label'] ?? '对话框'}</DialogPrimitive.Title>
+          <DialogPrimitive.Title className="sr-only">{props['aria-label'] ?? strings.dialog}</DialogPrimitive.Title>
         )}
         {children ? <div className={cn('min-h-0 overflow-y-auto', (title || description) && 'mt-4')}>{children}</div> : null}
         {footer ? <DialogFooter>{footer}</DialogFooter> : null}
         {showClose ? (
           <DialogPrimitive.Close asChild>
-            <IconButton label="关闭" icon={<X />} size="sm" hideTooltip className="absolute top-4 right-4" />
+            <IconButton label={strings.close} icon={<X />} size="sm" hideTooltip className="absolute top-4 right-4" />
           </DialogPrimitive.Close>
         ) : null}
       </DialogPrimitive.Content>

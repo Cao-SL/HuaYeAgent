@@ -5,8 +5,9 @@ import { Badge, Button, cn, IconButton, Input, SegmentedControl, Select } from '
 import { api } from '../../lib/api';
 import { useApp } from '../../stores/app';
 import { AppMark } from '../settings/AppMark';
-import { describeProviderError, PROTOCOL_DEFAULT_NAMES, PROTOCOL_LABELS } from '../settings/constants';
+import { describeProviderError, protocolDefaultName, protocolLabel } from '../settings/constants';
 import { Disclosure, errorMessage, Field, InlineStatus } from '../settings/parts';
+import { LANGUAGES, useT, type MessageKey } from '../../i18n';
 
 type Step = 'welcome' | 'key' | 'done';
 const STEPS: Step[] = ['welcome', 'key', 'done'];
@@ -22,6 +23,7 @@ export function Onboarding(): ReactElement {
   const [connected, setConnected] = useState<Connected | null>(null);
   const [demoLoading, setDemoLoading] = useState(false);
   const [demoError, setDemoError] = useState<string | null>(null);
+  const t = useT();
 
   const finishConnect = async (provider: ProviderRecord) => {
     const models = (await api.providers.models(provider.id)).filter((m) => m.enabled);
@@ -33,7 +35,7 @@ export function Onboarding(): ReactElement {
     setDemoLoading(true);
     setDemoError(null);
     try {
-      const rec = await api.providers.upsert({ name: '演示模型', protocol: 'mock', apiKey: '', enabled: true });
+      const rec = await api.providers.upsert({ name: protocolDefaultName('mock'), protocol: 'mock', apiKey: '', enabled: true });
       await api.providers.test(rec.id);
       await finishConnect(rec);
     } catch (e) {
@@ -74,12 +76,19 @@ export function Onboarding(): ReactElement {
           <div className="flex flex-col items-center gap-2">
             <div className="flex items-center gap-4 text-sm">
               <LinkButton onClick={() => void startDemo()} disabled={demoLoading}>
-                {demoLoading ? '正在准备演示…' : '先体验一下（演示模式）'}
+                {demoLoading ? t('onboarding.demoLoading') : t('onboarding.demo')}
               </LinkButton>
               <span className="text-tertiary">·</span>
               <LinkButton onClick={skip} muted>
-                跳过
+                {t('onboarding.skip')}
               </LinkButton>
+              <span className="text-tertiary">·</span>
+              {/* 首次启动按系统语言选了默认语言，这里给一个随时切回的入口；语言名用各自母语书写 */}
+              {LANGUAGES.filter((l) => l.id !== t.lang).map((l) => (
+                <LinkButton key={l.id} onClick={() => void useApp.getState().setLanguage(l.id)} muted>
+                  {l.label}
+                </LinkButton>
+              ))}
             </div>
             {demoError ? <p className="text-xs text-danger">{demoError}</p> : null}
           </div>
@@ -118,8 +127,9 @@ function LinkButton({
 
 function StepDots({ step }: { step: Step }): ReactElement {
   const index = STEPS.indexOf(step);
+  const t = useT();
   return (
-    <div className="flex items-center gap-1.5" aria-label={`第 ${index + 1} 步，共 ${STEPS.length} 步`}>
+    <div className="flex items-center gap-1.5" aria-label={t('onboarding.step', { index: index + 1, total: STEPS.length })}>
       {STEPS.map((s, i) => (
         <span
           key={s}
@@ -133,21 +143,22 @@ function StepDots({ step }: { step: Step }): ReactElement {
   );
 }
 
-const FEATURES: Array<{ icon: ReactNode; label: string }> = [
-  { icon: <MessageSquare />, label: '多模型对话' },
-  { icon: <Code2 />, label: '编程 Agent' },
-  { icon: <ImageIcon />, label: '图片与视频' },
-  { icon: <Presentation />, label: '一键生成 PPT' },
+const FEATURES: Array<{ icon: ReactNode; label: MessageKey }> = [
+  { icon: <MessageSquare />, label: 'onboarding.feature.chat' },
+  { icon: <Code2 />, label: 'onboarding.feature.agent' },
+  { icon: <ImageIcon />, label: 'onboarding.feature.media' },
+  { icon: <Presentation />, label: 'onboarding.feature.deck' },
 ];
 
 function Welcome({ onStart }: { onStart: () => void }): ReactElement {
   const startRef = useRef<HTMLButtonElement>(null);
+  const t = useT();
   useEffect(() => startRef.current?.focus(), []);
   return (
     <div className="flex flex-col items-center text-center">
       <AppMark size="xl" />
-      <h1 className="mt-5 text-2xl font-semibold text-primary">欢迎使用 HuaYe Agent</h1>
-      <p className="mt-2 text-base text-secondary">一个桌面工作台，接入你喜欢的大模型，帮你对话、写代码、做图和做 PPT。</p>
+      <h1 className="mt-5 text-2xl font-semibold text-primary">{t('onboarding.welcome')}</h1>
+      <p className="mt-2 text-base text-secondary">{t('onboarding.intro')}</p>
       <div className="mt-6 grid w-full grid-cols-2 gap-2">
         {FEATURES.map((f) => (
           <div
@@ -155,22 +166,18 @@ function Welcome({ onStart }: { onStart: () => void }): ReactElement {
             className="flex items-center gap-2 rounded-md bg-subtle px-3 py-2 text-sm text-primary [&_svg]:size-4 [&_svg]:text-accent [&_svg]:[stroke-width:1.75]"
           >
             {f.icon}
-            {f.label}
+            {t(f.label)}
           </div>
         ))}
       </div>
       <Button ref={startRef} variant="primary" className="mt-7 h-9 w-full text-base" iconRight={<ArrowRight />} onClick={onStart}>
-        开始
+        {t('onboarding.start')}
       </Button>
     </div>
   );
 }
 
-const MANUAL_PROTOCOLS: Array<{ value: Exclude<Protocol, 'mock'>; label: string }> = [
-  { value: 'openai', label: 'OpenAI 兼容' },
-  { value: 'anthropic', label: 'Anthropic' },
-  { value: 'gemini', label: 'Gemini' },
-];
+const MANUAL_PROTOCOLS: Array<Exclude<Protocol, 'mock'>> = ['openai', 'anthropic', 'gemini'];
 
 function KeyStep({
   onBack,
@@ -187,6 +194,7 @@ function KeyStep({
   const [baseURL, setBaseURL] = useState('');
   const [busy, setBusy] = useState<'testing' | 'saving' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const t = useT();
 
   useEffect(() => {
     const key = apiKey.trim();
@@ -196,7 +204,7 @@ function KeyStep({
     }
     let alive = true;
     setGuessing(true);
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       void api.providers
         .guessProtocol(key)
         .then((p) => alive && setGuessed(p))
@@ -204,7 +212,7 @@ function KeyStep({
     }, 150);
     return () => {
       alive = false;
-      clearTimeout(t);
+      clearTimeout(timer);
     };
   }, [apiKey]);
 
@@ -216,16 +224,16 @@ function KeyStep({
 
   const connect = async () => {
     if (!key) {
-      setError('请粘贴 API Key');
+      setError(t('onboarding.error.noKey'));
       return;
     }
     if (!protocol) {
-      setError('请选择服务商');
+      setError(t('onboarding.error.noProvider'));
       return;
     }
     setError(null);
     const input = {
-      name: PROTOCOL_DEFAULT_NAMES[protocol],
+      name: protocolDefaultName(protocol),
       protocol,
       apiKey: key,
       baseURL: baseURL.trim() || undefined,
@@ -263,8 +271,8 @@ function KeyStep({
       }}
     >
       <div>
-        <h1 className="text-xl font-semibold text-primary">连接模型服务</h1>
-        <p className="mt-1.5 text-sm text-secondary">粘贴任意一家的 API Key，会自动识别服务商并拉取模型列表。Key 只加密保存在本机。</p>
+        <h1 className="text-xl font-semibold text-primary">{t('onboarding.connect')}</h1>
+        <p className="mt-1.5 text-sm text-secondary">{t('onboarding.connectIntro')}</p>
       </div>
 
       <Field
@@ -273,11 +281,11 @@ function KeyStep({
         hint={
           protocol && !needsChoice ? (
             <span className="inline-flex items-center gap-1.5">
-              {manual ? '已选择' : '已识别'}
-              <Badge tone="accent">{PROTOCOL_LABELS[protocol]}</Badge>
+              {manual ? t('onboarding.selected') : t('onboarding.detected')}
+              <Badge tone="accent">{protocolLabel(protocol)}</Badge>
             </span>
           ) : (
-            'sk-ant- 开头为 Anthropic，AIza 开头为 Gemini，sk- 开头为 OpenAI'
+            t('onboarding.keyHint')
           )
         }
       >
@@ -296,28 +304,28 @@ function KeyStep({
             setError(null);
           }}
           trailing={
-            <IconButton size="xs" label={showKey ? '隐藏' : '显示'} icon={showKey ? <EyeOff /> : <Eye />} onClick={() => setShowKey(!showKey)} />
+            <IconButton size="xs" label={showKey ? t('common.hide') : t('common.show')} icon={showKey ? <EyeOff /> : <Eye />} onClick={() => setShowKey(!showKey)} />
           }
         />
       </Field>
 
       {protocol && (needsChoice || manual) ? (
-        <Field label={needsChoice && !manual ? '没能自动识别，请确认服务商' : '服务商'}>
+        <Field label={needsChoice && !manual ? t('onboarding.confirmProvider') : t('onboarding.provider')}>
           <SegmentedControl<Protocol>
-            aria-label="服务商"
+            aria-label={t('onboarding.provider')}
             fullWidth
             value={protocol}
             onValueChange={(p) => {
               setManual(p);
               setError(null);
             }}
-            options={MANUAL_PROTOCOLS}
+            options={MANUAL_PROTOCOLS.map((p) => ({ value: p, label: p === 'gemini' ? 'Gemini' : protocolLabel(p) }))}
           />
         </Field>
       ) : null}
 
-      <Disclosure label="高级">
-        <Field label="Base URL" htmlFor="onb-base" hint="使用中转或兼容服务（如 DeepSeek、Ollama）时填写，留空使用官方地址">
+      <Disclosure label={t('common.advanced')}>
+        <Field label="Base URL" htmlFor="onb-base" hint={t('onboarding.baseUrlHint')}>
           <Input
             id="onb-base"
             className="font-mono"
@@ -333,7 +341,7 @@ function KeyStep({
             className="w-fit rounded-sm text-xs text-accent outline-none hover:text-accent-hover focus-visible:outline-2 focus-visible:outline-accent"
             onClick={() => setManual(guessed)}
           >
-            识别有误？手动选择服务商
+            {t('onboarding.wrongProvider')}
           </button>
         ) : null}
       </Disclosure>
@@ -342,11 +350,11 @@ function KeyStep({
 
       <div className="flex items-center gap-2">
         <Button variant="ghost" icon={<ArrowLeft />} onClick={onBack} disabled={busy !== null}>
-          返回
+          {t('common.back')}
         </Button>
         <div className="flex-1" />
         <Button type="submit" variant="primary" className="h-8 px-4" loading={busy !== null} disabled={!key}>
-          {busy === 'testing' ? '正在测试连接…' : busy === 'saving' ? '正在获取模型…' : '连接'}
+          {busy === 'testing' ? t('onboarding.testing') : busy === 'saving' ? t('onboarding.fetchingModels') : t('onboarding.connectButton')}
         </Button>
       </div>
     </form>
@@ -358,6 +366,7 @@ function DoneStep({ connected }: { connected: Connected }): ReactElement {
   const [model, setModel] = useState<string | undefined>(models[0]?.id);
   const [finishing, setFinishing] = useState(false);
   const startRef = useRef<HTMLButtonElement>(null);
+  const t = useT();
   useEffect(() => startRef.current?.focus(), []);
 
   const finish = async () => {
@@ -377,17 +386,18 @@ function DoneStep({ connected }: { connected: Connected }): ReactElement {
       <div className="flex size-14 items-center justify-center rounded-full bg-success-soft text-success">
         <CircleCheck className="size-7" strokeWidth={1.75} />
       </div>
-      <h1 className="mt-4 text-xl font-semibold text-primary">一切就绪</h1>
+      <h1 className="mt-4 text-xl font-semibold text-primary">{t('onboarding.ready')}</h1>
       <p className="mt-1.5 text-sm text-secondary">
-        已连接「{provider.name}」
-        {models.length ? `，获取到 ${models.length} 个模型` : ''}
+        {models.length
+          ? t('onboarding.connectedWithModels', { name: provider.name, count: models.length })
+          : t('onboarding.connected', { name: provider.name })}
       </p>
 
       <div className="mt-6 w-full text-left">
         {models.length ? (
-          <Field label="默认模型" hint="随时可以在输入框底栏切换">
+          <Field label={t('settings.defaultModel')} hint={t('onboarding.defaultModelHint')}>
             <Select
-              aria-label="默认模型"
+              aria-label={t('settings.defaultModel')}
               className="w-full"
               options={models.map((m) => ({ value: m.id, label: m.displayName || m.id, description: m.displayName !== m.id ? m.id : undefined }))}
               value={model}
@@ -395,7 +405,7 @@ function DoneStep({ connected }: { connected: Connected }): ReactElement {
             />
           </Field>
         ) : (
-          <InlineStatus tone="neutral">没有获取到模型列表，可以稍后在「设置 › 模型服务」中手动添加模型 ID。</InlineStatus>
+          <InlineStatus tone="neutral">{t('onboarding.noModels')}</InlineStatus>
         )}
       </div>
 
@@ -407,7 +417,7 @@ function DoneStep({ connected }: { connected: Connected }): ReactElement {
         loading={finishing}
         onClick={() => void finish()}
       >
-        开始对话
+        {t('onboarding.startChat')}
       </Button>
     </div>
   );

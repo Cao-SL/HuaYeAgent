@@ -1,5 +1,6 @@
 import { forwardRef, type HTMLAttributes } from 'react';
 import { cn } from '../lib/cn';
+import { useUiStrings } from '../lib/ui-strings';
 
 export interface ProgressProps extends HTMLAttributes<HTMLDivElement> {
   /** 0–100；超出范围会被截断 */
@@ -9,13 +10,14 @@ export interface ProgressProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 /** 细进度条（下载、导出等可量化的后台任务）；不可量化的等待用 Spinner。 */
-export const Progress = forwardRef<HTMLDivElement, ProgressProps>(function Progress({ value, label = '进度', className, ...props }, ref) {
+export const Progress = forwardRef<HTMLDivElement, ProgressProps>(function Progress({ value, label, className, ...props }, ref) {
+  const strings = useUiStrings();
   const v = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
   return (
     <div
       ref={ref}
       role="progressbar"
-      aria-label={label}
+      aria-label={label ?? strings.progress}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(v)}

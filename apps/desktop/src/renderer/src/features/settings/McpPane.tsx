@@ -5,6 +5,8 @@ import { Badge, Button, cn, EmptyState, Input, SegmentedControl, Spinner, Switch
 import type { McpStatus } from '../../../../shared/api';
 import { api, onEvent } from '../../lib/api';
 import { deleteWithUndo, errorMessage, Field, InlineStatus, SettingsPage, usePendingDeletes } from './parts';
+import { t as translate } from '../../i18n/core';
+import { useT, type MessageKey } from '../../i18n';
 
 type Transport = McpServerRecord['transport'];
 type McpInput = Omit<McpServerRecord, 'id' | 'createdAt'> & { id?: string };
@@ -12,11 +14,11 @@ type McpInput = Omit<McpServerRecord, 'id' | 'createdAt'> & { id?: string };
 const NEW = '__new__';
 const NAME_RE = /^[\w-]+$/;
 
-const STATE: Record<McpStatus['state'], { label: string; tone: BadgeTone }> = {
-  connected: { label: '已连接', tone: 'success' },
-  connecting: { label: '连接中', tone: 'accent' },
-  disconnected: { label: '未连接', tone: 'neutral' },
-  error: { label: '出错', tone: 'danger' },
+const STATE: Record<McpStatus['state'], { label: MessageKey; tone: BadgeTone }> = {
+  connected: { label: 'mcp.state.connected', tone: 'success' },
+  connecting: { label: 'mcp.state.connecting', tone: 'accent' },
+  disconnected: { label: 'mcp.state.disconnected', tone: 'neutral' },
+  error: { label: 'mcp.state.error', tone: 'danger' },
 };
 
 /** 按空格切分参数，支持用引号包住含空格的参数 */
@@ -37,7 +39,7 @@ function parseEnv(text: string): { env: Record<string, string>; error: string | 
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
     const eq = line.indexOf('=');
-    if (eq <= 0) return { env, error: `第 ${i + 1} 行应为 KEY=VALUE` };
+    if (eq <= 0) return { env, error: translate('mcp.envLineError', { line: i + 1 }) };
     env[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
   }
   return { env, error: null };
@@ -68,12 +70,13 @@ export function McpPane(): ReactElement {
   const [status, setStatus] = useState<Record<string, McpStatus>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
   const pendingDeletes = usePendingDeletes();
+  const t = useT();
 
   const load = useCallback(async () => {
     try {
       setServers(await api.mcp.list());
     } catch (e) {
-      toast.error('读取 MCP 服务失败', { description: errorMessage(e) });
+      toast.error(translate('mcp.loadFailed'), { description: errorMessage(e) });
       setServers([]);
     }
   }, []);
@@ -89,11 +92,11 @@ export function McpPane(): ReactElement {
 
   return (
     <SettingsPage
-      title="MCP 扩展"
-      description="通过 Model Context Protocol 接入外部工具（GitHub、数据库、浏览器等）。"
+      title={t('settings.tab.mcp')}
+      description={t('mcp.description')}
       actions={
         <Button icon={<Plus />} onClick={() => setExpanded(NEW)} disabled={expanded === NEW}>
-          添加服务
+          {t('models.add')}
         </Button>
       }
     >
@@ -130,11 +133,11 @@ export function McpPane(): ReactElement {
       {servers !== null && visible.length === 0 && expanded !== NEW ? (
         <EmptyState
           icon={<Plug />}
-          title="还没有 MCP 服务"
-          description="添加后，Agent 就能调用该服务提供的工具。"
+          title={t('mcp.empty')}
+          description={t('mcp.empty.desc')}
           action={
             <Button variant="primary" icon={<Plus />} onClick={() => setExpanded(NEW)}>
-              添加服务
+              {t('models.add')}
             </Button>
           }
         />
@@ -162,6 +165,8 @@ function ServerCard({
 }): ReactElement {
   const [reconnecting, setReconnecting] = useState(false);
   const state = status ? STATE[status.state] : server?.enabled ? STATE.connecting : STATE.disconnected;
+  const t = useT();
+  const stateLabel = t(state.label);
 
   const toggle = async (enabled: boolean) => {
     if (!server) return;
@@ -169,7 +174,7 @@ function ServerCard({
       await api.mcp.upsert(recordInput(server, { enabled }));
       await onChanged();
     } catch (e) {
-      toast.error('操作失败', { description: errorMessage(e) });
+      toast.error(t('common.actionFailed'), { description: errorMessage(e) });
     }
   };
 
@@ -179,7 +184,7 @@ function ServerCard({
     try {
       await api.mcp.reconnect(server.id);
     } catch (e) {
-      toast.error('重新连接失败', { description: errorMessage(e) });
+      toast.error(t('mcp.reconnectFailed'), { description: errorMessage(e) });
     } finally {
       setReconnecting(false);
     }
@@ -204,30 +209,30 @@ function ServerCard({
             strokeWidth={1.75}
           />
           <span className="truncate font-mono text-sm font-medium text-primary" title={server?.name}>
-            {server ? server.name : '新的 MCP 服务'}
+            {server ? server.name : t('mcp.newServer')}
           </span>
           {server ? (
             <>
-              <Badge>{server.transport === 'stdio' ? '本地命令' : 'HTTP'}</Badge>
+              <Badge>{server.transport === 'stdio' ? t('mcp.stdio') : 'HTTP'}</Badge>
               {server.enabled ? (
-                <Tooltip content={status?.error ?? state.label} disabled={!status?.error}>
+                <Tooltip content={status?.error ?? stateLabel} disabled={!status?.error}>
                   <Badge tone={state.tone} dot>
-                    {state.label}
+                    {stateLabel}
                   </Badge>
                 </Tooltip>
               ) : null}
               {status?.state === 'connected' ? (
-                <span className="ml-auto shrink-0 pl-2 text-xs text-tertiary">{status.tools.length} 个工具</span>
+                <span className="ml-auto shrink-0 pl-2 text-xs text-tertiary">{t('mcp.toolCount', { count: status.tools.length })}</span>
               ) : null}
             </>
           ) : null}
         </button>
         {server?.enabled ? (
           <Button size="sm" variant="ghost" icon={<RotateCw />} loading={reconnecting} onClick={() => void reconnect()}>
-            重连
+            {t('mcp.reconnect')}
           </Button>
         ) : null}
-        {server ? <Switch aria-label={`启用 ${server.name}`} checked={server.enabled} onCheckedChange={(v) => void toggle(v)} /> : null}
+        {server ? <Switch aria-label={t('common.enableName', { name: server.name })} checked={server.enabled} onCheckedChange={(v) => void toggle(v)} /> : null}
       </div>
       {expanded ? (
         <div className="animate-rise-in border-t border-border">
@@ -239,9 +244,9 @@ function ServerCard({
           <ServerEditor server={server} onSaved={onSaved} onClose={onClose} onChanged={onChanged} />
           {status?.state === 'connected' && status.tools.length ? (
             <div className="flex flex-wrap gap-1.5 border-t border-border bg-app/60 px-4 py-3">
-              {status.tools.map((t) => (
-                <Badge key={t} className="font-mono">
-                  {t}
+              {status.tools.map((tool) => (
+                <Badge key={tool} className="font-mono">
+                  {tool}
                 </Badge>
               ))}
             </div>
@@ -271,20 +276,21 @@ function ServerEditor({
   const [url, setUrl] = useState(server?.url ?? '');
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const t = useT();
 
   const save = async () => {
     const errs: Record<string, string> = {};
     const n = name.trim();
-    if (!n) errs.name = '请填写名称';
-    else if (!NAME_RE.test(n)) errs.name = '只能包含字母、数字、下划线和短横线';
+    if (!n) errs.name = t('models.nameRequired');
+    else if (!NAME_RE.test(n)) errs.name = t('mcp.nameInvalid');
     const { env, error: envError } = parseEnv(envText);
     if (envError) errs.env = envError;
-    if (transport === 'stdio' && !command.trim()) errs.command = '请填写启动命令';
+    if (transport === 'stdio' && !command.trim()) errs.command = t('mcp.commandRequired');
     if (transport === 'http') {
       try {
         new URL(url.trim());
       } catch {
-        errs.url = '请填写完整的地址，如 https://example.com/mcp';
+        errs.url = t('mcp.urlInvalid');
       }
     }
     setErrors(errs);
@@ -297,7 +303,7 @@ function ServerEditor({
     setSaving(true);
     try {
       const rec = await api.mcp.upsert(input);
-      toast.success(server ? '已保存' : `已添加「${rec.name}」`);
+      toast.success(server ? t('common.saved') : t('models.added', { name: rec.name }));
       onSaved(rec);
     } catch (e) {
       setErrors({ form: errorMessage(e) });
@@ -309,11 +315,11 @@ function ServerEditor({
   const remove = () => {
     if (!server) return;
     onClose();
-    deleteWithUndo(`mcp:${server.id}`, `已删除 MCP 服务「${server.name}」`, async () => {
+    deleteWithUndo(`mcp:${server.id}`, t('mcp.deleted', { name: server.name }), async () => {
       try {
         await api.mcp.delete(server.id);
       } catch (e) {
-        toast.error('删除失败', { description: errorMessage(e) });
+        toast.error(t('common.deleteFailed'), { description: errorMessage(e) });
       }
       await onChanged();
     });
@@ -330,7 +336,7 @@ function ServerEditor({
       }}
     >
       <div className="grid grid-cols-[1fr_auto] items-start gap-3">
-        <Field label="名称" htmlFor={`${idp}-name`} hint="工具会以 mcp__名称__ 为前缀" error={errors.name}>
+        <Field label={t('models.name')} htmlFor={`${idp}-name`} hint={t('mcp.nameHint')} error={errors.name}>
           <Input
             id={`${idp}-name`}
             className="font-mono"
@@ -343,13 +349,13 @@ function ServerEditor({
             onChange={(e) => setName(e.target.value)}
           />
         </Field>
-        <Field label="连接方式">
+        <Field label={t('mcp.transport')}>
           <SegmentedControl<Transport>
-            aria-label="连接方式"
+            aria-label={t('mcp.transport')}
             value={transport}
             onValueChange={setTransport}
             options={[
-              { value: 'stdio', label: '本地命令' },
+              { value: 'stdio', label: t('mcp.stdio') },
               { value: 'http', label: 'HTTP' },
             ]}
           />
@@ -358,7 +364,7 @@ function ServerEditor({
 
       {transport === 'stdio' ? (
         <div className="grid grid-cols-[2fr_3fr] gap-3">
-          <Field label="命令" htmlFor={`${idp}-cmd`} error={errors.command}>
+          <Field label={t('mcp.command')} htmlFor={`${idp}-cmd`} error={errors.command}>
             <Input
               id={`${idp}-cmd`}
               className="font-mono"
@@ -369,7 +375,7 @@ function ServerEditor({
               onChange={(e) => setCommand(e.target.value)}
             />
           </Field>
-          <Field label="参数" htmlFor={`${idp}-args`} hint="用空格分隔，含空格的参数加引号">
+          <Field label={t('mcp.args')} htmlFor={`${idp}-args`} hint={t('mcp.args.hint')}>
             <Input
               id={`${idp}-args`}
               className="font-mono"
@@ -381,7 +387,7 @@ function ServerEditor({
           </Field>
         </div>
       ) : (
-        <Field label="地址" htmlFor={`${idp}-url`} error={errors.url}>
+        <Field label={t('mcp.url')} htmlFor={`${idp}-url`} error={errors.url}>
           <Input
             id={`${idp}-url`}
             className="font-mono"
@@ -394,7 +400,7 @@ function ServerEditor({
         </Field>
       )}
 
-      <Field label="环境变量" htmlFor={`${idp}-env`} hint="每行一个 KEY=VALUE，例如 GITHUB_TOKEN=…" error={errors.env}>
+      <Field label={t('mcp.env')} htmlFor={`${idp}-env`} hint={t('mcp.env.hint')} error={errors.env}>
         <Textarea
           id={`${idp}-env`}
           rows={3}
@@ -412,15 +418,15 @@ function ServerEditor({
       <div className="flex items-center gap-2">
         {server ? (
           <Button variant="ghost" icon={<Trash2 />} className="text-danger hover:text-danger" onClick={remove}>
-            删除服务
+            {t('mcp.delete')}
           </Button>
         ) : null}
         <div className="flex-1" />
         <Button variant="ghost" onClick={onClose}>
-          {server ? '收起' : '取消'}
+          {server ? t('common.showLess') : t('common.cancel')}
         </Button>
         <Button type="submit" variant="primary" loading={saving}>
-          {server ? '保存' : '添加'}
+          {server ? t('common.save') : t('common.add')}
         </Button>
       </div>
     </form>

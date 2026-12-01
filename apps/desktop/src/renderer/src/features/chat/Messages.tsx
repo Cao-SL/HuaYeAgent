@@ -20,6 +20,7 @@ import { useApp } from '../../stores/app';
 import type { LiveMessage, LiveRun } from '../../stores/chat';
 import { ToolCallItem, type ToolStatus } from './ToolCallItem';
 import { DisplayBlocks } from './DisplayBlocks';
+import { useT } from '../../i18n';
 
 const openLink = (href: string) => {
   if (/^https?:|^mailto:/i.test(href)) void api.system.openExternal(href);
@@ -33,10 +34,11 @@ function mediaSrc(b: Extract<ContentBlock, { type: 'image' }>): string | undefin
 
 function CopyButton({ text }: { text: string }): ReactElement {
   const [done, setDone] = useState(false);
+  const t = useT();
   return (
     <IconButton
       size="xs"
-      label={done ? '已复制' : '复制'}
+      label={done ? t('common.copied') : t('common.copy')}
       icon={done ? <Check /> : <Copy />}
       onClick={() => {
         void copyText(text).then(() => {
@@ -57,11 +59,12 @@ export interface BranchControl {
 }
 
 function BranchSwitcher({ branch }: { branch: BranchControl }): ReactElement {
+  const t = useT();
   return (
-    <span className="flex items-center text-xs text-tertiary tabular-nums opacity-100" aria-label="回复版本">
+    <span className="flex items-center text-xs text-tertiary tabular-nums opacity-100" aria-label={t('message.versions')}>
       <IconButton
         size="xs"
-        label="上一个版本"
+        label={t('message.prevVersion')}
         icon={<ChevronLeft />}
         disabled={branch.disabled || branch.active === 0}
         onClick={() => branch.onSwitch(branch.active - 1)}
@@ -71,7 +74,7 @@ function BranchSwitcher({ branch }: { branch: BranchControl }): ReactElement {
       </span>
       <IconButton
         size="xs"
-        label="下一个版本"
+        label={t('message.nextVersion')}
         icon={<ChevronRight />}
         disabled={branch.disabled || branch.active >= branch.count - 1}
         onClick={() => branch.onSwitch(branch.active + 1)}
@@ -99,6 +102,7 @@ export const UserMessage = memo(function UserMessage({
 }): ReactElement {
   const text = messageText(message);
   const [draft, setDraft] = useState(text);
+  const t = useT();
   const images = message.content.filter(
     (b): b is Extract<ContentBlock, { type: 'image' }> => b.type === 'image',
   );
@@ -110,10 +114,10 @@ export const UserMessage = memo(function UserMessage({
   const visibleText = text.replace(/<file name="[^"]+">[\s\S]*?<\/file>\n?/g, '').trim();
 
   const submit = () => {
-    const t = draft.trim();
-    if (!t) return;
+    const next = draft.trim();
+    if (!next) return;
     onEditChange(false);
-    void api.chat.editAndResend(conversationId, message.id, t).catch((e: Error) => toast.error(e.message));
+    void api.chat.editAndResend(conversationId, message.id, next).catch((e: Error) => toast.error(e.message));
   };
 
   if (editing) {
@@ -137,14 +141,14 @@ export const UserMessage = memo(function UserMessage({
           />
           <div className="flex justify-end gap-2 pt-1">
             <Button size="sm" variant="ghost" onClick={() => onEditChange(false)}>
-              取消
+              {t('common.cancel')}
             </Button>
             <Button size="sm" variant="primary" onClick={submit}>
-              发送
+              {t('composer.send')}
             </Button>
           </div>
         </div>
-        <div className="mt-1 pr-1 text-right text-xs text-tertiary">将从这条消息开始重新生成</div>
+        <div className="mt-1 pr-1 text-right text-xs text-tertiary">{t('message.editHint')}</div>
       </div>
     );
   }
@@ -157,7 +161,7 @@ export const UserMessage = memo(function UserMessage({
             <ZoomableImage
               key={i}
               src={mediaSrc(b)}
-              alt="附件图片"
+              alt={t('message.attachedImage')}
               className="h-28 max-w-56 rounded-xl border border-border object-cover"
             />
           ))}
@@ -184,7 +188,7 @@ export const UserMessage = memo(function UserMessage({
           {editable && (
             <IconButton
               size="xs"
-              label="编辑并重新发送"
+              label={t('message.editResend')}
               icon={<Pencil />}
               onClick={() => {
                 setDraft(visibleText);
@@ -202,6 +206,7 @@ export const UserMessage = memo(function UserMessage({
 
 function Thinking({ text, live }: { text: string; live?: boolean }): ReactElement {
   const [open, setOpen] = useState(false);
+  const t = useT();
   return (
     <div className="mb-2">
       <button
@@ -210,7 +215,7 @@ function Thinking({ text, live }: { text: string; live?: boolean }): ReactElemen
         className="flex items-center gap-1.5 rounded-md py-0.5 text-sm text-tertiary transition-colors hover:text-secondary"
       >
         <Brain className={cn('size-3.5', live && 'pulse-dot text-accent')} strokeWidth={1.75} />
-        {live ? '正在思考…' : '思考过程'}
+        {live ? t('message.thinking') : t('message.thoughts')}
         <ChevronRight
           className={cn('size-3.5 transition-transform duration-fast', open && 'rotate-90')}
           strokeWidth={1.75}
@@ -232,7 +237,9 @@ function Thinking({ text, live }: { text: string; live?: boolean }): ReactElemen
 }
 
 function ErrorCard({ error, onRetry }: { error: string; onRetry?: () => void }): ReactElement {
+  // 匹配主进程 / provider 返回的错误原文（可能是中文），据此把次按钮换成「检查 API Key」
   const authLike = /key|401|403|认证|无效|unauthor|permission/i.test(error);
+  const t = useT();
   return (
     <div className="msg-in my-2 flex gap-3 rounded-xl border border-border bg-danger-soft px-4 py-3">
       <AlertCircle className="mt-0.5 size-4 shrink-0 text-danger" strokeWidth={1.75} />
@@ -241,7 +248,7 @@ function ErrorCard({ error, onRetry }: { error: string; onRetry?: () => void }):
         <div className="mt-2 flex gap-2">
           {onRetry && (
             <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} onClick={onRetry}>
-              重试
+              {t('common.retry')}
             </Button>
           )}
           <Button
@@ -250,7 +257,7 @@ function ErrorCard({ error, onRetry }: { error: string; onRetry?: () => void }):
             icon={<Settings2 className="size-3.5" />}
             onClick={() => useApp.getState().openSettings('models')}
           >
-            {authLike ? '检查 API Key' : '模型设置'}
+            {authLike ? t('message.checkKey') : t('message.modelSettings')}
           </Button>
         </div>
       </div>
@@ -297,6 +304,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   const media = message.content.filter((b) => b.type === 'media_output');
   const usage = message.meta?.usage;
   const model = message.meta?.model;
+  const t = useT();
 
   return (
     <div className={cn('group', continuation && '-mt-3')}>
@@ -330,7 +338,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       )}
       {message.meta?.error && <ErrorCard error={message.meta.error} onRetry={onRegenerate} />}
       {message.meta?.stopReason === 'max_tokens' && (
-        <div className="my-1 text-xs text-warning">回复因长度限制被截断，可以让它「继续」。</div>
+        <div className="my-1 text-xs text-warning">{t('message.truncated')}</div>
       )}
       {showActions && (text || calls.length > 0) && (
         <div className="mt-1 flex h-6 items-center gap-0.5">
@@ -338,7 +346,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
             {text && <CopyButton text={text} />}
             {onRegenerate && (
-              <IconButton size="xs" label="重新生成" icon={<RefreshCw />} onClick={onRegenerate} />
+              <IconButton size="xs" label={t('message.regenerate')} icon={<RefreshCw />} onClick={onRegenerate} />
             )}
             {(model || usage) && (
               <span className="ml-2 text-xs text-tertiary">

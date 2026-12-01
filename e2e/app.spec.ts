@@ -104,6 +104,28 @@ test('命令面板与设置', async () => {
   await expect(settings.getByRole('heading', { name: '外观' })).toBeVisible();
 });
 
+test('切换界面语言即时生效，可切回中文', async () => {
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+  await win.keyboard.press(`${mod}+,`);
+  const zhSettings = win.getByRole('dialog', { name: '设置' });
+  await zhSettings.getByRole('button', { name: '通用' }).click();
+  await zhSettings.getByRole('radio', { name: 'English' }).click();
+
+  // 设置窗口本身、侧栏和输入框都应立刻换成英文，无需重启
+  const enSettings = win.getByRole('dialog', { name: 'Settings' });
+  await expect(enSettings.getByRole('heading', { name: 'Appearance' })).toBeVisible();
+  await expect(enSettings.getByRole('button', { name: 'General' })).toBeVisible();
+  await win.keyboard.press('Escape');
+  await expect(win.getByPlaceholder('How can I help? Type / for commands, or paste images and files')).toBeVisible();
+  await expect(win.getByRole('button', { name: 'Settings' }).first()).toBeVisible();
+
+  await win.keyboard.press(`${mod}+,`);
+  await enSettings.getByRole('radio', { name: '简体中文' }).click();
+  await expect(zhSettings.getByRole('heading', { name: '外观' })).toBeVisible();
+  await win.keyboard.press('Escape');
+  await expect(win.getByPlaceholder('有什么可以帮你？/ 使用命令，可粘贴图片或文件')).toBeVisible();
+});
+
 test('重新生成保留旧回复，可在版本间切换', async () => {
   await send('你好');
   await waitIdle();

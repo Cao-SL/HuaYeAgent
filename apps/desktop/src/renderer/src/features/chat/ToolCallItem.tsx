@@ -6,6 +6,7 @@ import { formatDuration } from '../../lib/format';
 import { useApp } from '../../stores/app';
 import { asInput, toolMeta } from './tool-meta';
 import { DisplayBlocks } from './DisplayBlocks';
+import { useT } from '../../i18n';
 
 export type ToolStatus = 'pending' | 'running' | 'done' | 'error' | 'waiting';
 
@@ -30,6 +31,7 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 function Detail({ call, result, progress }: Pick<Props, 'call' | 'result' | 'progress'>): ReactElement {
   const input = asInput(call.input);
   const text = resultText(result);
+  const t = useT();
   const path = str(input.path);
   const openFile = path
     ? () => useApp.getState().openPanel('files', { filePath: path })
@@ -94,7 +96,7 @@ function Detail({ call, result, progress }: Pick<Props, 'call' | 'result' | 'pro
       {openFile && (
         <button type="button" onClick={openFile} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
           <ExternalLink className="size-3" strokeWidth={1.75} />
-          在编辑器中打开
+          {t('tool.openInEditor')}
         </button>
       )}
     </div>
@@ -104,6 +106,8 @@ function Detail({ call, result, progress }: Pick<Props, 'call' | 'result' | 'pro
 /** 紧凑的单行工具调用条目（DESIGN 4.3），点击展开参数与结果 */
 export function ToolCallItem({ call, result, status, progress, durationMs }: Props): ReactElement {
   const [open, setOpen] = useState(false);
+  // toolMeta 内部用模块级 t()，这里订阅语言让切换后重新计算
+  const t = useT();
   const meta = toolMeta(call.name);
   const input = asInput(call.input);
   const active = status === 'running' || status === 'pending' || status === 'waiting';
@@ -130,7 +134,7 @@ export function ToolCallItem({ call, result, status, progress, durationMs }: Pro
         {target && <span className="min-w-0 truncate font-mono text-xs text-tertiary group-hover:text-secondary">{target}</span>}
         <span className="ml-1 flex shrink-0 items-center gap-1 text-xs text-tertiary">
           {status === 'running' && <Spinner size="xs" />}
-          {status === 'waiting' && <span className="text-warning">等待批准</span>}
+          {status === 'waiting' && <span className="text-warning">{t('tool.waiting')}</span>}
           {status === 'done' && <Check className="size-3 text-success" strokeWidth={2} />}
           {status === 'error' && <X className="size-3 text-danger" strokeWidth={2} />}
           {durationMs !== undefined && !active && formatDuration(durationMs)}

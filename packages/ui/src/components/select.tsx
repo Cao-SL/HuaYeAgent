@@ -2,6 +2,7 @@ import * as Menu from '@radix-ui/react-dropdown-menu';
 import { Check, ChevronsUpDown } from 'lucide-react';
 import { forwardRef, useEffect, useRef, useState, type ReactElement, type ReactNode, type Ref } from 'react';
 import { cn } from '../lib/cn';
+import { useUiStrings } from '../lib/ui-strings';
 import { menuContentClass, menuItemClass } from './dropdown-menu';
 
 export interface SelectOption<T extends string = string> {
@@ -41,7 +42,7 @@ function SelectInner<T extends string>(
     value,
     defaultValue,
     onValueChange,
-    placeholder = '请选择',
+    placeholder,
     size = 'md',
     variant = 'default',
     disabled,
@@ -54,6 +55,7 @@ function SelectInner<T extends string>(
   }: SelectProps<T>,
   ref: Ref<HTMLButtonElement>,
 ) {
+  const strings = useUiStrings();
   const [inner, setInner] = useState<T | undefined>(defaultValue);
   const [open, setOpen] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -92,7 +94,7 @@ function SelectInner<T extends string>(
       >
         <span className="flex min-w-0 items-center gap-1.5 [&_svg]:size-3.5 [&_svg]:text-secondary">
           {selected?.icon}
-          <span className={cn('truncate', !selected && 'text-tertiary')}>{selected ? selected.label : placeholder}</span>
+          <span className={cn('truncate', !selected && 'text-tertiary')}>{selected ? selected.label : (placeholder ?? strings.selectPlaceholder)}</span>
         </span>
         <ChevronsUpDown className={cn('text-tertiary', size === 'sm' ? 'size-3' : 'size-3.5')} />
       </Menu.Trigger>

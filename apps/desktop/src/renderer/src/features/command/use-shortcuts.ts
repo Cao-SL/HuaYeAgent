@@ -2,32 +2,33 @@ import { useEffect } from 'react';
 import { isMac, onEvent } from '../../lib/api';
 import { useApp } from '../../stores/app';
 import { openProjectFolder } from '../sidebar/Sidebar';
+import type { MessageKey } from '../../i18n/core';
 
 export interface ShortcutDef {
   keys: string;
-  label: string;
-  group: '通用' | '对话' | '界面';
+  label: MessageKey;
+  group: 'general' | 'chat' | 'view';
 }
 
 /** 全局快捷键表：快捷键帮助页与命令面板共用，保证展示与实际一致 */
 export const SHORTCUTS: ShortcutDef[] = [
-  { keys: 'Mod+K', label: '命令面板', group: '通用' },
-  { keys: 'Mod+N', label: '新对话', group: '通用' },
-  { keys: 'Mod+O', label: '打开文件夹', group: '通用' },
-  { keys: 'Mod+,', label: '设置', group: '通用' },
-  { keys: 'Mod+/', label: '快捷键一览', group: '通用' },
-  { keys: 'Mod+L', label: '聚焦输入框', group: '对话' },
-  { keys: 'Enter', label: '发送消息', group: '对话' },
-  { keys: 'Shift+Enter', label: '换行', group: '对话' },
-  { keys: 'Esc', label: '停止生成', group: '对话' },
-  { keys: 'Up', label: '编辑上一条消息（输入框为空时）', group: '对话' },
-  { keys: 'Y', label: '批准一次（出现审批卡片时）', group: '对话' },
-  { keys: 'A', label: '本会话内允许', group: '对话' },
-  { keys: 'N', label: '拒绝', group: '对话' },
-  { keys: 'Mod+B', label: '显示 / 隐藏侧栏', group: '界面' },
-  { keys: 'Mod+J', label: '显示 / 隐藏工作区', group: '界面' },
-  { keys: 'Mod+Shift+F', label: '搜索对话', group: '界面' },
-  { keys: 'Mod+`', label: '打开终端', group: '界面' },
+  { keys: 'Mod+K', label: 'shortcuts.palette', group: 'general' },
+  { keys: 'Mod+N', label: 'common.newChat', group: 'general' },
+  { keys: 'Mod+O', label: 'common.openFolder', group: 'general' },
+  { keys: 'Mod+,', label: 'common.settings', group: 'general' },
+  { keys: 'Mod+/', label: 'shortcuts.list', group: 'general' },
+  { keys: 'Mod+L', label: 'shortcuts.focus', group: 'chat' },
+  { keys: 'Enter', label: 'shortcuts.send', group: 'chat' },
+  { keys: 'Shift+Enter', label: 'shortcuts.newline', group: 'chat' },
+  { keys: 'Esc', label: 'composer.stop', group: 'chat' },
+  { keys: 'Up', label: 'shortcuts.editLast', group: 'chat' },
+  { keys: 'Y', label: 'shortcuts.allowOnce', group: 'chat' },
+  { keys: 'A', label: 'shortcuts.allowSession', group: 'chat' },
+  { keys: 'N', label: 'approval.deny', group: 'chat' },
+  { keys: 'Mod+B', label: 'command.toggleSidebar', group: 'view' },
+  { keys: 'Mod+J', label: 'command.togglePanel', group: 'view' },
+  { keys: 'Mod+Shift+F', label: 'sidebar.searchPlaceholder', group: 'view' },
+  { keys: 'Mod+`', label: 'shortcuts.terminal', group: 'view' },
 ];
 
 export function focusComposer(): void {

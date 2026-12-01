@@ -5,9 +5,11 @@ import type { Asset } from '@huaye/shared';
 import { api, assetUrl, onEvent } from '../../lib/api';
 import { useApp } from '../../stores/app';
 import { ScopeToggle, Toolbar, attempt, errMsg, formatTime, useDebouncedCallback, type Scope } from './shared';
+import { useT } from '../../i18n';
 
 export function MediaTab({ active }: { active: boolean }): ReactElement {
   const activeId = useApp((s) => s.activeId);
+  const t = useT();
   const [scopePref, setScope] = useState<Scope>('conversation');
   const scope: Scope = activeId ? scopePref : 'all';
   const [assets, setAssets] = useState<Asset[] | null>(null);
@@ -50,8 +52,8 @@ export function MediaTab({ active }: { active: boolean }): ReactElement {
     const ok = await attempt(async () => {
       await api.assets.delete(a.id);
       return true;
-    }, '删除失败');
-    if (ok) toast.success(a.kind === 'video' ? '已删除视频' : '已删除图片');
+    }, t('common.deleteFailed'));
+    if (ok) toast.success(a.kind === 'video' ? t('mediaLib.videoDeleted') : t('mediaLib.imageDeleted'));
     else void reload();
   };
 
@@ -59,10 +61,10 @@ export function MediaTab({ active }: { active: boolean }): ReactElement {
     <div className="flex min-h-0 flex-1 flex-col">
       <Toolbar>
         <span className="min-w-0 flex-1 truncate px-1 text-xs text-tertiary">
-          {assets && assets.length > 0 ? `${assets.length} 项` : '媒体库'}
+          {assets && assets.length > 0 ? t('mediaLib.count', { count: assets.length }) : t('mediaLib.title')}
         </span>
         {activeId ? <ScopeToggle value={scope} onChange={setScope} /> : null}
-        <IconButton label="刷新" size="sm" icon={<RefreshCw />} onClick={() => void reload()} />
+        <IconButton label={t('common.refresh')} size="sm" icon={<RefreshCw />} onClick={() => void reload()} />
       </Toolbar>
       <ScrollArea className="flex-1 p-2">
         {assets === null ? (
@@ -72,13 +74,17 @@ export function MediaTab({ active }: { active: boolean }): ReactElement {
             ))}
           </div>
         ) : error ? (
-          <EmptyState title="无法读取媒体库" description={error} action={<Button onClick={() => void reload()}>重试</Button>} />
+          <EmptyState
+            title={t('mediaLib.loadFailed')}
+            description={error}
+            action={<Button onClick={() => void reload()}>{t('common.retry')}</Button>}
+          />
         ) : assets.length === 0 ? (
           <EmptyState
             icon={<Images />}
-            title={scope === 'conversation' ? '这个会话还没有图片或视频' : '还没有图片或视频'}
-            description="在对话中让 Agent 生成图片或视频，产物会自动收集到这里。"
-            action={scope === 'conversation' ? <Button onClick={() => setScope('all')}>查看全部</Button> : undefined}
+            title={scope === 'conversation' ? t('mediaLib.emptyInChat') : t('mediaLib.empty')}
+            description={t('mediaLib.empty.desc')}
+            action={scope === 'conversation' ? <Button onClick={() => setScope('all')}>{t('panel.viewAll')}</Button> : undefined}
           />
         ) : (
           // CSS 多列实现瀑布流：图片保持原始比例，不需要预先知道尺寸
@@ -94,6 +100,7 @@ export function MediaTab({ active }: { active: boolean }): ReactElement {
 }
 
 function MediaCard({ asset, onDelete }: { asset: Asset; onDelete: () => void }): ReactElement {
+  const t = useT();
   const src = assetUrl(asset.id);
   const caption = asset.prompt ?? asset.name;
   return (
@@ -110,23 +117,23 @@ function MediaCard({ asset, onDelete }: { asset: Asset; onDelete: () => void }):
         }
       >
         <IconButton
-          label="另存为"
+          label={t('common.saveAs')}
           size="sm"
           icon={<Download />}
-          onClick={() => void attempt(() => api.assets.saveAs(asset.id), '保存失败').then((ok) => ok && toast.success('已保存'))}
+          onClick={() => void attempt(() => api.assets.saveAs(asset.id), t('common.saveFailed')).then((ok) => ok && toast.success(t('common.saved')))}
         />
         {asset.prompt ? (
           <IconButton
-            label="复制提示词"
+            label={t('mediaLib.copyPrompt')}
             size="sm"
             icon={<Copy />}
             onClick={() => {
               const prompt = asset.prompt ?? '';
-              void copyText(prompt).then((ok) => (ok ? toast.success('已复制提示词') : toast.error('复制失败')));
+              void copyText(prompt).then((ok) => (ok ? toast.success(t('mediaLib.promptCopied')) : toast.error(t('common.copyFailed'))));
             }}
           />
         ) : null}
-        <IconButton label="删除" size="sm" icon={<Trash />} className="hover:text-danger" onClick={onDelete} />
+        <IconButton label={t('common.delete')} size="sm" icon={<Trash />} className="hover:text-danger" onClick={onDelete} />
       </div>
       {caption ? (
         <figcaption className="flex flex-col gap-0.5 px-2 py-1.5" title={caption}>

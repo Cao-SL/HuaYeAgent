@@ -13,6 +13,7 @@ import {
 import type { ModelRecord, PermissionMode } from '@huaye/shared';
 import { MODES, modeMeta } from '../../lib/modes';
 import { useApp } from '../../stores/app';
+import { useT } from '../../i18n';
 
 export interface ModelChoice {
   providerId?: string;
@@ -42,20 +43,21 @@ const triggerClass =
 export function ModelPicker({ value, onChange }: { value: ModelChoice; onChange(v: Required<ModelChoice>): void }): ReactElement {
   const groups = useModelOptions();
   const current = useModelRecord(value);
-  const label = current?.displayName ?? value.model ?? '选择模型';
+  const t = useT();
+  const label = current?.displayName ?? value.model ?? t('picker.chooseModel');
 
   if (groups.length === 0) {
     return (
       <button type="button" className={cn(triggerClass, 'text-accent')} onClick={() => useApp.getState().openSettings('models')}>
         <Sparkles className="size-3.5" strokeWidth={1.75} />
-        添加模型
+        {t('picker.addModel')}
       </button>
     );
   }
 
   return (
     <DropdownMenu>
-      <Tooltip content="切换模型">
+      <Tooltip content={t('picker.switchModel')}>
         <DropdownMenuTrigger className={triggerClass}>
           <Sparkles className="size-3.5 shrink-0 text-accent" strokeWidth={1.75} />
           <span className="truncate">{label}</span>
@@ -75,12 +77,12 @@ export function ModelPicker({ value, onChange }: { value: ModelChoice; onChange(
                   <span className="min-w-0 flex-1 truncate">{m.displayName}</span>
                   <span className="ml-3 flex shrink-0 items-center gap-1 text-tertiary">
                     {m.capabilities.vision && (
-                      <Tooltip content="支持图片输入">
+                      <Tooltip content={t('picker.vision')}>
                         <Eye className="size-3" strokeWidth={1.75} />
                       </Tooltip>
                     )}
                     {m.capabilities.tools && (
-                      <Tooltip content="支持工具调用">
+                      <Tooltip content={t('picker.tools')}>
                         <Wrench className="size-3" strokeWidth={1.75} />
                       </Tooltip>
                     )}
@@ -91,7 +93,7 @@ export function ModelPicker({ value, onChange }: { value: ModelChoice; onChange(
           </div>
         ))}
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => useApp.getState().openSettings('models')}>管理模型服务…</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => useApp.getState().openSettings('models')}>{t('picker.manageModels')}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -99,12 +101,13 @@ export function ModelPicker({ value, onChange }: { value: ModelChoice; onChange(
 
 export function ModePicker({ value, onChange }: { value: PermissionMode; onChange(m: PermissionMode): void }): ReactElement {
   const meta = modeMeta(value);
+  const t = useT();
   return (
     <DropdownMenu>
-      <Tooltip content="权限模式：决定 AI 修改文件、执行命令前是否需要你批准">
+      <Tooltip content={t('picker.modeHint')}>
         <DropdownMenuTrigger className={triggerClass}>
           <span className={cn('size-2 shrink-0 rounded-full', meta.dot)} />
-          <span className={meta.text}>{meta.label}</span>
+          <span className={meta.text}>{t(meta.label)}</span>
           <ChevronDown className="size-3 shrink-0 text-tertiary" strokeWidth={2} />
         </DropdownMenuTrigger>
       </Tooltip>
@@ -114,10 +117,10 @@ export function ModePicker({ value, onChange }: { value: PermissionMode; onChang
             <span className={cn('mt-1.5 size-2 shrink-0 rounded-full', m.dot)} />
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-2 font-medium">
-                {m.label}
+                {t(m.label)}
                 {m.id === value && <Check className="size-3.5 text-accent" strokeWidth={2} />}
               </span>
-              <span className="block text-xs whitespace-normal text-tertiary">{m.description}</span>
+              <span className="block text-xs whitespace-normal text-tertiary">{t(m.description)}</span>
             </span>
           </DropdownMenuItem>
         ))}

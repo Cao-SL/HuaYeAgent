@@ -3,6 +3,8 @@ import { ExternalLink, Save } from 'lucide-react';
 import { Button, CodeEditor, EmptyState, IconButton, Skeleton, Tooltip } from '@huaye/ui';
 import { api, isMac, onEvent } from '../../lib/api';
 import { DetailHeader, FileIcon, attempt, baseName, errMsg, formatSize } from './shared';
+import { t as translate } from '../../i18n/core';
+import { useT } from '../../i18n';
 
 /**
  * 未保存的编辑内容。放在模块级而不是组件 state：返回文件树、切换页签甚至关闭面板后草稿都还在，
@@ -60,6 +62,7 @@ export function FileEditor({
   onDraftChange: () => void;
 }): ReactElement {
   const key = draftKey(projectId, path);
+  const t = useT();
   const [load, setLoad] = useState<LoadState>({ status: 'loading' });
   const [content, setContent] = useState('');
   const [saved, setSaved] = useState('');
@@ -135,7 +138,7 @@ export function FileEditor({
     const ok = await attempt(async () => {
       await api.files.write(projectId, path, text);
       return true;
-    }, '保存失败');
+    }, translate('common.saveFailed'));
     setSaving(false);
     if (!ok) return;
     setSaved(text);
@@ -149,12 +152,12 @@ export function FileEditor({
   const header = (
     <DetailHeader path={path} onBack={onBack}>
       {dirty ? (
-        <Tooltip content="有未保存的修改">
-          <span className="mx-1 size-2 shrink-0 rounded-full bg-accent" aria-label="未保存" />
+        <Tooltip content={t('editor.unsavedChanges')}>
+          <span className="mx-1 size-2 shrink-0 rounded-full bg-accent" aria-label={t('editor.unsaved')} />
         </Tooltip>
       ) : null}
       <IconButton
-        label="保存"
+        label={t('common.save')}
         shortcut="Ctrl+S"
         size="sm"
         icon={<Save />}
@@ -185,9 +188,9 @@ export function FileEditor({
         <EmptyState
           className="flex-1"
           icon={<FileIcon name={path} />}
-          title="无法打开文件"
+          title={t('editor.openFailed')}
           description={load.message}
-          action={<Button onClick={onBack}>返回文件列表</Button>}
+          action={<Button onClick={onBack}>{t('editor.backToFiles')}</Button>}
         />
       </div>
     );
@@ -200,11 +203,15 @@ export function FileEditor({
         <EmptyState
           className="flex-1"
           icon={<FileIcon name={path} />}
-          title={load.binary ? '二进制文件' : '文件过大'}
-          description={`${baseName(path)} · ${formatSize(load.size)}${load.binary ? '' : '，不在面板中打开'}`}
+          title={load.binary ? t('editor.binary') : t('editor.tooLarge')}
+          description={
+            load.binary
+              ? `${baseName(path)} · ${formatSize(load.size)}`
+              : t('editor.tooLarge.desc', { name: baseName(path), size: formatSize(load.size) })
+          }
           action={
             <Button icon={<ExternalLink />} onClick={reveal}>
-              {isMac ? '在访达中显示' : '在资源管理器中显示'}
+              {isMac ? t('common.showInFinder') : t('common.showInExplorer')}
             </Button>
           }
         />
@@ -225,7 +232,7 @@ export function FileEditor({
       {header}
       {diskConflict !== null ? (
         <div className="flex shrink-0 items-center gap-2 border-b border-border bg-warning-soft px-3 py-1.5 text-xs text-primary">
-          <span className="min-w-0 flex-1">文件已在磁盘上被修改，你有未保存的编辑。</span>
+          <span className="min-w-0 flex-1">{t('editor.conflict')}</span>
           <Button
             size="sm"
             variant="ghost"
@@ -237,7 +244,7 @@ export function FileEditor({
               onDraftChange();
             }}
           >
-            载入磁盘版本
+            {t('editor.loadDisk')}
           </Button>
           <Button
             size="sm"
@@ -248,7 +255,7 @@ export function FileEditor({
               setDiskConflict(null);
             }}
           >
-            保留我的
+            {t('editor.keepMine')}
           </Button>
         </div>
       ) : null}

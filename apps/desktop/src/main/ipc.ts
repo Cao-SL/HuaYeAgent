@@ -19,6 +19,7 @@ import type { ProviderService } from './provider-service';
 import type { TerminalService } from './terminal-service';
 import type { UpdateService } from './updater';
 import { setTitleBarTheme } from './window';
+import { mt } from './i18n';
 
 export interface IpcDeps {
   store: Store;
@@ -35,6 +36,8 @@ export interface IpcDeps {
   getWindow(): BrowserWindow | null;
   systemInfo(): { platform: string; version: string; dataDir: string; dockerAvailable: boolean; shell: string };
   onProjectsChanged(): void;
+  /** 界面语言变化：主进程据此重建 macOS 菜单 */
+  onLanguageChanged(): void;
 }
 
 // ───────────── 入参 schema（渲染进程视为不可信输入） ─────────────
@@ -287,7 +290,7 @@ export function registerIpc(d: IpcDeps): void {
 
   const projectRoot = (projectId: string): string => {
     const p = store.getProject(projectId);
-    if (!p) throw new Error('项目不存在');
+    if (!p) throw new Error(mt('error.projectMissing'));
     return p.path;
   };
 
@@ -317,7 +320,12 @@ export function registerIpc(d: IpcDeps): void {
     },
     settings: {
       get: async () => store.getSettings(),
-      update: async (patch) => store.updateSettings(patch as Parameters<Store['updateSettings']>[0]),
+      update: async (patch) => {
+        const before = store.getSettings().language;
+        const next = store.updateSettings(patch as Parameters<Store['updateSettings']>[0]);
+        if (next.language !== before) d.onLanguageChanged();
+        return next;
+      },
       setSecret: async (key, value) => store.setSecret(key, value),
       getKv: async <T,>(key: string) => store.getKv<T | null>(key, null),
       setKv: async (key, value) => store.setKv(key, value),
@@ -409,7 +417,7 @@ export function registerIpc(d: IpcDeps): void {
         let dir = path;
         if (!dir) {
           const w = d.getWindow();
-          const opts = { properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>, title: '选择项目文件夹' };
+          const opts = { properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>, title: mt('dialog.chooseProject') };
           const r = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts);
           if (r.canceled || !r.filePaths[0]) return null;
           dir = r.filePaths[0];
@@ -465,7 +473,7 @@ export function registerIpc(d: IpcDeps): void {
       list: async (cid) => store.listDecks(cid),
       save: async (did, deck) => {
         const cur = store.getDeck(did);
-        if (!cur) throw new Error('演示文稿不存在');
+        if (!cur) throw new Error(mt('error.deckMissing'));
         const r = validateDeck(deck);
         if (!r.ok) throw new Error(r.errors.join('\n'));
         return store.saveDeck({ id: did, title: r.deck.title, deck: r.deck });
@@ -474,7 +482,7 @@ export function registerIpc(d: IpcDeps): void {
         const rec = store.getDeck(did);
         if (!rec) return false;
         const r = validateDeck(rec.deck);
-        if (!r.ok) throw new Error('演示文稿数据无效');
+        if (!r.ok) throw new Error(mt('error.deckInvalid'));
         const w = d.getWindow();
         const opts = { defaultPath: `${rec.title.replace(/[\\/:*?"<>|]/g, '_')}.pptx`, filters: [{ name: 'PowerPoint', extensions: ['pptx'] }] };
         const sr = w ? await dialog.showSaveDialog(w, opts) : await dialog.showSaveDialog(opts);

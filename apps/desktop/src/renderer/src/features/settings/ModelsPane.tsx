@@ -5,7 +5,9 @@ import { Badge, Button, cn, EmptyState, IconButton, Input, SegmentedControl, Sel
 import type { ProviderInput, TestResult } from '../../../../shared/api';
 import { api } from '../../lib/api';
 import { useApp } from '../../stores/app';
-import { describeProviderError, PROTOCOL_DEFAULT_NAMES, PROTOCOL_LABELS, PROTOCOL_OPTIONS } from './constants';
+import { useT } from '../../i18n';
+import { t as translate } from '../../i18n/core';
+import { describeProviderError, protocolDefaultName, protocolLabel, protocolOptions as baseProtocolOptions } from './constants';
 import {
   deleteWithUndo,
   Disclosure,
@@ -23,14 +25,15 @@ export function ModelsPane(): ReactElement {
   const pendingDeletes = usePendingDeletes();
   const [expanded, setExpanded] = useState<string | null>(null);
   const visible = providers.filter((p) => !pendingDeletes.has(`provider:${p.id}`));
+  const t = useT();
 
   return (
     <SettingsPage
-      title="模型服务"
-      description="填入 API Key 即可使用，支持 OpenAI 兼容、Anthropic、Gemini 三种协议。"
+      title={t('settings.tab.models')}
+      description={t('models.description')}
       actions={
         <Button size="md" icon={<Plus />} onClick={() => setExpanded(NEW)} disabled={expanded === NEW}>
-          添加服务
+          {t('models.add')}
         </Button>
       }
     >
@@ -55,11 +58,11 @@ export function ModelsPane(): ReactElement {
       {visible.length === 0 && expanded !== NEW ? (
         <EmptyState
           icon={<KeyRound />}
-          title="还没有模型服务"
-          description="添加一个 API Key，就能开始对话、编程和生成内容。"
+          title={t('models.empty')}
+          description={t('models.empty.desc')}
           action={
             <Button variant="primary" icon={<Plus />} onClick={() => setExpanded(NEW)}>
-              添加服务
+              {t('models.add')}
             </Button>
           }
         />
@@ -98,6 +101,7 @@ function ProviderCard({
   const models = useApp((s) => s.models);
   const count = provider ? models.filter((m) => m.providerId === provider.id).length : 0;
   const enabledCount = provider ? models.filter((m) => m.providerId === provider.id && m.enabled).length : 0;
+  const t = useT();
 
   const toggleEnabled = async (enabled: boolean) => {
     if (!provider) return;
@@ -105,7 +109,7 @@ function ProviderCard({
       await api.providers.upsert(providerPayload(provider, { enabled }));
       await useApp.getState().refreshProviders();
     } catch (e) {
-      toast.error('操作失败', { description: errorMessage(e) });
+      toast.error(t('common.actionFailed'), { description: errorMessage(e) });
     }
   };
 
@@ -128,25 +132,25 @@ function ProviderCard({
             strokeWidth={1.75}
           />
           <span className="truncate text-sm font-medium text-primary" title={provider?.name}>
-            {provider ? provider.name : '新的模型服务'}
+            {provider ? provider.name : t('models.newProvider')}
           </span>
           {provider ? (
             <>
-              <Badge tone="neutral">{PROTOCOL_LABELS[provider.protocol]}</Badge>
+              <Badge tone="neutral">{protocolLabel(provider.protocol)}</Badge>
               {provider.protocol === 'mock' ? null : provider.hasKey ? (
                 <span className="shrink-0 font-mono text-xs text-tertiary">••••{provider.keyHint ?? ''}</span>
               ) : (
-                <Badge tone="warning">未填写 Key</Badge>
+                <Badge tone="warning">{t('models.noKey')}</Badge>
               )}
               <span className="ml-auto shrink-0 pl-2 text-xs text-tertiary">
-                {count ? `${enabledCount}/${count} 个模型` : '暂无模型'}
+                {count ? t('models.count', { enabled: enabledCount, count }) : t('models.none')}
               </span>
             </>
           ) : null}
         </button>
         {provider ? (
           <Switch
-            aria-label={`启用 ${provider.name}`}
+            aria-label={t('common.enableName', { name: provider.name })}
             checked={provider.enabled}
             onCheckedChange={(v) => void toggleEnabled(v)}
           />
@@ -166,7 +170,7 @@ type Status = { tone: 'success' | 'danger' | 'neutral'; text: string } | null;
 
 function resultStatus(r: TestResult): Status {
   return r.ok
-    ? { tone: 'success', text: `连接成功，获取到 ${r.models} 个模型` }
+    ? { tone: 'success', text: translate('models.testOk', { count: r.models }) }
     : { tone: 'danger', text: describeProviderError(r.error) };
 }
 
@@ -192,32 +196,33 @@ function ProviderEditor({
   // 用户手动选过协议后，不再被 key 前缀猜测覆盖
   const protocolTouched = useRef(Boolean(provider));
   const nameTouched = useRef(Boolean(provider));
+  const t = useT();
 
   useEffect(() => {
     const key = apiKey.trim();
     if (!key || protocolTouched.current) return;
     let alive = true;
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       void api.providers.guessProtocol(key).then((p) => {
         if (!alive || !p || protocolTouched.current) return;
         setProtocol(p);
-        if (!nameTouched.current) setName(PROTOCOL_DEFAULT_NAMES[p]);
+        if (!nameTouched.current) setName(protocolDefaultName(p));
       });
     }, 200);
     return () => {
       alive = false;
-      clearTimeout(t);
+      clearTimeout(timer);
     };
   }, [apiKey]);
 
   const isMock = protocol === 'mock';
   const protocolOptions: SelectOption<Protocol>[] = isMock
-    ? [...PROTOCOL_OPTIONS, { value: 'mock', label: PROTOCOL_LABELS.mock }]
-    : PROTOCOL_OPTIONS;
+    ? [...baseProtocolOptions(), { value: 'mock', label: protocolLabel('mock') }]
+    : baseProtocolOptions();
 
   const input = (): ProviderInput => ({
     id: provider?.id,
-    name: name.trim() || PROTOCOL_DEFAULT_NAMES[protocol],
+    name: name.trim() || protocolDefaultName(protocol),
     protocol,
     baseURL: baseURL.trim() || undefined,
     openaiApi: protocol === 'openai' ? openaiApi : undefined,
@@ -239,7 +244,7 @@ function ProviderEditor({
 
   const test = async () => {
     if (needsKey) {
-      setStatus({ tone: 'danger', text: '请先填写 API Key' });
+      setStatus({ tone: 'danger', text: t('models.keyRequired') });
       return;
     }
     setTesting(true);
@@ -261,11 +266,11 @@ function ProviderEditor({
 
   const save = async () => {
     if (!name.trim() && provider) {
-      setNameError('请填写名称');
+      setNameError(t('models.nameRequired'));
       return;
     }
     if (needsKey) {
-      setStatus({ tone: 'danger', text: '请先填写 API Key' });
+      setStatus({ tone: 'danger', text: t('models.keyRequired') });
       return;
     }
     setSaving(true);
@@ -280,11 +285,13 @@ function ProviderEditor({
       await ensureDefaultModel(rec.id);
       setApiKey('');
       if (provider) {
-        setStatus(result ? resultStatus(result) : { tone: 'success', text: '已保存' });
+        setStatus(result ? resultStatus(result) : { tone: 'success', text: t('common.saved') });
       } else if (result && !result.ok) {
-        toast.warning(`已添加「${rec.name}」，但连接失败`, { description: describeProviderError(result.error) });
+        toast.warning(t('models.addedButFailed', { name: rec.name }), { description: describeProviderError(result.error) });
       } else {
-        toast.success(`已添加「${rec.name}」`, { description: result?.ok ? `获取到 ${result.models} 个模型` : undefined });
+        toast.success(t('models.added', { name: rec.name }), {
+          description: result?.ok ? t('models.fetched', { count: result.models }) : undefined,
+        });
       }
       onSaved(rec);
     } catch (e) {
@@ -297,11 +304,11 @@ function ProviderEditor({
   const remove = () => {
     if (!provider) return;
     onCancel();
-    deleteWithUndo(`provider:${provider.id}`, `已删除「${provider.name}」`, async () => {
+    deleteWithUndo(`provider:${provider.id}`, t('common.deletedName', { name: provider.name }), async () => {
       try {
         await api.providers.delete(provider.id);
       } catch (e) {
-        toast.error('删除失败', { description: errorMessage(e) });
+        toast.error(t('common.deleteFailed'), { description: errorMessage(e) });
       }
       await useApp.getState().refreshProviders();
     });
@@ -321,7 +328,7 @@ function ProviderEditor({
         <Field
           label="API Key"
           htmlFor={`${idp}-key`}
-          hint={provider ? '留空则保持原 Key 不变' : '粘贴后自动识别服务商；Key 加密保存在本机'}
+          hint={provider ? t('models.keyKeepHint') : t('models.keyNewHint')}
         >
           <Input
             id={`${idp}-key`}
@@ -330,13 +337,13 @@ function ProviderEditor({
             spellCheck={false}
             className="font-mono"
             autoFocus={!provider}
-            placeholder={provider?.hasKey ? `已保存 ••••${provider.keyHint ?? ''}` : 'sk-…'}
+            placeholder={provider?.hasKey ? t('models.keySaved', { hint: provider.keyHint ?? '' }) : 'sk-…'}
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
             trailing={
               <IconButton
                 size="xs"
-                label={showKey ? '隐藏' : '显示'}
+                label={showKey ? t('common.hide') : t('common.show')}
                 icon={showKey ? <EyeOff /> : <Eye />}
                 onClick={() => setShowKey(!showKey)}
               />
@@ -346,12 +353,12 @@ function ProviderEditor({
       ) : null}
 
       <div className="grid grid-cols-2 gap-3">
-        <Field label="名称" htmlFor={`${idp}-name`} error={nameError}>
+        <Field label={t('models.name')} htmlFor={`${idp}-name`} error={nameError}>
           <Input
             id={`${idp}-name`}
             value={name}
             maxLength={100}
-            placeholder={PROTOCOL_DEFAULT_NAMES[protocol]}
+            placeholder={protocolDefaultName(protocol)}
             invalid={Boolean(nameError)}
             onChange={(e) => {
               nameTouched.current = true;
@@ -360,10 +367,10 @@ function ProviderEditor({
             }}
           />
         </Field>
-        <Field label="协议" htmlFor={`${idp}-protocol`}>
+        <Field label={t('models.protocol')} htmlFor={`${idp}-protocol`}>
           <Select<Protocol>
             id={`${idp}-protocol`}
-            aria-label="协议"
+            aria-label={t('models.protocol')}
             className="w-full"
             options={protocolOptions}
             value={protocol}
@@ -371,16 +378,16 @@ function ProviderEditor({
             onValueChange={(p) => {
               protocolTouched.current = true;
               setProtocol(p);
-              if (!nameTouched.current) setName(PROTOCOL_DEFAULT_NAMES[p]);
+              if (!nameTouched.current) setName(protocolDefaultName(p));
             }}
           />
         </Field>
       </div>
 
       {protocol === 'openai' ? (
-        <Field label="接口类型" hint="Chat Completions 兼容性最好；Responses 支持 OpenAI 官方的新特性">
+        <Field label={t('models.apiType')} hint={t('models.apiType.hint')}>
           <SegmentedControl<'chat' | 'responses'>
-            aria-label="接口类型"
+            aria-label={t('models.apiType')}
             className="w-72"
             value={openaiApi}
             onValueChange={setOpenaiApi}
@@ -393,12 +400,8 @@ function ProviderEditor({
       ) : null}
 
       {!isMock ? (
-        <Disclosure label="高级" defaultOpen={Boolean(provider?.baseURL)}>
-          <Field
-            label="Base URL"
-            htmlFor={`${idp}-base`}
-            hint="留空使用官方地址；使用中转或兼容服务（如 DeepSeek、Ollama）时填写其地址"
-          >
+        <Disclosure label={t('common.advanced')} defaultOpen={Boolean(provider?.baseURL)}>
+          <Field label="Base URL" htmlFor={`${idp}-base`} hint={t('models.baseUrlHint')}>
             <Input
               id={`${idp}-base`}
               className="font-mono"
@@ -416,20 +419,20 @@ function ProviderEditor({
       <div className="flex items-center gap-2">
         {provider ? (
           <Button variant="ghost" icon={<Trash2 />} className="text-danger hover:text-danger" onClick={remove}>
-            删除服务
+            {t('models.delete')}
           </Button>
         ) : null}
         <div className="flex-1" />
         {!provider ? (
           <Button variant="ghost" onClick={onCancel}>
-            取消
+            {t('common.cancel')}
           </Button>
         ) : null}
         <Button onClick={() => void test()} loading={testing} disabled={saving}>
-          测试连接
+          {t('models.test')}
         </Button>
         <Button type="submit" variant="primary" loading={saving} disabled={testing || (Boolean(provider) && !dirty)}>
-          {provider ? '保存' : '添加'}
+          {provider ? t('common.save') : t('common.add')}
         </Button>
       </div>
     </form>
@@ -451,6 +454,7 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
   const [newId, setNewId] = useState('');
   const [adding, setAdding] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const t = useT();
 
   const models = useMemo(
     () => allModels.filter((m) => m.providerId === provider.id && !pendingDeletes.has(`model:${provider.id}:${m.id}`)),
@@ -467,7 +471,7 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
     try {
       await api.providers.setModelEnabled(m.providerId, m.id, enabled);
     } catch (e) {
-      toast.error('操作失败', { description: errorMessage(e) });
+      toast.error(t('common.actionFailed'), { description: errorMessage(e) });
     }
     await useApp.getState().refreshProviders();
   };
@@ -476,7 +480,7 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
     const id = newId.trim();
     if (!id) return;
     if (models.some((m) => m.id === id)) {
-      toast.info(`模型「${id}」已在列表中`);
+      toast.info(t('models.modelExists', { id }));
       return;
     }
     setAdding(true);
@@ -485,18 +489,18 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
       await useApp.getState().refreshProviders();
       setNewId('');
     } catch (e) {
-      toast.error('添加失败', { description: errorMessage(e) });
+      toast.error(t('common.addFailed'), { description: errorMessage(e) });
     } finally {
       setAdding(false);
     }
   };
 
   const remove = (m: ModelRecord) => {
-    deleteWithUndo(`model:${provider.id}:${m.id}`, `已移除模型「${m.displayName || m.id}」`, async () => {
+    deleteWithUndo(`model:${provider.id}:${m.id}`, t('models.modelRemoved', { name: m.displayName || m.id }), async () => {
       try {
         await api.providers.deleteModel(provider.id, m.id);
       } catch (e) {
-        toast.error('删除失败', { description: errorMessage(e) });
+        toast.error(t('common.deleteFailed'), { description: errorMessage(e) });
       }
       await useApp.getState().refreshProviders();
     });
@@ -506,11 +510,11 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
     setRefreshing(true);
     try {
       const r = await api.providers.test(provider.id);
-      if (r.ok) toast.success(`已刷新，获取到 ${r.models} 个模型`);
-      else toast.error('刷新失败', { description: describeProviderError(r.error) });
+      if (r.ok) toast.success(t('models.refreshed', { count: r.models }));
+      else toast.error(t('common.refreshFailed'), { description: describeProviderError(r.error) });
       await useApp.getState().refreshProviders();
     } catch (e) {
-      toast.error('刷新失败', { description: errorMessage(e) });
+      toast.error(t('common.refreshFailed'), { description: errorMessage(e) });
     } finally {
       setRefreshing(false);
     }
@@ -520,10 +524,10 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
     <div className="flex flex-col gap-2 border-t border-border bg-app/60 px-4 py-3">
       <div className="flex items-center gap-2">
         <h4 className="flex-1 text-xs font-medium text-secondary">
-          模型
+          {t('models.models')}
           {models.length ? (
             <span className="ml-1.5 font-normal text-tertiary">
-              {models.filter((m) => m.enabled).length}/{models.length} 已启用
+              {t('models.enabledCount', { enabled: models.filter((m) => m.enabled).length, count: models.length })}
             </span>
           ) : null}
         </h4>
@@ -531,14 +535,14 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
           <Input
             size="sm"
             className="w-40"
-            aria-label="筛选模型"
-            placeholder="筛选"
+            aria-label={t('models.filter.label')}
+            placeholder={t('models.filter')}
             leading={<Search />}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
         ) : null}
-        <IconButton size="sm" label="重新获取模型列表" icon={<RefreshCw />} loading={refreshing} onClick={() => void refresh()} />
+        <IconButton size="sm" label={t('models.refresh')} icon={<RefreshCw />} loading={refreshing} onClick={() => void refresh()} />
       </div>
 
       {models.length ? (
@@ -556,30 +560,30 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
                 ) : null}
               </div>
               <div className="flex shrink-0 items-center gap-1">
-                {m.capabilities.vision ? <Badge>识图</Badge> : null}
-                {m.capabilities.tools ? <Badge>工具</Badge> : null}
-                {m.capabilities.thinking ? <Badge>思考</Badge> : null}
+                {m.capabilities.vision ? <Badge>{t('models.cap.vision')}</Badge> : null}
+                {m.capabilities.tools ? <Badge>{t('models.cap.tools')}</Badge> : null}
+                {m.capabilities.thinking ? <Badge>{t('models.cap.thinking')}</Badge> : null}
               </div>
               <IconButton
                 size="xs"
-                label="移除模型"
+                label={t('models.removeModel')}
                 icon={<Trash2 />}
                 className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                 onClick={() => remove(m)}
               />
               <Switch
                 size="sm"
-                aria-label={`启用 ${m.displayName || m.id}`}
+                aria-label={t('common.enableName', { name: m.displayName || m.id })}
                 checked={m.enabled}
                 onCheckedChange={(v) => void setEnabled(m, v)}
               />
             </div>
           ))}
-          {shown.length === 0 ? <p className="px-3 py-3 text-center text-xs text-tertiary">没有匹配的模型</p> : null}
+          {shown.length === 0 ? <p className="px-3 py-3 text-center text-xs text-tertiary">{t('models.noMatch')}</p> : null}
         </div>
       ) : (
         <p className="rounded-md bg-surface px-3 py-3 text-center text-xs text-tertiary">
-          暂无模型。点击右上角刷新，或在下方手动添加模型 ID。
+          {t('models.emptyList')}
         </p>
       )}
 
@@ -593,14 +597,14 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
         <Input
           size="sm"
           className="flex-1 font-mono"
-          aria-label="自定义模型 ID"
+          aria-label={t('models.customId')}
           spellCheck={false}
-          placeholder="添加自定义模型 ID，例如 deepseek-chat"
+          placeholder={t('models.customId.placeholder')}
           value={newId}
           onChange={(e) => setNewId(e.target.value)}
         />
         <Button type="submit" size="sm" icon={<Plus />} loading={adding} disabled={!newId.trim()}>
-          添加
+          {t('common.add')}
         </Button>
       </form>
     </div>

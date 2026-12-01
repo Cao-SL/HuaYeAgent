@@ -1,5 +1,6 @@
 import { forwardRef, type SVGAttributes } from 'react';
 import { cn } from '../lib/cn';
+import { useUiStrings } from '../lib/ui-strings';
 
 export interface SpinnerProps extends SVGAttributes<SVGSVGElement> {
   size?: 'xs' | 'sm' | 'md' | 'lg';
@@ -11,16 +12,17 @@ const sizes = { xs: 'size-3', sm: 'size-3.5', md: 'size-4', lg: 'size-6' } as co
 
 /** 圆弧旋转指示器；颜色继承 currentColor，放在按钮里自动与文字同色。 */
 export const Spinner = forwardRef<SVGSVGElement, SpinnerProps>(function Spinner(
-  { size = 'md', label = '加载中', className, ...props },
+  { size = 'md', label, className, ...props },
   ref,
 ) {
+  const strings = useUiStrings();
   return (
     <svg
       ref={ref}
       viewBox="0 0 24 24"
       fill="none"
       role="status"
-      aria-label={label}
+      aria-label={label ?? strings.loading}
       className={cn('shrink-0 animate-spin', sizes[size], className)}
       {...props}
     >

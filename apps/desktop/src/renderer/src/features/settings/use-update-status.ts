@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from '@huaye/ui';
 import type { UpdateStatus } from '../../../../shared/api';
 import { api, onEvent } from '../../lib/api';
+import { t } from '../../i18n/core';
 
 /** 订阅主进程推送的更新状态；首次挂载时主动拉一次，避免错过之前的推送。 */
 export function useUpdateStatus(): UpdateStatus | null {
@@ -25,7 +26,7 @@ export async function installUpdate(): Promise<void> {
   try {
     await api.updates.install();
   } catch (e) {
-    toast.error('无法安装更新', { description: e instanceof Error ? e.message : String(e) });
+    toast.error(t('update.installFailed'), { description: e instanceof Error ? e.message : String(e) });
   }
 }
 
@@ -39,10 +40,10 @@ export function useUpdateReadyNotice(): void {
   useEffect(() => {
     if (status?.state !== 'ready' || notified.current === status.version) return;
     notified.current = status.version;
-    toast(`新版本 ${status.version} 已准备好`, {
-      description: '重启后即可使用新版本',
+    toast(t('update.readyToast', { version: status.version }), {
+      description: t('update.readyToast.desc'),
       duration: Infinity,
-      action: { label: '重启并更新', onClick: () => void installUpdate() },
+      action: { label: t('update.restart'), onClick: () => void installUpdate() },
     });
   }, [status]);
 }

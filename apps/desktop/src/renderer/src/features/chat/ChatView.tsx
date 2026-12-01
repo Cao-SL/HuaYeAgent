@@ -13,7 +13,7 @@ import {
 } from '@huaye/ui';
 import type { CanonicalMessage, PermissionMode } from '@huaye/shared';
 import { api, isMac, isWin, modKey } from '../../lib/api';
-import { formatDuration } from '../../lib/format';
+import { displayTitle, formatDuration } from '../../lib/format';
 import { useActiveConversation, useApp } from '../../stores/app';
 import { indexToolResults, isToolResultMessage, useChat } from '../../stores/chat';
 import { deleteConversation } from '../sidebar/Sidebar';
@@ -24,6 +24,7 @@ import type { BranchInfo } from '../../../../shared/api';
 import { useModelOptions, type ModelChoice } from './pickers';
 import { Welcome } from './Welcome';
 import { TodoPanel, useCurrentTodos } from './TodoPanel';
+import { useT } from '../../i18n';
 
 const EMPTY: CanonicalMessage[] = [];
 
@@ -47,12 +48,13 @@ function Header({ title, conversationId }: { title: string; conversationId?: str
   const conv = useActiveConversation();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
+  const t = useT();
 
   const commit = () => {
     setEditing(false);
-    const t = draft.trim();
-    if (!conv || !t || t === conv.title) return;
-    void api.conversations.update(conv.id, { title: t }).then((c) => useApp.getState().upsertConversation(c));
+    const next = draft.trim();
+    if (!conv || !next || next === conv.title || next === displayTitle(conv.title)) return;
+    void api.conversations.update(conv.id, { title: next }).then((c) => useApp.getState().upsertConversation(c));
   };
 
   return (
@@ -66,8 +68,8 @@ function Header({ title, conversationId }: { title: string; conversationId?: str
     >
       {collapsed && (
         <div className="no-drag flex items-center gap-0.5">
-          <IconButton label="显示侧栏" shortcut={`${modKey}+B`} icon={<PanelLeft />} size="sm" onClick={() => useApp.getState().toggleSidebar()} />
-          <IconButton label="新对话" shortcut={`${modKey}+N`} icon={<SquarePen />} size="sm" onClick={() => useApp.getState().newConversation()} />
+          <IconButton label={t('chat.showSidebar')} shortcut={`${modKey}+B`} icon={<PanelLeft />} size="sm" onClick={() => useApp.getState().toggleSidebar()} />
+          <IconButton label={t('common.newChat')} shortcut={`${modKey}+N`} icon={<SquarePen />} size="sm" onClick={() => useApp.getState().newConversation()} />
         </div>
       )}
       <div className="flex min-w-0 flex-1 justify-center">
@@ -91,7 +93,7 @@ function Header({ title, conversationId }: { title: string; conversationId?: str
               setDraft(title);
               setEditing(true);
             }}
-            title={conversationId ? '双击重命名' : undefined}
+            title={conversationId ? t('chat.doubleClickRename') : undefined}
             className="no-drag max-w-[420px] truncate rounded-md px-2 py-1 text-sm font-medium text-primary"
           >
             {title}
@@ -102,32 +104,32 @@ function Header({ title, conversationId }: { title: string; conversationId?: str
         {conv && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <IconButton label="更多" icon={<MoreHorizontal />} size="sm" />
+              <IconButton label={t('common.more')} icon={<MoreHorizontal />} size="sm" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem
                 icon={<Pin />}
                 onSelect={() => void api.conversations.update(conv.id, { pinned: !conv.pinned }).then((c) => useApp.getState().upsertConversation(c))}
               >
-                {conv.pinned ? '取消置顶' : '置顶'}
+                {conv.pinned ? t('sidebar.unpin') : t('sidebar.pin')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 icon={<Download />}
-                onSelect={() => void api.conversations.exportMarkdown(conv.id).then((ok) => ok && toast.success('已导出 Markdown'))}
+                onSelect={() => void api.conversations.exportMarkdown(conv.id).then((ok) => ok && toast.success(t('chat.exported')))}
               >
-                导出为 Markdown
+                {t('sidebar.exportMarkdown')}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem danger icon={<Trash2 />} onSelect={() => void deleteConversation(conv)}>
-                删除对话
+                {t('chat.deleteChat')}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        <IconButton label="文件" icon={<FolderTree />} size="sm" onClick={() => useApp.getState().togglePanel('files')} />
-        <IconButton label="终端" icon={<TerminalSquare />} size="sm" onClick={() => useApp.getState().togglePanel('terminal')} />
+        <IconButton label={t('panel.files')} icon={<FolderTree />} size="sm" onClick={() => useApp.getState().togglePanel('files')} />
+        <IconButton label={t('panel.terminal')} icon={<TerminalSquare />} size="sm" onClick={() => useApp.getState().togglePanel('terminal')} />
         <IconButton
-          label={panelOpen ? '隐藏工作区' : '显示工作区'}
+          label={panelOpen ? t('chat.hideWorkspace') : t('chat.showWorkspace')}
           shortcut={`${modKey}+J`}
           icon={<PanelRight />}
           size="sm"
@@ -231,13 +233,14 @@ function MessageList({
   const visible = messages.filter((m) => !isToolResultMessage(m));
   const lastAssistantId = [...visible].reverse().find((m) => m.role === 'assistant')?.id;
   const busy = !!run;
+  const t = useT();
 
   // 计时器只为「正在工作」提示刷新
   const [, tick] = useState(0);
   useEffect(() => {
     if (!run) return;
-    const t = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(t);
+    const timer = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(timer);
   }, [run]);
 
   const idle = run && !run.live && run.approvals.length === 0 && Object.keys(run.running).length === 0;
@@ -280,10 +283,10 @@ function MessageList({
             />
           ),
         )}
-        {run?.compacted && <div className="text-center text-xs text-tertiary">较早的对话已自动压缩为摘要，以节省上下文</div>}
+        {run?.compacted && <div className="text-center text-xs text-tertiary">{t('chat.compacted')}</div>}
         {run?.live && <LiveAssistant live={run.live} tools={tools} continuation={visible.at(-1)?.role === 'assistant'} />}
         {run?.approvals.map((a, i) => <ApprovalCard key={a.id} request={a} primary={i === 0} />)}
-        {idle && <WorkingIndicator label={`正在思考… ${formatDuration(Date.now() - run.startedAt)}`} />}
+        {idle && <WorkingIndicator label={t('chat.thinkingFor', { time: formatDuration(Date.now() - run.startedAt) })} />}
       </div>
     </div>
   );
@@ -301,6 +304,7 @@ export function ChatView(): ReactElement {
   const composer = useRef<ComposerHandle>(null);
   const todos = useCurrentTodos(messages, run);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const t = useT();
 
   // 草稿会话（尚未创建）的模型与模式
   const [draftModel, setDraftModel] = useState<ModelChoice>({});
@@ -332,7 +336,7 @@ export function ChatView(): ReactElement {
 
   const send = async ({ text, attachments }: ComposerValue): Promise<boolean> => {
     if (!model.providerId || !model.model) {
-      toast.error('还没有可用的模型，先添加一个模型服务');
+      toast.error(t('chat.noModel'));
       useApp.getState().openSettings('models');
       return false;
     }
@@ -399,7 +403,7 @@ export function ChatView(): ReactElement {
   if (!conv) {
     return (
       <>
-        <Header title="新对话" />
+        <Header title={t('common.newChat')} />
         <Welcome onPick={(p) => composer.current?.setText(p)} composer={composerEl} />
       </>
     );
@@ -407,13 +411,13 @@ export function ChatView(): ReactElement {
 
   return (
     <>
-      <Header title={conv.title} conversationId={conv.id} />
+      <Header title={displayTitle(conv.title)} conversationId={conv.id} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <MessageList conversationId={conv.id} messages={messages} editingId={editingId} setEditingId={setEditingId} scroll={scroll} />
         {!scroll.atBottom && (
           <button
             type="button"
-            aria-label="回到底部"
+            aria-label={t('chat.scrollToBottom')}
             onClick={scroll.toBottom}
             className="glass absolute bottom-3 left-1/2 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border border-border text-secondary shadow-sm transition-colors hover:text-primary"
           >
@@ -424,7 +428,7 @@ export function ChatView(): ReactElement {
       <div className="mx-auto w-full max-w-[760px] shrink-0 px-6 pb-4">
         {todos && <TodoPanel todos={todos} running={!!run} />}
         {composerEl}
-        <div className="mt-1.5 text-center text-2xs text-tertiary">AI 可能会出错，重要操作请核对。</div>
+        <div className="mt-1.5 text-center text-2xs text-tertiary">{t('chat.disclaimer')}</div>
       </div>
     </>
   );

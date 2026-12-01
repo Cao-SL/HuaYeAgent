@@ -1,5 +1,6 @@
 import type { AppUpdater, ProgressInfo, UpdateInfo } from 'electron-updater';
 import type { UpdateStatus } from '../shared/api';
+import { mt } from './i18n';
 
 /** 启动后稍等再检查：避开冷启动高峰，也让用户先进入工作状态 */
 export const FIRST_CHECK_DELAY_MS = 10_000;
@@ -26,7 +27,7 @@ export class UpdateService {
   private timers: Array<ReturnType<typeof setTimeout>> = [];
 
   constructor(private readonly o: UpdateServiceOptions) {
-    this.status = o.enabled ? { state: 'idle' } : { state: 'disabled', reason: '开发版本不检查更新' };
+    this.status = o.enabled ? { state: 'idle' } : { state: 'disabled', reason: mt('update.devBuild') };
   }
 
   getStatus(): UpdateStatus {
@@ -59,7 +60,7 @@ export class UpdateService {
   }
 
   async install(): Promise<void> {
-    if (this.status.state !== 'ready' || !this.updater) throw new Error('更新尚未下载完成');
+    if (this.status.state !== 'ready' || !this.updater) throw new Error(mt('update.notDownloaded'));
     const u = await this.updater;
     // 先让 IPC 应答返回渲染进程，再退出；静默安装后自动重新打开应用，等同于「重启并更新」
     setImmediate(() => u.quitAndInstall(true, true));
@@ -124,13 +125,13 @@ function clampPercent(p: number): number {
 /** 把 electron-updater / 网络层的报错翻成用户看得懂、能行动的话 */
 export function describeUpdateError(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
-  if (/app-update\.yml/i.test(msg)) return '此安装包没有配置更新源';
+  if (/app-update\.yml/i.test(msg)) return mt('update.noFeed');
   if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_|ERR_ADDRESS_UNREACHABLE|ERR_NETWORK_|ERR_TIMED_OUT|ERR_PROXY_/i.test(msg)) {
-    return '无法连接更新服务器，请检查网络后重试';
+    return mt('update.network');
   }
-  if (/\b404\b/.test(msg)) return '更新服务器上没有找到版本信息';
-  if (/sha512 checksum mismatch/i.test(msg)) return '更新包校验失败，请稍后重试';
-  if (/not signed|publisherName|signature/i.test(msg)) return '更新包签名校验失败';
-  const first = msg.split('\n')[0]?.trim() || '未知错误';
+  if (/\b404\b/.test(msg)) return mt('update.notFound');
+  if (/sha512 checksum mismatch/i.test(msg)) return mt('update.checksum');
+  if (/not signed|publisherName|signature/i.test(msg)) return mt('update.signature');
+  const first = msg.split('\n')[0]?.trim() || mt('update.unknown');
   return first.length > 160 ? `${first.slice(0, 160)}…` : first;
 }

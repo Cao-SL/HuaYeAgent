@@ -3,6 +3,7 @@ import { Check, ChevronDown, Circle, ListTodo } from 'lucide-react';
 import { Spinner, cn } from '@huaye/ui';
 import type { CanonicalMessage, ToolCallBlock } from '@huaye/shared';
 import type { LiveRun } from '../../stores/chat';
+import { useT } from '../../i18n';
 
 export interface TodoView {
   content: string;
@@ -52,6 +53,7 @@ export function useCurrentTodos(messages: CanonicalMessage[], run: LiveRun | und
 
 export function TodoPanel({ todos, running }: { todos: TodoView[]; running: boolean }): ReactElement {
   const [open, setOpen] = useState(true);
+  const tr = useT();
   const done = todos.filter((t) => t.status === 'completed').length;
   const current = todos.find((t) => t.status === 'in_progress');
 
@@ -64,7 +66,7 @@ export function TodoPanel({ todos, running }: { todos: TodoView[]; running: bool
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-secondary transition-colors hover:text-primary"
       >
         <ListTodo className="size-4 shrink-0" strokeWidth={1.75} />
-        <span className="shrink-0 font-medium text-primary">任务</span>
+        <span className="shrink-0 font-medium text-primary">{tr('todo.title')}</span>
         <span className="shrink-0 text-xs text-tertiary tabular-nums">
           {done}/{todos.length}
         </span>

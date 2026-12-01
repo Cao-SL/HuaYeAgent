@@ -5,6 +5,7 @@ import type { CheckpointInfo } from '../../../../shared/api';
 import { api, onEvent } from '../../lib/api';
 import { useApp } from '../../stores/app';
 import { DetailHeader, FileIcon, Toolbar, attempt, baseName, dirName, errMsg, formatTime, rowClass } from './shared';
+import { useT } from '../../i18n';
 
 interface DiffTarget {
   checkpointId: string;
@@ -24,6 +25,7 @@ function relOf(cp: CheckpointInfo, i: number, abs: string): string {
 
 export function ChangesTab({ active }: { active: boolean }): ReactElement {
   const activeId = useApp((s) => s.activeId);
+  const t = useT();
   const [list, setList] = useState<CheckpointInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [target, setTarget] = useState<DiffTarget | null>(null);
@@ -77,9 +79,9 @@ export function ChangesTab({ active }: { active: boolean }): ReactElement {
     clearTimeout(confirmTimer.current);
     setConfirmId(null);
     setReverting(cp.id);
-    const r = await attempt(() => api.checkpoints.revert(cp.id), '撤销失败');
+    const r = await attempt(() => api.checkpoints.revert(cp.id), t('changes.revertFailed'));
     setReverting(null);
-    if (r) toast.success(`已恢复 ${r.restored} 个文件`);
+    if (r) toast.success(t('changes.restored', { count: r.restored }));
     await reload();
   };
 
@@ -92,8 +94,8 @@ export function ChangesTab({ active }: { active: boolean }): ReactElement {
       <EmptyState
         className="flex-1"
         icon={<FileDiff />}
-        title="还没有改动"
-        description="开始对话后，Agent 修改过的文件会按轮次出现在这里，可随时撤销。"
+        title={t('changes.empty')}
+        description={t('changes.empty.desc')}
       />
     );
   }
@@ -104,9 +106,9 @@ export function ChangesTab({ active }: { active: boolean }): ReactElement {
     <div className="flex min-h-0 flex-1 flex-col">
       <Toolbar>
         <span className="min-w-0 flex-1 truncate px-1 text-xs text-tertiary">
-          {list && list.length > 0 ? `${list.length} 轮改动 · 按时间倒序` : 'Agent 改动记录'}
+          {list && list.length > 0 ? t('changes.summary', { count: list.length }) : t('changes.title')}
         </span>
-        <IconButton label="刷新" size="sm" icon={<RefreshCw />} onClick={() => void reload()} />
+        <IconButton label={t('common.refresh')} size="sm" icon={<RefreshCw />} onClick={() => void reload()} />
       </Toolbar>
       <ScrollArea className="flex-1 px-1.5 py-1.5">
         {list === null ? (
@@ -116,12 +118,16 @@ export function ChangesTab({ active }: { active: boolean }): ReactElement {
             <Skeleton className="h-4 w-2/3" />
           </div>
         ) : error ? (
-          <EmptyState title="无法读取改动记录" description={error} action={<Button onClick={() => void reload()}>重试</Button>} />
+          <EmptyState
+            title={t('changes.loadFailed')}
+            description={error}
+            action={<Button onClick={() => void reload()}>{t('common.retry')}</Button>}
+          />
         ) : list.length === 0 ? (
           <EmptyState
             icon={<FileDiff />}
-            title="这个会话还没有改动文件"
-            description="Agent 每一轮修改文件前都会自动保存快照，出现问题可以一键撤销。"
+            title={t('changes.noneInChat')}
+            description={t('changes.noneInChat.desc')}
           />
         ) : (
           list.map((cp, idx) => {
@@ -156,11 +162,11 @@ export function ChangesTab({ active }: { active: boolean }): ReactElement {
                       strokeWidth={1.75}
                       className={cn('shrink-0 text-tertiary transition-transform duration-fast', open && 'rotate-90')}
                     />
-                    <span className="shrink-0 font-medium text-primary">第 {round} 轮</span>
+                    <span className="shrink-0 font-medium text-primary">{t('changes.round', { round })}</span>
                     <span className="min-w-0 truncate text-xs text-tertiary">{formatTime(cp.createdAt)}</span>
-                    <Badge className="ml-1">{cp.files.length} 个文件</Badge>
+                    <Badge className="ml-1">{t('changes.files', { count: cp.files.length })}</Badge>
                   </button>
-                  <Tooltip content={confirmId === cp.id ? '再次点击确认，此操作会覆盖当前文件' : '撤销此轮及之后的改动'}>
+                  <Tooltip content={confirmId === cp.id ? t('changes.confirmHint') : t('changes.revertHint')}>
                     <Button
                       size="sm"
                       variant={confirmId === cp.id ? 'danger' : 'ghost'}
@@ -169,7 +175,7 @@ export function ChangesTab({ active }: { active: boolean }): ReactElement {
                       disabled={reverting !== null && reverting !== cp.id}
                       onClick={() => void onRevert(cp)}
                     >
-                      {confirmId === cp.id ? '确认撤销' : '撤销'}
+                      {confirmId === cp.id ? t('changes.confirmRevert') : t('changes.revert')}
                     </Button>
                   </Tooltip>
                 </div>
@@ -196,7 +202,7 @@ export function ChangesTab({ active }: { active: boolean }): ReactElement {
                           <FileIcon name={rel} className="text-secondary" />
                           <span className="shrink-0 truncate">{baseName(rel)}</span>
                           <span className="min-w-0 flex-1 truncate text-xs text-tertiary">{dirName(rel)}</span>
-                          <Badge tone={created ? 'success' : 'warning'}>{created ? '新建' : '修改'}</Badge>
+                          <Badge tone={created ? 'success' : 'warning'}>{created ? t('changes.created') : t('changes.modified')}</Badge>
                         </div>
                       );
                     })}
@@ -212,6 +218,7 @@ export function ChangesTab({ active }: { active: boolean }): ReactElement {
 }
 
 function CheckpointDiff({ target, onBack }: { target: DiffTarget; onBack: () => void }): ReactElement {
+  const t = useT();
   const [diff, setDiff] = useState<{ before: string; after: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -229,17 +236,17 @@ function CheckpointDiff({ target, onBack }: { target: DiffTarget; onBack: () => 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <DetailHeader path={target.rel} onBack={onBack}>
-        <Badge tone={target.created ? 'success' : 'warning'}>{target.created ? '新建' : '修改'}</Badge>
+        <Badge tone={target.created ? 'success' : 'warning'}>{target.created ? t('changes.created') : t('changes.modified')}</Badge>
       </DetailHeader>
       {error ? (
-        <EmptyState className="flex-1" title="无法生成对比" description={error} action={<Button onClick={onBack}>返回</Button>} />
+        <EmptyState className="flex-1" title={t('changes.diffFailed')} description={error} action={<Button onClick={onBack}>{t('common.back')}</Button>} />
       ) : diff === null ? (
         <div className="flex flex-col gap-2 p-3">
           <Skeleton className="h-3 w-2/3" />
           <Skeleton className="h-3 w-1/2" />
         </div>
       ) : diff.before === diff.after ? (
-        <EmptyState className="flex-1" icon={<FileDiff />} title="内容没有变化" description="此文件当前内容与改动前一致。" />
+        <EmptyState className="flex-1" icon={<FileDiff />} title={t('changes.noDiff')} description={t('changes.noDiff.desc')} />
       ) : (
         <div className="selectable relative min-h-0 flex-1">
           <div className="absolute inset-0">

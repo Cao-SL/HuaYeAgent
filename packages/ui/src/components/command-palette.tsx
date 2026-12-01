@@ -4,6 +4,7 @@ import { Search } from 'lucide-react';
 import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { cn } from '../lib/cn';
 import { formatShortcut } from '../lib/platform';
+import { useUiStrings } from '../lib/ui-strings';
 import { Kbd } from './kbd';
 import { glassSurface } from './popover';
 
@@ -32,8 +33,8 @@ export interface CommandDialogProps {
 export function CommandDialog({
   open,
   onOpenChange,
-  placeholder = '搜索命令、会话或设置…',
-  emptyText = '没有找到匹配的结果',
+  placeholder,
+  emptyText,
   search,
   onSearchChange,
   footer,
@@ -42,6 +43,7 @@ export function CommandDialog({
   className,
   children,
 }: CommandDialogProps) {
+  const strings = useUiStrings();
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
@@ -56,20 +58,20 @@ export function CommandDialog({
             className,
           )}
         >
-          <DialogPrimitive.Title className="sr-only">命令面板</DialogPrimitive.Title>
+          <DialogPrimitive.Title className="sr-only">{strings.commandPalette}</DialogPrimitive.Title>
           <Command loop={loop} filter={filter} className="flex flex-col">
             <div className="flex items-center gap-2.5 border-b border-border px-3.5">
               <Search className="size-4.5 shrink-0 text-tertiary" strokeWidth={1.75} />
               <Command.Input
                 value={search}
                 onValueChange={onSearchChange}
-                placeholder={placeholder}
+                placeholder={placeholder ?? strings.commandPlaceholder}
                 className="h-11 min-w-0 flex-1 bg-transparent text-md text-primary outline-none placeholder:text-tertiary"
               />
               <Kbd size="sm">Esc</Kbd>
             </div>
             <Command.List className="h-(--cmdk-list-height) max-h-[min(420px,56vh)] scroll-py-1 overflow-y-auto overscroll-contain p-1 transition-[height] duration-normal ease-standard">
-              <Command.Empty className="flex h-20 items-center justify-center text-sm text-tertiary">{emptyText}</Command.Empty>
+              <Command.Empty className="flex h-20 items-center justify-center text-sm text-tertiary">{emptyText ?? strings.commandEmpty}</Command.Empty>
               {children}
             </Command.List>
             {footer === false ? null : (
@@ -78,15 +80,15 @@ export function CommandDialog({
                   <>
                     <span className="inline-flex items-center gap-1.5">
                       <Kbd keys={['↑', '↓']} size="sm" />
-                      选择
+                      {strings.commandSelect}
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <Kbd size="sm">↵</Kbd>
-                      执行
+                      {strings.commandRun}
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <Kbd size="sm">Esc</Kbd>
-                      关闭
+                      {strings.close}
                     </span>
                   </>
                 )}

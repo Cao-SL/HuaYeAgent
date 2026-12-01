@@ -1,4 +1,5 @@
 import type { ConversationRecord } from '@huaye/shared';
+import { t, type MessageKey } from '../i18n/core';
 
 const DAY = 86_400_000;
 
@@ -8,7 +9,16 @@ function startOfDay(t: number): number {
   return d.getTime();
 }
 
-export type TimeGroup = '置顶' | '今天' | '昨天' | '近 7 天' | '近 30 天' | '更早';
+export type TimeGroup = 'pinned' | 'today' | 'yesterday' | 'last7' | 'last30' | 'older';
+
+export const TIME_GROUP_LABELS: Record<TimeGroup, MessageKey> = {
+  pinned: 'time.pinned',
+  today: 'time.today',
+  yesterday: 'time.yesterday',
+  last7: 'time.last7',
+  last30: 'time.last30',
+  older: 'time.older',
+};
 
 export function groupConversations(list: ConversationRecord[], now = Date.now()): Array<[TimeGroup, ConversationRecord[]]> {
   const today = startOfDay(now);
@@ -19,24 +29,34 @@ export function groupConversations(list: ConversationRecord[], now = Date.now())
     groups.set(g, arr);
   };
   for (const c of list) {
-    if (c.pinned) push('置顶', c);
-    else if (c.updatedAt >= today) push('今天', c);
-    else if (c.updatedAt >= today - DAY) push('昨天', c);
-    else if (c.updatedAt >= today - 7 * DAY) push('近 7 天', c);
-    else if (c.updatedAt >= today - 30 * DAY) push('近 30 天', c);
-    else push('更早', c);
+    if (c.pinned) push('pinned', c);
+    else if (c.updatedAt >= today) push('today', c);
+    else if (c.updatedAt >= today - DAY) push('yesterday', c);
+    else if (c.updatedAt >= today - 7 * DAY) push('last7', c);
+    else if (c.updatedAt >= today - 30 * DAY) push('last30', c);
+    else push('older', c);
   }
-  const order: TimeGroup[] = ['置顶', '今天', '昨天', '近 7 天', '近 30 天', '更早'];
+  const order: TimeGroup[] = ['pinned', 'today', 'yesterday', 'last7', 'last30', 'older'];
   return order.filter((g) => groups.has(g)).map((g) => [g, groups.get(g)!]);
 }
 
-export function formatTime(t: number, now = Date.now()): string {
-  const d = new Date(t);
+export function formatTime(ts: number, now = Date.now()): string {
+  const d = new Date(ts);
   const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  if (t >= startOfDay(now)) return hm;
-  if (t >= startOfDay(now) - DAY) return `昨天 ${hm}`;
+  if (ts >= startOfDay(now)) return hm;
+  if (ts >= startOfDay(now) - DAY) return t('time.yesterdayAt', { time: hm });
   const sameYear = d.getFullYear() === new Date(now).getFullYear();
   return `${sameYear ? '' : `${d.getFullYear()}/`}${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+}
+
+/**
+ * 存储层用固定的「新对话」作为未命名会话的标题（主进程据此判断是否需要自动起标题），
+ * 所以不能直接改存储里的值；显示时再换成当前语言。
+ */
+const UNTITLED = '新对话';
+
+export function displayTitle(title: string): string {
+  return title === UNTITLED ? t('common.newChat') : title;
 }
 
 export function formatDuration(ms: number): string {
@@ -70,7 +90,7 @@ export function fileToBase64(file: Blob): Promise<string> {
       const s = String(r.result);
       resolve(s.slice(s.indexOf(',') + 1));
     };
-    r.onerror = () => reject(r.error ?? new Error('读取文件失败'));
+    r.onerror = () => reject(r.error ?? new Error(t('error.readFile')));
     r.readAsDataURL(file);
   });
 }

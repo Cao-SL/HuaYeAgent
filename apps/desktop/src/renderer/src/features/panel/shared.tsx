@@ -18,6 +18,8 @@ import {
 import { Button, EmptyState, IconButton, Tabs, TabsList, TabsTrigger, cn, toast } from '@huaye/ui';
 import { api } from '../../lib/api';
 import { useApp } from '../../stores/app';
+import { getLanguage, t } from '../../i18n/core';
+import { useT } from '../../i18n';
 
 /** 面板内图标统一规格（DESIGN 3.5：行内 16 / 线宽 1.75） */
 export const ICON: LucideProps = { size: 16, strokeWidth: 1.75 };
@@ -31,7 +33,7 @@ export async function attempt<T>(fn: () => Promise<T>, fail?: string): Promise<T
   try {
     return await fn();
   } catch (e) {
-    toast.error(fail ?? '操作失败', { description: errMsg(e) });
+    toast.error(fail ?? t('common.actionFailed'), { description: errMsg(e) });
     return undefined;
   }
 }
@@ -52,13 +54,14 @@ export function joinPath(dir: string, name: string): string {
 
 export function formatTime(ts: number): string {
   const diff = Date.now() - ts;
-  if (diff < 60_000) return '刚刚';
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < 60_000) return t('time.justNow');
+  if (diff < 3_600_000) return t('time.minutesAgo', { count: Math.floor(diff / 60_000) });
   const d = new Date(ts);
   const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   const today = new Date();
   if (d.toDateString() === today.toDateString()) return hm;
-  return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+  // 月日的写法因语言而异（6月1日 / Jun 1），交给 Intl 处理
+  return `${d.toLocaleDateString(getLanguage(), { month: 'short', day: 'numeric' })} ${hm}`;
 }
 
 export function formatSize(bytes: number): string {
@@ -120,11 +123,12 @@ export function DetailHeader({
   const ref = useRef<HTMLDivElement>(null);
   useBackShortcut(ref, onBack);
   const segs = path.split(/[\\/]/).filter(Boolean);
+  const tr = useT();
   const last = segs.pop() ?? path;
   return (
     <Toolbar ref={ref}>
       {/* 用 chevron 而非箭头：与 macOS 导航栏“返回”形态一致 */}
-      <IconButton label="返回" shortcut="Alt+Left" size="sm" icon={<ChevronLeft />} onClick={onBack} />
+      <IconButton label={tr('common.back')} shortcut="Alt+Left" size="sm" icon={<ChevronLeft />} onClick={onBack} />
       <div className="flex min-w-0 flex-1 items-center gap-1 text-sm" title={path}>
         {segs.length > 0 ? <span className="min-w-0 shrink truncate text-tertiary">{segs.join(' / ')} /</span> : null}
         <span className="shrink-0 truncate font-medium text-primary">{last}</span>
@@ -171,13 +175,13 @@ export function useDebouncedCallback<A extends unknown[]>(fn: (...args: A) => vo
 
 /** 打开文件夹并挂到当前上下文：有会话则改会话所属项目，否则作为新对话草稿的项目 */
 export async function openFolderForContext(): Promise<void> {
-  const p = await attempt(() => api.projects.add(), '无法打开文件夹');
+  const p = await attempt(() => api.projects.add(), t('panel.openFolderFailed'));
   if (!p) return;
   const s = useApp.getState();
   await s.refreshProjects();
   if (s.activeId) {
     const activeId = s.activeId;
-    const c = await attempt(() => api.conversations.update(activeId, { projectId: p.id }), '无法关联项目');
+    const c = await attempt(() => api.conversations.update(activeId, { projectId: p.id }), t('panel.linkProjectFailed'));
     if (c) useApp.getState().upsertConversation(c);
   } else {
     useApp.setState({ draftProjectId: p.id });
@@ -185,15 +189,16 @@ export async function openFolderForContext(): Promise<void> {
 }
 
 export function NoProject({ description }: { description: string }): ReactElement {
+  const tr = useT();
   return (
     <EmptyState
       className="flex-1"
       icon={<FolderOpen />}
-      title="还没有打开项目"
+      title={tr('panel.noProject')}
       description={description}
       action={
         <Button variant="primary" icon={<FolderOpen />} onClick={() => void openFolderForContext()}>
-          打开文件夹
+          {tr('common.openFolder')}
         </Button>
       }
     />
@@ -204,14 +209,15 @@ export type Scope = 'conversation' | 'all';
 
 /** “本会话 / 全部”分段控件（Mac Segmented Control 形态），演示与媒体页签共用 */
 export function ScopeToggle({ value, onChange }: { value: Scope; onChange: (v: Scope) => void }): ReactElement {
+  const tr = useT();
   return (
     <Tabs value={value} onValueChange={(v) => onChange(v === 'all' ? 'all' : 'conversation')}>
-      <TabsList aria-label="范围" className="h-7">
+      <TabsList aria-label={tr('panel.scope')} className="h-7">
         <TabsTrigger value="conversation" className="px-2 text-xs">
-          本会话
+          {tr('perm.scope.session')}
         </TabsTrigger>
         <TabsTrigger value="all" className="px-2 text-xs">
-          全部
+          {tr('panel.scope.all')}
         </TabsTrigger>
       </TabsList>
     </Tabs>

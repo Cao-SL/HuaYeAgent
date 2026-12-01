@@ -19,6 +19,7 @@ import { TerminalService } from './terminal-service';
 import { UpdateService } from './updater';
 import { WebService } from './web-service';
 import { createMainWindow } from './window';
+import { initMainI18n, mt } from './i18n';
 
 // 允许测试 / 便携模式指定数据目录，避免污染真实用户数据
 if (process.env.HUAYE_DATA_DIR) app.setPath('userData', process.env.HUAYE_DATA_DIR);
@@ -49,6 +50,65 @@ const codec: SecretCodec = {
 
 function send<E extends EventName>(event: E, payload: HuayeEvents[E]): void {
   if (win && !win.isDestroyed()) win.webContents.send(event, payload);
+}
+
+/**
+ * macOS 原生菜单：菜单项加速键会先于页面捕获按键，因此通过 app:command 转发给渲染进程。
+ * 切换界面语言时重新调用以刷新菜单文案（role 菜单项的文案由系统按系统语言提供，不受影响）。
+ */
+function buildAppMenu(sendEvent: typeof send): void {
+  if (process.platform !== 'darwin') {
+    Menu.setApplicationMenu(null);
+    return;
+  }
+  const cmd = (command: string) => () => sendEvent('app:command', { command });
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: app.name,
+        submenu: [
+          { role: 'about', label: mt('menu.about') },
+          { type: 'separator' },
+          { label: mt('menu.settings'), accelerator: 'Cmd+,', click: cmd('settings') },
+          { type: 'separator' },
+          { role: 'services' },
+          { type: 'separator' },
+          { role: 'hide' },
+          { role: 'hideOthers' },
+          { role: 'unhide' },
+          { type: 'separator' },
+          { role: 'quit' },
+        ],
+      },
+      {
+        label: mt('menu.file'),
+        submenu: [
+          { label: mt('menu.newChat'), accelerator: 'Cmd+N', click: cmd('new') },
+          { label: mt('menu.openFolder'), accelerator: 'Cmd+O', click: cmd('open-folder') },
+          { type: 'separator' },
+          { role: 'close' },
+        ],
+      },
+      { role: 'editMenu' },
+      {
+        label: mt('menu.view'),
+        submenu: [
+          { label: mt('menu.palette'), accelerator: 'Cmd+K', click: cmd('palette') },
+          { label: mt('menu.sidebar'), accelerator: 'Cmd+B', click: cmd('toggle-sidebar') },
+          { label: mt('menu.panel'), accelerator: 'Cmd+J', click: cmd('toggle-panel') },
+          { type: 'separator' },
+          { role: 'resetZoom' },
+          { role: 'zoomIn' },
+          { role: 'zoomOut' },
+          { type: 'separator' },
+          { role: 'togglefullscreen' },
+          ...(!app.isPackaged ? [{ type: 'separator' as const }, { role: 'reload' as const }, { role: 'toggleDevTools' as const }] : []),
+        ],
+      },
+      { role: 'windowMenu' },
+      { role: 'help', submenu: [{ label: mt('menu.shortcuts'), accelerator: 'Cmd+/', click: cmd('shortcuts') }] },
+    ]),
+  );
 }
 
 function notify(title: string, body: string): void {
@@ -83,6 +143,7 @@ async function bootstrap(): Promise<void> {
   mkdirSync(join(dataDir, 'workspace'), { recursive: true });
 
   const store = new Store(join(dataDir, 'huaye.db'), codec);
+  initMainI18n(() => store.getSettings().language);
   const assets = new AssetStore(dataDir, store);
   const checkpoints = new CheckpointManager(dataDir, store);
   const providers = new ProviderService(store);
@@ -200,61 +261,10 @@ async function bootstrap(): Promise<void> {
       shell: shellInfo.kind,
     }),
     onProjectsChanged: syncWatchers,
+    onLanguageChanged: () => buildAppMenu(send),
   });
 
-  if (process.platform === 'darwin') {
-    // macOS 原生菜单：菜单项加速键会先于页面捕获按键，因此通过 app:command 转发给渲染进程
-    const cmd = (command: string) => () => send('app:command', { command });
-    Menu.setApplicationMenu(
-      Menu.buildFromTemplate([
-        {
-          label: app.name,
-          submenu: [
-            { role: 'about', label: '关于 HuaYe Agent' },
-            { type: 'separator' },
-            { label: '设置…', accelerator: 'Cmd+,', click: cmd('settings') },
-            { type: 'separator' },
-            { role: 'services' },
-            { type: 'separator' },
-            { role: 'hide' },
-            { role: 'hideOthers' },
-            { role: 'unhide' },
-            { type: 'separator' },
-            { role: 'quit' },
-          ],
-        },
-        {
-          label: '文件',
-          submenu: [
-            { label: '新对话', accelerator: 'Cmd+N', click: cmd('new') },
-            { label: '打开文件夹…', accelerator: 'Cmd+O', click: cmd('open-folder') },
-            { type: 'separator' },
-            { role: 'close' },
-          ],
-        },
-        { role: 'editMenu' },
-        {
-          label: '显示',
-          submenu: [
-            { label: '命令面板', accelerator: 'Cmd+K', click: cmd('palette') },
-            { label: '侧栏', accelerator: 'Cmd+B', click: cmd('toggle-sidebar') },
-            { label: '工作区', accelerator: 'Cmd+J', click: cmd('toggle-panel') },
-            { type: 'separator' },
-            { role: 'resetZoom' },
-            { role: 'zoomIn' },
-            { role: 'zoomOut' },
-            { type: 'separator' },
-            { role: 'togglefullscreen' },
-            ...(!app.isPackaged ? [{ type: 'separator' as const }, { role: 'reload' as const }, { role: 'toggleDevTools' as const }] : []),
-          ],
-        },
-        { role: 'windowMenu' },
-        { role: 'help', submenu: [{ label: '快捷键', accelerator: 'Cmd+/', click: cmd('shortcuts') }] },
-      ]),
-    );
-  } else {
-    Menu.setApplicationMenu(null);
-  }
+  buildAppMenu(send);
 
   const open = () => {
     win = createMainWindow(store);
