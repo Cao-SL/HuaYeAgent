@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- macOS 图标网格：824px 圆角方块居中，四周留白给系统阴影 -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7474e8"/>
+      <stop offset="1" stop-color="#4b4bc4"/>
+    </linearGradient>
+    <linearGradient id="hl" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#hl)"/>
+  <g transform="translate(512 512) scale(16) translate(-16 -16)" fill="#ffffff">
+    <path d="M16 4c5.5 3.2 8 7.6 8 12.2 0 4.6-3.1 8.2-8 11.8-4.9-3.6-8-7.2-8-11.8C8 11.6 10.5 7.2 16 4Z" opacity="0.55"/>
+    <path d="M5 13.5c6.3-.6 10.6 1.4 12.9 5.4 2.3 4 1.6 8.7-1.9 9.1-4.1.5-7.6-1.4-9.6-4.9C4.6 20 4.3 16.9 5 13.5Z"/>
+    <path d="M27 13.5c-6.3-.6-10.6 1.4-12.9 5.4-2.3 4-1.6 8.7 1.9 9.1 4.1.5 7.6-1.4 9.6-4.9 1.8-3.1 2.1-6.2 1.4-9.6Z" opacity="0.85"/>
+  </g>
+</svg>
