@@ -47,6 +47,8 @@ import type { ProviderService } from './provider-service';
 import type { WebService } from './web-service';
 import type { SkillsService } from './skills-service';
 import { gitSnapshot } from './git';
+import { anchorAt, fork, startOf, summarize, switchTo, type BranchBook } from './branches';
+import type { BranchInfo } from '../shared/api';
 
 interface ActiveRun {
   runId: string;
@@ -139,7 +141,11 @@ export class AgentService {
       const idx = lastUser ? msgs.indexOf(lastUser) : -1;
       cutId = msgs[idx + 1]?.id;
     }
-    if (cutId) store.truncateFrom(conversationId, cutId);
+    if (cutId) {
+      const idx = msgs.findIndex((m) => m.id === cutId);
+      this.saveBranch(conversationId, anchorAt(msgs, idx), msgs.slice(idx));
+      store.truncateFrom(conversationId, cutId);
+    }
     return this.start(conv, {});
   }
 
@@ -147,8 +153,11 @@ export class AgentService {
     const { store } = this.d;
     const conv = store.getConversation(conversationId);
     if (!conv || this.runs.has(conversationId)) return null;
-    const original = store.listMessages(conversationId).find((m) => m.id === messageId);
+    const msgs = store.listMessages(conversationId);
+    const idx = msgs.findIndex((m) => m.id === messageId);
+    const original = msgs[idx];
     if (!original || original.role !== 'user') return null;
+    this.saveBranch(conversationId, anchorAt(msgs, idx), msgs.slice(idx));
     store.truncateFrom(conversationId, messageId);
     const content: ContentBlock[] = [
       ...original.content.filter((b) => b.type !== 'text'),
@@ -156,6 +165,38 @@ export class AgentService {
     ];
     store.appendMessage(conversationId, { id: newId('msg'), role: 'user', content, createdAt: Date.now() });
     return this.start(conv, {});
+  }
+
+  branches(conversationId: string): Record<string, BranchInfo> {
+    return summarize(this.branchBook(conversationId), this.d.store.listMessages(conversationId));
+  }
+
+  /** 切换分叉点的版本，返回切换后的完整消息列表；运行中不允许切换 */
+  switchBranch(conversationId: string, anchor: string, index: number): CanonicalMessage[] | null {
+    const { store } = this.d;
+    if (this.runs.has(conversationId)) return null;
+    const msgs = store.listMessages(conversationId);
+    const start = startOf(msgs, anchor);
+    if (start < 0) return null;
+    const r = switchTo(this.branchBook(conversationId), anchor, msgs.slice(start), index);
+    if (!r) return null;
+    const first = msgs[start];
+    if (first) store.truncateFrom(conversationId, first.id);
+    for (const m of r.tail) store.appendMessage(conversationId, m, { touch: false });
+    store.setKv(`branches:${conversationId}`, r.book);
+    // 换了一条线，之前的压缩摘要和读取记录都对应旧内容
+    store.setKv(`compaction:${conversationId}`, null);
+    this.readStates.delete(conversationId);
+    return store.listMessages(conversationId);
+  }
+
+  private branchBook(conversationId: string): BranchBook {
+    return this.d.store.getKv<BranchBook>(`branches:${conversationId}`, {});
+  }
+
+  private saveBranch(conversationId: string, anchor: string, tail: CanonicalMessage[]): void {
+    if (!tail.length) return;
+    this.d.store.setKv(`branches:${conversationId}`, fork(this.branchBook(conversationId), anchor, tail));
   }
 
   stop(conversationId: string): void {

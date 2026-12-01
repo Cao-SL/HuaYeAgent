@@ -19,7 +19,8 @@ import { indexToolResults, isToolResultMessage, useChat } from '../../stores/cha
 import { deleteConversation } from '../sidebar/Sidebar';
 import { ApprovalCard } from './ApprovalCard';
 import { Composer, type ComposerHandle, type ComposerValue } from './Composer';
-import { AssistantMessage, LiveAssistant, UserMessage, WorkingIndicator, type ToolContextInfo } from './Messages';
+import { AssistantMessage, LiveAssistant, UserMessage, WorkingIndicator, type BranchControl, type ToolContextInfo } from './Messages';
+import type { BranchInfo } from '../../../../shared/api';
 import { useModelOptions, type ModelChoice } from './pickers';
 import { Welcome } from './Welcome';
 import { TodoPanel, useCurrentTodos } from './TodoPanel';
@@ -140,6 +141,35 @@ function Header({ title, conversationId }: { title: string; conversationId?: str
 
 // ───────────────────────────── 消息列表 ─────────────────────────────
 
+/**
+ * 把分叉点映射到显示切换器的消息：编辑产生的分叉显示在那条用户消息下，
+ * 重新生成产生的分叉显示在这一轮回复最后一步的操作栏上。
+ */
+function placeBranches(
+  messages: CanonicalMessage[],
+  branches: Record<string, BranchInfo> | undefined,
+): Map<string, { anchor: string; info: BranchInfo }> {
+  const out = new Map<string, { anchor: string; info: BranchInfo }>();
+  if (!branches) return out;
+  for (const [anchor, info] of Object.entries(branches)) {
+    const start = anchor === '^' ? 0 : messages.findIndex((m) => m.id === anchor) + 1;
+    const first = start > 0 || anchor === '^' ? messages[start] : undefined;
+    if (!first) continue;
+    if (first.role === 'user' && !isToolResultMessage(first)) {
+      out.set(first.id, { anchor, info });
+      continue;
+    }
+    let last: CanonicalMessage | undefined;
+    for (let i = start; i < messages.length; i++) {
+      const m = messages[i]!;
+      if (m.role === 'user' && !isToolResultMessage(m)) break;
+      if (m.role === 'assistant') last = m;
+    }
+    if (last) out.set(last.id, { anchor, info });
+  }
+  return out;
+}
+
 function useAutoScroll(dep: unknown) {
   const ref = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -186,6 +216,17 @@ function MessageList({
   const durations = useChat((s) => s.durations);
   const loading = useChat((s) => s.loading[conversationId] && !s.messages[conversationId]);
   const results = useMemo(() => indexToolResults(messages), [messages]);
+  const branchInfo = useChat((s) => s.branches[conversationId]);
+  const placed = useMemo(() => placeBranches(messages, branchInfo), [messages, branchInfo]);
+  const branchFor = (id: string): BranchControl | undefined => {
+    const p = placed.get(id);
+    if (!p) return undefined;
+    return {
+      ...p.info,
+      disabled: !!run,
+      onSwitch: (index) => void useChat.getState().switchBranch(conversationId, p.anchor, index).catch((e: Error) => toast.error(e.message)),
+    };
+  };
   const tools: ToolContextInfo = { results, durations, run };
   const visible = messages.filter((m) => !isToolResultMessage(m));
   const lastAssistantId = [...visible].reverse().find((m) => m.role === 'assistant')?.id;
@@ -220,6 +261,7 @@ function MessageList({
               editable={!busy}
               editing={editingId === m.id}
               onEditChange={(on) => setEditingId(on ? m.id : null)}
+              branch={branchFor(m.id)}
             />
           ) : (
             <AssistantMessage
@@ -229,6 +271,7 @@ function MessageList({
               // 一轮里的多步（文本→工具→文本）视觉上是一条回复：步间收紧，操作栏只挂在最后一步
               continuation={visible[i - 1]?.role === 'assistant'}
               showActions={(!busy || m.id !== lastAssistantId) && visible[i + 1]?.role !== 'assistant'}
+              branch={branchFor(m.id)}
               onRegenerate={
                 !busy && m.id === lastAssistantId
                   ? () => void api.chat.regenerate(conversationId).catch((e: Error) => toast.error(e.message))

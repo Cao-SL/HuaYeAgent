@@ -159,6 +159,7 @@ const SCHEMAS: Schemas = {
     messages: t(id),
     exportMarkdown: t(id),
     usage: t(id.optional()),
+    branches: t(id),
   },
   chat: {
     send: t(
@@ -175,6 +176,7 @@ const SCHEMAS: Schemas = {
     stop: t(id),
     regenerate: t(id, id.optional()),
     editAndResend: t(id, id, z.string().max(1_000_000)),
+    switchBranch: t(id, id, z.number().int().min(0).max(1000)),
     respondApproval: t(
       z.object({
         requestId: id,
@@ -390,12 +392,14 @@ export function registerIpc(d: IpcDeps): void {
         return true;
       },
       usage: async (cid) => store.usageSummary(cid),
+      branches: async (cid) => d.agent.branches(cid),
     },
     chat: {
       send: (input) => d.agent.send(input),
       stop: async (cid) => d.agent.stop(cid),
       regenerate: (cid, mid) => d.agent.regenerate(cid, mid),
       editAndResend: (cid, mid, text) => d.agent.editAndResend(cid, mid, text),
+      switchBranch: async (cid, anchor, index) => d.agent.switchBranch(cid, anchor, index),
       respondApproval: async (resp) => d.agent.respondApproval(resp),
       activeRuns: async () => d.agent.activeRuns(),
     },

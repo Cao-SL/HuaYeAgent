@@ -103,3 +103,15 @@ test('命令面板与设置', async () => {
   await settings.getByRole('button', { name: '通用' }).click();
   await expect(settings.getByRole('heading', { name: '外观' })).toBeVisible();
 });
+
+test('重新生成保留旧回复，可在版本间切换', async () => {
+  await send('你好');
+  await waitIdle();
+  await win.getByRole('heading', { name: '演示回复' }).hover();
+  await win.getByRole('button', { name: '重新生成' }).click();
+  await waitIdle();
+  await expect(win.getByLabel('回复版本')).toContainText('2/2');
+  await win.getByRole('button', { name: '上一个版本' }).click();
+  await expect(win.getByLabel('回复版本')).toContainText('1/2');
+  await expect(win.getByRole('heading', { name: '演示回复' })).toBeVisible();
+});

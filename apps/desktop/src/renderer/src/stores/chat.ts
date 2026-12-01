@@ -8,6 +8,7 @@ import type {
   Usage,
 } from '@huaye/shared';
 import { api } from '../lib/api';
+import type { BranchInfo } from '../../../shared/api';
 
 /** 正在流式生成的助手消息 */
 export interface LiveMessage {
@@ -40,6 +41,10 @@ interface ChatState {
   durations: Record<string, number>;
   /** 最近一次运行的结束原因（用于错误提示） */
   lastEnd: Record<string, { reason: string; error?: string } | undefined>;
+  /** 会话 → 分叉点摘要 */
+  branches: Record<string, Record<string, BranchInfo> | undefined>;
+  refreshBranches(conversationId: string): void;
+  switchBranch(conversationId: string, anchor: string, index: number): Promise<void>;
 
   load(conversationId: string, force?: boolean): Promise<void>;
   setMessages(conversationId: string, msgs: CanonicalMessage[]): void;
@@ -53,6 +58,18 @@ export const useChat = create<ChatState>((set, get) => ({
   runs: {},
   durations: {},
   lastEnd: {},
+  branches: {},
+
+  refreshBranches(conversationId) {
+    void api.conversations.branches(conversationId).then((b) => set({ branches: { ...get().branches, [conversationId]: b } }));
+  },
+
+  async switchBranch(conversationId, anchor, index) {
+    const msgs = await api.chat.switchBranch(conversationId, anchor, index);
+    if (!msgs) return;
+    set({ messages: { ...get().messages, [conversationId]: msgs } });
+    get().refreshBranches(conversationId);
+  },
 
   async load(conversationId, force) {
     if (!force && get().messages[conversationId]) return;
@@ -60,6 +77,7 @@ export const useChat = create<ChatState>((set, get) => ({
     try {
       const msgs = await api.conversations.messages(conversationId);
       set({ messages: { ...get().messages, [conversationId]: msgs } });
+      get().refreshBranches(conversationId);
     } finally {
       set({ loading: { ...get().loading, [conversationId]: false } });
     }
@@ -102,6 +120,7 @@ export const useChat = create<ChatState>((set, get) => ({
           const extras = cur.filter((m) => !known.has(m.id) && m.createdAt >= lastFetched);
           set({ messages: { ...get().messages, [cid]: [...fetched, ...extras] } });
         });
+        get().refreshBranches(cid);
         break;
       case 'message_start':
         if (!run) {
@@ -175,6 +194,7 @@ export const useChat = create<ChatState>((set, get) => ({
         const runs = { ...s.runs };
         delete runs[cid];
         set({ runs, lastEnd: { ...s.lastEnd, [cid]: { reason: e.reason, error: e.error } } });
+        get().refreshBranches(cid);
         break;
       }
     }

@@ -52,7 +52,13 @@ function demoReply(question: string): string {
 function lastUserText(messages: CanonicalMessage[]): string {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (m?.role === 'user') return messageText(m);
+    // 系统提醒块是 harness 附加的环境信息，不是用户输入
+    if (m?.role === 'user') {
+      return m.content
+        .filter((b) => b.type === 'text' && !b.text.startsWith('<system-reminder>'))
+        .map((b) => (b.type === 'text' ? b.text : ''))
+        .join('');
+    }
   }
   return '';
 }

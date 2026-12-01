@@ -1,5 +1,16 @@
 import { memo, useState, type ReactElement } from 'react';
-import { AlertCircle, Brain, Check, ChevronRight, Copy, FileText, Pencil, RefreshCw, Settings2 } from 'lucide-react';
+import {
+  AlertCircle,
+  Brain,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  FileText,
+  Pencil,
+  RefreshCw,
+  Settings2,
+} from 'lucide-react';
 import { Button, IconButton, Markdown, Textarea, ZoomableImage, copyText, cn, toast } from '@huaye/ui';
 import type { CanonicalMessage, ContentBlock, ToolResultBlock } from '@huaye/shared';
 import { messageText } from '@huaye/shared';
@@ -37,6 +48,38 @@ function CopyButton({ text }: { text: string }): ReactElement {
   );
 }
 
+/** 分叉点的版本切换（‹ 2/3 ›）。有多个版本时常驻显示，否则用户发现不了旧回复还在 */
+export interface BranchControl {
+  count: number;
+  active: number;
+  disabled?: boolean;
+  onSwitch(index: number): void;
+}
+
+function BranchSwitcher({ branch }: { branch: BranchControl }): ReactElement {
+  return (
+    <span className="flex items-center text-xs text-tertiary tabular-nums opacity-100" aria-label="回复版本">
+      <IconButton
+        size="xs"
+        label="上一个版本"
+        icon={<ChevronLeft />}
+        disabled={branch.disabled || branch.active === 0}
+        onClick={() => branch.onSwitch(branch.active - 1)}
+      />
+      <span className="min-w-8 text-center">
+        {branch.active + 1}/{branch.count}
+      </span>
+      <IconButton
+        size="xs"
+        label="下一个版本"
+        icon={<ChevronRight />}
+        disabled={branch.disabled || branch.active >= branch.count - 1}
+        onClick={() => branch.onSwitch(branch.active + 1)}
+      />
+    </span>
+  );
+}
+
 // ───────────────────────────── 用户消息 ─────────────────────────────
 
 export const UserMessage = memo(function UserMessage({
@@ -45,17 +88,23 @@ export const UserMessage = memo(function UserMessage({
   editable,
   editing,
   onEditChange,
+  branch,
 }: {
   message: CanonicalMessage;
   conversationId: string;
   editable: boolean;
   editing: boolean;
   onEditChange(editing: boolean): void;
+  branch?: BranchControl;
 }): ReactElement {
   const text = messageText(message);
   const [draft, setDraft] = useState(text);
-  const images = message.content.filter((b): b is Extract<ContentBlock, { type: 'image' }> => b.type === 'image');
-  const files = message.content.filter((b): b is Extract<ContentBlock, { type: 'file' }> => b.type === 'file');
+  const images = message.content.filter(
+    (b): b is Extract<ContentBlock, { type: 'image' }> => b.type === 'image',
+  );
+  const files = message.content.filter(
+    (b): b is Extract<ContentBlock, { type: 'file' }> => b.type === 'file',
+  );
   // 粘贴的文本文件以 <file> 标签内联，展示时折叠为文件卡片
   const inlineFiles = [...text.matchAll(/<file name="([^"]+)">/g)].map((m) => m[1]!);
   const visibleText = text.replace(/<file name="[^"]+">[\s\S]*?<\/file>\n?/g, '').trim();
@@ -105,10 +154,18 @@ export const UserMessage = memo(function UserMessage({
       {(images.length > 0 || files.length > 0 || inlineFiles.length > 0) && (
         <div className="flex max-w-[85%] flex-wrap justify-end gap-2">
           {images.map((b, i) => (
-            <ZoomableImage key={i} src={mediaSrc(b)} alt="附件图片" className="h-28 max-w-56 rounded-xl border border-border object-cover" />
+            <ZoomableImage
+              key={i}
+              src={mediaSrc(b)}
+              alt="附件图片"
+              className="h-28 max-w-56 rounded-xl border border-border object-cover"
+            />
           ))}
           {[...files.map((f) => f.name), ...inlineFiles].map((name) => (
-            <div key={name} className="flex h-10 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-sm text-secondary">
+            <div
+              key={name}
+              className="flex h-10 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-sm text-secondary"
+            >
               <FileText className="size-4 text-accent" strokeWidth={1.75} />
               <span className="max-w-48 truncate">{name}</span>
             </div>
@@ -120,19 +177,22 @@ export const UserMessage = memo(function UserMessage({
           {visibleText}
         </div>
       )}
-      <div className="flex h-6 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-        <CopyButton text={visibleText} />
-        {editable && (
-          <IconButton
-            size="xs"
-            label="编辑并重新发送"
-            icon={<Pencil />}
-            onClick={() => {
-              setDraft(visibleText);
-              onEditChange(true);
-            }}
-          />
-        )}
+      <div className="flex h-6 items-center gap-0.5">
+        {branch && <BranchSwitcher branch={branch} />}
+        <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+          <CopyButton text={visibleText} />
+          {editable && (
+            <IconButton
+              size="xs"
+              label="编辑并重新发送"
+              icon={<Pencil />}
+              onClick={() => {
+                setDraft(visibleText);
+                onEditChange(true);
+              }}
+            />
+          )}
+        </span>
       </div>
     </div>
   );
@@ -151,12 +211,21 @@ function Thinking({ text, live }: { text: string; live?: boolean }): ReactElemen
       >
         <Brain className={cn('size-3.5', live && 'pulse-dot text-accent')} strokeWidth={1.75} />
         {live ? '正在思考…' : '思考过程'}
-        <ChevronRight className={cn('size-3.5 transition-transform duration-fast', open && 'rotate-90')} strokeWidth={1.75} />
+        <ChevronRight
+          className={cn('size-3.5 transition-transform duration-fast', open && 'rotate-90')}
+          strokeWidth={1.75}
+        />
       </button>
       {open ? (
-        <div className="selectable mt-1 border-l-2 border-border pl-3 text-sm leading-relaxed whitespace-pre-wrap text-secondary">{text}</div>
+        <div className="selectable mt-1 border-l-2 border-border pl-3 text-sm leading-relaxed whitespace-pre-wrap text-secondary">
+          {text}
+        </div>
       ) : (
-        live && <div className="fade-bottom mt-1 line-clamp-2 border-l-2 border-border pl-3 text-sm text-tertiary">{text.slice(-300)}</div>
+        live && (
+          <div className="fade-bottom mt-1 line-clamp-2 border-l-2 border-border pl-3 text-sm text-tertiary">
+            {text.slice(-300)}
+          </div>
+        )
       )}
     </div>
   );
@@ -175,7 +244,12 @@ function ErrorCard({ error, onRetry }: { error: string; onRetry?: () => void }):
               重试
             </Button>
           )}
-          <Button size="sm" variant="ghost" icon={<Settings2 className="size-3.5" />} onClick={() => useApp.getState().openSettings('models')}>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Settings2 className="size-3.5" />}
+            onClick={() => useApp.getState().openSettings('models')}
+          >
             {authLike ? '检查 API Key' : '模型设置'}
           </Button>
         </div>
@@ -204,12 +278,14 @@ export const AssistantMessage = memo(function AssistantMessage({
   showActions,
   continuation,
   onRegenerate,
+  branch,
 }: {
   message: CanonicalMessage;
   tools: ToolContextInfo;
   showActions: boolean;
   continuation?: boolean;
   onRegenerate?: () => void;
+  branch?: BranchControl;
 }): ReactElement {
   const text = messageText(message);
   const thinking = message.content
@@ -247,21 +323,31 @@ export const AssistantMessage = memo(function AssistantMessage({
         }
         return null;
       })}
-      {media.length > 0 && <DisplayBlocks blocks={media.map((b) => (b.type === 'media_output' ? b : null)).filter((b) => b !== null)} />}
+      {media.length > 0 && (
+        <DisplayBlocks
+          blocks={media.map((b) => (b.type === 'media_output' ? b : null)).filter((b) => b !== null)}
+        />
+      )}
       {message.meta?.error && <ErrorCard error={message.meta.error} onRetry={onRegenerate} />}
       {message.meta?.stopReason === 'max_tokens' && (
         <div className="my-1 text-xs text-warning">回复因长度限制被截断，可以让它「继续」。</div>
       )}
       {showActions && (text || calls.length > 0) && (
-        <div className="mt-1 flex h-6 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-          {text && <CopyButton text={text} />}
-          {onRegenerate && <IconButton size="xs" label="重新生成" icon={<RefreshCw />} onClick={onRegenerate} />}
-          {(model || usage) && (
-            <span className="ml-2 text-xs text-tertiary">
-              {model}
-              {usage && ` · ${formatTokens(usage.inputTokens + (usage.cacheReadTokens ?? 0))} → ${formatTokens(usage.outputTokens)} tokens`}
-            </span>
-          )}
+        <div className="mt-1 flex h-6 items-center gap-0.5">
+          {branch && <BranchSwitcher branch={branch} />}
+          <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+            {text && <CopyButton text={text} />}
+            {onRegenerate && (
+              <IconButton size="xs" label="重新生成" icon={<RefreshCw />} onClick={onRegenerate} />
+            )}
+            {(model || usage) && (
+              <span className="ml-2 text-xs text-tertiary">
+                {model}
+                {usage &&
+                  ` · ${formatTokens(usage.inputTokens + (usage.cacheReadTokens ?? 0))} → ${formatTokens(usage.outputTokens)} tokens`}
+              </span>
+            )}
+          </span>
         </div>
       )}
     </div>
@@ -298,7 +384,11 @@ export function WorkingIndicator({ label }: { label: string }): ReactElement {
     <div className="msg-in flex items-center gap-2 py-1 text-sm text-tertiary">
       <span className="flex gap-1">
         {[0, 1, 2].map((i) => (
-          <span key={i} className="pulse-dot size-1.5 rounded-full bg-accent" style={{ animationDelay: `${i * 160}ms` }} />
+          <span
+            key={i}
+            className="pulse-dot size-1.5 rounded-full bg-accent"
+            style={{ animationDelay: `${i * 160}ms` }}
+          />
         ))}
       </span>
       {label}

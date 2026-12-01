@@ -155,6 +155,8 @@ export interface HuayeApi {
     messages(id: string): Promise<CanonicalMessage[]>;
     exportMarkdown(id: string): Promise<boolean>;
     usage(id?: string): Promise<UsageSummary[]>;
+    /** 当前线上的分叉点：anchor（分叉处前一条消息 ID，开头为 "^"）→ 版本数与当前版本 */
+    branches(id: string): Promise<Record<string, BranchInfo>>;
   };
   chat: {
     send(input: SendInput): Promise<RunState>;
@@ -163,6 +165,8 @@ export interface HuayeApi {
     regenerate(conversationId: string, fromMessageId?: string): Promise<RunState | null>;
     /** 编辑某条用户消息并重新发送 */
     editAndResend(conversationId: string, messageId: string, text: string): Promise<RunState | null>;
+    /** 切换回复分支，返回切换后的消息；运行中或无效时返回 null */
+    switchBranch(conversationId: string, anchor: string, index: number): Promise<CanonicalMessage[] | null>;
     respondApproval(resp: ApprovalResponse): Promise<void>;
     activeRuns(): Promise<RunState[]>;
   };
@@ -250,6 +254,11 @@ export interface HuayeApi {
   };
 }
 
+export interface BranchInfo {
+  count: number;
+  active: number;
+}
+
 export interface SkillSummary {
   name: string;
   description: string;
@@ -285,8 +294,8 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   system: ['info', 'openExternal', 'showItemInFolder', 'minimize', 'toggleMaximize', 'close', 'setTitleBarTheme', 'notify'],
   settings: ['get', 'update', 'setSecret', 'getKv', 'setKv'],
   providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelEnabled', 'addModel', 'deleteModel'],
-  conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'usage'],
-  chat: ['send', 'stop', 'regenerate', 'editAndResend', 'respondApproval', 'activeRuns'],
+  conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'usage', 'branches'],
+  chat: ['send', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
   projects: ['list', 'add', 'update', 'remove'],
   files: ['list', 'read', 'write', 'create', 'rename', 'delete', 'reveal', 'search'],
   assets: ['import', 'get', 'list', 'saveAs', 'delete'],
