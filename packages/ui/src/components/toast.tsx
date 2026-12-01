@@ -23,7 +23,8 @@ export function Toaster({ toastOptions, className, ...props }: ToasterProps) {
       gap={8}
       offset={24}
       visibleToasts={4}
-      className={cn('huaye-toaster', className)}
+      // 模态对话框打开时 Radix 给 body 设了 pointer-events: none，Toast 会继承而点不动，需显式恢复
+      className={cn('huaye-toaster pointer-events-auto', className)}
       icons={{
         success: <CircleCheck className="size-4 text-success" strokeWidth={1.75} />,
         error: <CircleX className="size-4 text-danger" strokeWidth={1.75} />,

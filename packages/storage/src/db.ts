@@ -140,6 +140,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE audit_log ADD COLUMN summary_ref TEXT;
   ALTER TABLE audit_log ADD COLUMN reason_ref TEXT;
   `,
+  // 用户对模型能力的手动修正（ModelCapabilityOverrides JSON）；capabilities 列仍保存自动识别值，刷新列表时只覆盖后者
+  `
+  ALTER TABLE models ADD COLUMN capability_overrides TEXT;
+  `,
 ];
 
 export type Db = DatabaseSync;

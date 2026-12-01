@@ -51,11 +51,43 @@ describe('Store', () => {
     const p = s.upsertProvider({ name: 'A', protocol: 'anthropic', apiKey: 'k' });
     const base = { providerId: p.id, contextWindow: 1000, maxOutputTokens: 100, capabilities: { vision: true, tools: true, thinking: false } };
     s.replaceModels(p.id, [{ ...base, id: 'm1', displayName: 'M1' }, { ...base, id: 'm2', displayName: 'M2' }]);
-    s.upsertModel({ ...s.getModel(p.id, 'm1')!, enabled: false });
+    s.setModelEnabled(p.id, 'm1', false);
     s.replaceModels(p.id, [{ ...base, id: 'm1', displayName: 'M1' }, { ...base, id: 'm3', displayName: 'M3' }]);
     expect(s.listModels(p.id).map((m) => [m.id, m.enabled])).toEqual([['m1', false], ['m3', true]]);
     s.deleteProvider(p.id);
     expect(s.listModels()).toHaveLength(0);
+  });
+
+  it('capability overrides merge into effective caps and survive refresh / enable toggles', () => {
+    const p = s.upsertProvider({ name: 'A', protocol: 'openai', apiKey: 'k' });
+    const base = { providerId: p.id, contextWindow: 1000, maxOutputTokens: 100, capabilities: { vision: false, tools: true, thinking: false } };
+    s.replaceModels(p.id, [{ ...base, id: 'qwen', displayName: 'Qwen' }]);
+    expect(s.getModel(p.id, 'qwen')?.capabilityOverrides).toBeUndefined();
+
+    s.setModelCapabilityOverrides(p.id, 'qwen', { vision: true });
+    expect(s.getModel(p.id, 'qwen')).toMatchObject({ capabilities: { vision: true, tools: true, thinking: false }, capabilityOverrides: { vision: true } });
+
+    // 刷新列表：识别值更新（thinking 变 true），修正保留
+    s.replaceModels(p.id, [{ ...base, id: 'qwen', displayName: 'Qwen', capabilities: { vision: false, tools: true, thinking: true } }]);
+    s.setModelEnabled(p.id, 'qwen', false);
+    expect(s.getModel(p.id, 'qwen')).toMatchObject({ enabled: false, capabilities: { vision: true, thinking: true }, capabilityOverrides: { vision: true } });
+
+    // 修正值等于识别值时也保留：用户的明确意图，不随识别结果漂移
+    s.setModelCapabilityOverrides(p.id, 'qwen', { vision: true, thinking: false });
+    expect(s.getModel(p.id, 'qwen')?.capabilities).toMatchObject({ vision: true, thinking: false });
+
+    s.setModelCapabilityOverrides(p.id, 'qwen', null);
+    expect(s.getModel(p.id, 'qwen')).toMatchObject({ capabilities: { vision: false, thinking: true } });
+    expect(s.getModel(p.id, 'qwen')?.capabilityOverrides).toBeUndefined();
+    const raw = s.db.prepare('SELECT capabilities, capability_overrides FROM models').get() as Record<string, unknown>;
+    expect(raw.capability_overrides).toBeNull();
+    expect(JSON.parse(String(raw.capabilities))).toEqual({ vision: false, tools: true, thinking: true });
+  });
+
+  it('settings without thinkingEffort default to medium', () => {
+    expect(s.getSettings().thinkingEffort).toBe('medium');
+    s.updateSettings({ thinkingEffort: 'high' });
+    expect(s.getSettings().thinkingEffort).toBe('high');
   });
 
   it('conversations, messages, search, truncate, restore', () => {

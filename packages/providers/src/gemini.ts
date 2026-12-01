@@ -17,6 +17,7 @@ import type {
   ProviderConfig,
   StopReason,
   StreamEvent,
+  ThinkingEffort,
   Usage,
 } from '@huaye/shared';
 import { cleanSchemaForGemini } from './gemini-schema';
@@ -118,6 +119,9 @@ export function toGeminiContents(req: ChatRequest): Content[] {
   return out;
 }
 
+/** 中档用 -1（动态预算，由模型自行决定），与改版前的默认行为一致。 */
+const GEMINI_EFFORT_BUDGET: Record<ThinkingEffort, number> = { low: 2048, medium: -1, high: 24_576 };
+
 export function toGeminiRequest(req: ChatRequest, signal?: AbortSignal): GenerateContentParameters {
   const spec = resolveModelSpec('gemini', req.model);
   const config: GenerateContentConfig = {};
@@ -135,9 +139,9 @@ export function toGeminiRequest(req: ChatRequest, signal?: AbortSignal): Generat
   }
   if (req.maxTokens !== undefined) config.maxOutputTokens = req.maxTokens;
   if (req.temperature !== undefined) config.temperature = req.temperature;
-  if (req.thinking?.enabled && spec.capabilities.thinking) {
-    // -1 = 动态预算，由模型自行决定
-    config.thinkingConfig = { includeThoughts: true, thinkingBudget: req.thinking.budgetTokens ?? -1 };
+  // 不再用内置表二次否决：调用方已按生效能力（含用户手动覆盖）决定是否开启
+  if (req.thinking?.enabled) {
+    config.thinkingConfig = { includeThoughts: true, thinkingBudget: req.thinking.budgetTokens ?? GEMINI_EFFORT_BUDGET[req.thinking.effort ?? 'medium'] };
   }
   if (spec.capabilities.imageOutput) config.responseModalities = ['TEXT', 'IMAGE'];
   return { model: req.model, contents: toGeminiContents(req), config };

@@ -60,6 +60,7 @@ export { GroupedList, GroupedRow, type GroupedListProps, type GroupedRowProps } 
 export { ScrollArea, type ScrollAreaProps } from './components/scroll-area';
 export { Skeleton, type SkeletonProps } from './components/skeleton';
 export { Badge, type BadgeProps, type BadgeTone } from './components/badge';
+export { ToggleChip, type ToggleChipProps } from './components/toggle-chip';
 export { EmptyState, type EmptyStateProps } from './components/empty-state';
 export { Spinner, type SpinnerProps } from './components/spinner';
 export { Progress, type ProgressProps } from './components/progress';

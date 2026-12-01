@@ -102,11 +102,11 @@ describe('Gemini 适配器', () => {
     });
   });
 
-  it('图片输出 inlineData → image_output；图片模型请求 responseModalities 且不带 thinkingConfig', async () => {
+  it('图片输出 inlineData → image_output；图片模型请求 responseModalities；未请求思考时不带 thinkingConfig', async () => {
     const { provider, requests } = setup(
       sse([chunk([{ text: '这是图片：' }, { inlineData: { mimeType: 'image/png', data: 'PNGDATA' } }], usage, 'STOP')]),
     );
-    const events = await collect(provider.stream({ ...basic, model: 'gemini-2.5-flash-image', thinking: { enabled: true } }, signal()));
+    const events = await collect(provider.stream({ ...basic, model: 'gemini-2.5-flash-image' }, signal()));
     expect(events).toContainEqual({ type: 'image_output', mimeType: 'image/png', data: 'PNGDATA' });
     const gen = (requests[0]!.body as { generationConfig: Record<string, unknown> }).generationConfig;
     expect(gen.responseModalities).toEqual(['TEXT', 'IMAGE']);

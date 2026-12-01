@@ -14,6 +14,7 @@ import type {
   ConversationRecord,
   DeckRecord,
   McpServerRecord,
+  ModelCapabilityOverrides,
   ModelRecord,
   PermissionMode,
   PermissionRule,
@@ -21,6 +22,7 @@ import type {
   ProviderError,
   ProviderRecord,
   Protocol,
+  ThinkingEffort,
   UsageSummary,
 } from '@huaye/shared';
 
@@ -53,6 +55,7 @@ export interface SendInput {
   model?: string;
   mode?: PermissionMode;
   thinking?: boolean;
+  thinkingEffort?: ThinkingEffort;
 }
 
 export interface FileNode {
@@ -141,6 +144,8 @@ export interface HuayeApi {
     guessProtocol(key: string): Promise<Protocol | null>;
     models(providerId?: string): Promise<ModelRecord[]>;
     setModelEnabled(providerId: string, modelId: string, enabled: boolean): Promise<void>;
+    /** 手动修正识图 / 思考能力；null 恢复自动识别。返回更新后的记录（模型不存在时为 null） */
+    setModelCapabilities(providerId: string, modelId: string, overrides: ModelCapabilityOverrides | null): Promise<ModelRecord | null>;
     addModel(providerId: string, modelId: string): Promise<ModelRecord>;
     deleteModel(providerId: string, modelId: string): Promise<void>;
   };
@@ -293,7 +298,7 @@ export interface HuayeBridge {
 export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   system: ['info', 'openExternal', 'showItemInFolder', 'minimize', 'toggleMaximize', 'close', 'setTitleBarTheme', 'notify'],
   settings: ['get', 'update', 'setSecret', 'getKv', 'setKv'],
-  providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelEnabled', 'addModel', 'deleteModel'],
+  providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelEnabled', 'setModelCapabilities', 'addModel', 'deleteModel'],
   conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'usage', 'branches'],
   chat: ['send', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
   projects: ['list', 'add', 'update', 'remove'],

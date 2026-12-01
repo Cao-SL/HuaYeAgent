@@ -1,5 +1,5 @@
 import type { LocalizedText } from './localized';
-import type { ModelInfo, Protocol } from './models';
+import type { ModelCapabilityOverrides, ModelInfo, Protocol, ThinkingEffort } from './models';
 import type { PermissionMode, Verdict } from './permissions';
 import type { SandboxLevel } from './runtime';
 
@@ -19,9 +19,12 @@ export interface ProviderRecord {
   createdAt: number;
 }
 
+/** capabilities 为生效值（自动识别结果叠加 capabilityOverrides）。 */
 export interface ModelRecord extends ModelInfo {
   enabled: boolean;
   sort: number;
+  /** 用户手动修正过的能力；没有修正时不存在 */
+  capabilityOverrides?: ModelCapabilityOverrides;
 }
 
 export interface ProjectRecord {
@@ -126,6 +129,8 @@ export interface AppSettings {
   sendOnEnter: boolean;
   onboarded: boolean;
   thinkingEnabled: boolean;
+  /** 开启思考时的强度 */
+  thinkingEffort: ThinkingEffort;
   /** 网页搜索服务（M6） */
   searchProvider?: 'none' | 'tavily' | 'brave' | 'bing';
   searchApiKeySet?: boolean;
@@ -142,6 +147,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sendOnEnter: true,
   onboarded: false,
   thinkingEnabled: false,
+  thinkingEffort: 'medium',
   searchProvider: 'none',
   notifications: true,
 };

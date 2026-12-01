@@ -1,5 +1,5 @@
 import { useMemo, type ReactElement } from 'react';
-import { Check, ChevronDown, Eye, Sparkles, Wrench } from 'lucide-react';
+import { Brain, Check, ChevronDown, Eye, Sparkles, Wrench } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -12,6 +12,7 @@ import {
 } from '@huaye/ui';
 import type { ModelRecord, PermissionMode } from '@huaye/shared';
 import { MODES, modeMeta } from '../../lib/modes';
+import { THINKING_LEVELS, thinkingLevelMeta, type ThinkingLevel } from '../../lib/thinking';
 import { useApp } from '../../stores/app';
 import { useT } from '../../i18n';
 import { providerDisplayName } from '../settings/constants';
@@ -125,6 +126,37 @@ export function ModePicker({ value, onChange }: { value: PermissionMode; onChang
                 {m.id === value && <Check className="size-3.5 text-accent" strokeWidth={2} />}
               </span>
               <span className="block text-xs whitespace-normal text-tertiary">{t(m.description)}</span>
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** 思考档位：关 / 低 / 中 / 高。开启时触发器用强调色，一眼能看出本轮会深度思考。 */
+export function ThinkingPicker({ value, onChange }: { value: ThinkingLevel; onChange(level: ThinkingLevel): void }): ReactElement {
+  const t = useT();
+  const on = value !== 'off';
+  return (
+    <DropdownMenu>
+      <Tooltip content={t('thinking.hint')}>
+        <DropdownMenuTrigger className={cn(triggerClass, on && 'bg-accent-soft text-accent hover:bg-accent-soft hover:text-accent data-[state=open]:bg-accent-soft data-[state=open]:text-accent')}>
+          <Brain className="size-3.5 shrink-0" strokeWidth={1.75} />
+          <span>{on ? t('thinking.trigger', { level: t(thinkingLevelMeta(value).label) }) : t('composer.thinking')}</span>
+          <ChevronDown className={cn('size-3 shrink-0', on ? 'text-accent' : 'text-tertiary')} strokeWidth={2} />
+        </DropdownMenuTrigger>
+      </Tooltip>
+      <DropdownMenuContent align="start" className="w-[260px]">
+        <DropdownMenuLabel>{t('thinking.title')}</DropdownMenuLabel>
+        {THINKING_LEVELS.map((l) => (
+          <DropdownMenuItem key={l.id} onSelect={() => onChange(l.id)} className="items-start py-2">
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-2 font-medium">
+                {t(l.label)}
+                {l.id === value && <Check className="size-3.5 text-accent" strokeWidth={2} />}
+              </span>
+              <span className="block text-xs whitespace-normal text-tertiary">{t(l.description)}</span>
             </span>
           </DropdownMenuItem>
         ))}

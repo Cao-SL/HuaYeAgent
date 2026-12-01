@@ -4,7 +4,14 @@ import { relative, isAbsolute, join } from 'node:path';
 import { BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron';
 import { z } from 'zod';
 import { exportPptx, validateDeck, type ImageRef } from '@huaye/pptx';
-import { messageText, newId, type CanonicalMessage, type ConversationRecord, type PermissionMode } from '@huaye/shared';
+import {
+  messageText,
+  newId,
+  type CanonicalMessage,
+  type ConversationRecord,
+  type PermissionMode,
+  type ThinkingEffort,
+} from '@huaye/shared';
 import type { Store } from '@huaye/storage';
 import { API_SHAPE, type CheckpointInfo, type HuayeApi } from '../shared/api';
 import type { AgentService } from './agent-service';
@@ -44,6 +51,7 @@ export interface IpcDeps {
 const id = z.string().min(1).max(200);
 const relPath = z.string().max(4096);
 const modeSchema = z.enum(['plan', 'ask', 'auto', 'full']) satisfies z.ZodType<PermissionMode>;
+const thinkingEffortSchema = z.enum(['low', 'medium', 'high']) satisfies z.ZodType<ThinkingEffort>;
 const protocolSchema = z.enum(['openai', 'anthropic', 'gemini', 'mock']);
 const providerInput = z.object({
   id: id.optional(),
@@ -83,6 +91,7 @@ const settingsPatch = z
     sendOnEnter: z.boolean(),
     onboarded: z.boolean(),
     thinkingEnabled: z.boolean(),
+    thinkingEffort: thinkingEffortSchema,
     searchProvider: z.enum(['none', 'tavily', 'brave', 'bing']),
     searchApiKeySet: z.boolean(),
     notifications: z.boolean(),
@@ -149,6 +158,7 @@ const SCHEMAS: Schemas = {
     guessProtocol: t(z.string().max(10_000)),
     models: t(id.optional()),
     setModelEnabled: t(id, z.string().min(1), z.boolean()),
+    setModelCapabilities: t(id, z.string().min(1), z.object({ vision: z.boolean().optional(), thinking: z.boolean().optional() }).strict().nullable()),
     addModel: t(id, z.string().min(1).max(200)),
     deleteModel: t(id, z.string().min(1)),
   },
@@ -174,6 +184,7 @@ const SCHEMAS: Schemas = {
         model: z.string().optional(),
         mode: modeSchema.optional(),
         thinking: z.boolean().optional(),
+        thinkingEffort: thinkingEffortSchema.optional(),
       }),
     ),
     stop: t(id),
@@ -345,11 +356,18 @@ export function registerIpc(d: IpcDeps): void {
       testDraft: (input) => d.providers.testDraft(input),
       guessProtocol: async (key) => d.providers.guessProtocol(key),
       models: async (pid) => store.listModels(pid),
-      setModelEnabled: async (pid, mid, enabled) => {
-        const m = store.getModel(pid, mid);
-        if (m) store.upsertModel({ ...m, enabled });
+      // 只改 enabled 列：读出整条再 upsert 会把含手动修正的生效能力写回自动识别列
+      setModelEnabled: async (pid, mid, enabled) => store.setModelEnabled(pid, mid, enabled),
+      setModelCapabilities: async (pid, mid, overrides) => {
+        store.setModelCapabilityOverrides(pid, mid, overrides);
+        return store.getModel(pid, mid) ?? null;
       },
       addModel: async (pid, mid) => {
+        const existing = store.getModel(pid, mid);
+        if (existing) {
+          store.setModelEnabled(pid, mid, true);
+          return { ...existing, enabled: true };
+        }
         const info = d.providers.modelInfo(pid, mid);
         store.upsertModel({ ...info, id: mid, providerId: pid, enabled: true });
         return store.getModel(pid, mid)!;

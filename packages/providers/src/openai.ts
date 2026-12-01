@@ -22,6 +22,7 @@ import type {
   ProviderConfig,
   StopReason,
   StreamEvent,
+  ThinkingEffort,
   Usage,
 } from '@huaye/shared';
 import { ProviderException, providerError } from './errors';
@@ -54,11 +55,16 @@ export function isOpenAIReasoningModel(model: string): boolean {
 }
 
 /** 预算 → reasoning_effort。OpenAI 不接受 token 预算，只能分档近似。 */
-export function effortFromBudget(budget?: number): 'low' | 'medium' | 'high' {
+export function effortFromBudget(budget?: number): ThinkingEffort {
   if (budget === undefined) return 'medium';
   if (budget <= 2048) return 'low';
   if (budget <= 12_000) return 'medium';
   return 'high';
+}
+
+/** 显式档位优先；只给预算的旧调用按预算近似。 */
+export function reasoningEffort(thinking: { budgetTokens?: number; effort?: ThinkingEffort }): ThinkingEffort {
+  return thinking.effort ?? effortFromBudget(thinking.budgetTokens);
 }
 
 // ───────────────────────── Chat Completions 请求转换 ─────────────────────────
@@ -169,7 +175,7 @@ export function toChatRequest(req: ChatRequest): ChatCompletionCreateParamsStrea
   if (reasoning) {
     // 推理模型拒绝 max_tokens 与非默认 temperature
     if (req.maxTokens !== undefined) body.max_completion_tokens = req.maxTokens;
-    if (req.thinking?.enabled) body.reasoning_effort = effortFromBudget(req.thinking.budgetTokens);
+    if (req.thinking?.enabled) body.reasoning_effort = reasoningEffort(req.thinking);
   } else {
     // 第三方兼容服务普遍只认 max_tokens
     if (req.maxTokens !== undefined) body.max_tokens = req.maxTokens;
@@ -394,7 +400,7 @@ export function toResponsesRequest(req: ChatRequest): ResponseCreateParamsStream
   }
   if (req.maxTokens !== undefined) body.max_output_tokens = req.maxTokens;
   if (reasoning) {
-    if (req.thinking?.enabled) body.reasoning = { effort: effortFromBudget(req.thinking.budgetTokens), summary: 'auto' };
+    if (req.thinking?.enabled) body.reasoning = { effort: reasoningEffort(req.thinking), summary: 'auto' };
   } else if (req.temperature !== undefined) {
     body.temperature = req.temperature;
   }

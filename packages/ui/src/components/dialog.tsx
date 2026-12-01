@@ -59,7 +59,7 @@ export interface DialogContentProps extends Omit<ComponentPropsWithoutRef<typeof
  * 未传 title 时仍会渲染一个视觉隐藏的标题，满足读屏要求。
  */
 export const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(function DialogContent(
-  { title, description, footer, size = 'md', showClose = true, className, children, ...props },
+  { title, description, footer, size = 'md', showClose = true, className, children, onInteractOutside, ...props },
   ref,
 ) {
   const strings = useUiStrings();
@@ -79,6 +79,11 @@ export const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(func
           !/(^|\s)p-/.test(className ?? '') && 'p-6',
           className,
         )}
+        onInteractOutside={(e) => {
+          // 点 Toast（如「撤销」）不算点到外面：否则撤销按钮一按，对话框先关掉了
+          if (e.target instanceof Element && e.target.closest('[data-sonner-toaster]')) e.preventDefault();
+          onInteractOutside?.(e);
+        }}
         {...props}
       >
         {title || description ? (

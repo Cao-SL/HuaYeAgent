@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Badge } from '../components/badge';
+import { ToggleChip } from '../components/toggle-chip';
 import { Button } from '../components/button';
 import { CodeEditor } from '../components/code-editor';
 import { CommandPalette, type CommandActionGroup } from '../components/command-palette';
@@ -273,6 +274,24 @@ function StreamingDemo() {
       <div className="mx-auto w-full max-w-[760px]">
         <Markdown content={text} streaming={streaming} onLinkClick={(href) => toast(`打开外部链接：${href}`)} />
       </div>
+    </div>
+  );
+}
+
+function ToggleChipDemo() {
+  const [vision, setVision] = useState(true);
+  const [thinking, setThinking] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <ToggleChip pressed={vision} onPressedChange={setVision}>
+        识图
+      </ToggleChip>
+      <ToggleChip pressed={thinking} onPressedChange={setThinking} marked>
+        思考
+      </ToggleChip>
+      <ToggleChip pressed disabled>
+        禁用
+      </ToggleChip>
     </div>
   );
 }
@@ -674,6 +693,7 @@ export function ComponentGallery() {
                   </Badge>
                   <Badge tone="danger">失败</Badge>
                 </div>
+                <ToggleChipDemo />
                 <div className="flex items-center gap-4 text-secondary">
                   <Spinner size="xs" />
                   <Spinner size="sm" />
