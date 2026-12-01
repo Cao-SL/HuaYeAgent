@@ -58,7 +58,7 @@ test('对话：mock 模型流式回复', async () => {
 test('集成终端走真实 PTY：能执行命令并响应 resize', async () => {
   const r = await win.evaluate(async () => {
     const b = (
-      window as unknown as {
+      globalThis as unknown as {
         huayeBridge: {
           invoke: (ch: string, ...a: unknown[]) => Promise<unknown>;
           on: (ev: string, cb: (p: { id: string; data: string }) => void) => () => void;
@@ -100,7 +100,7 @@ test('集成终端走真实 PTY：能执行命令并响应 resize', async () => 
 
 test('更新服务在安装包中启用，无更新源时安全报错', async () => {
   const s = (await win.evaluate(() =>
-    (window as unknown as { huayeBridge: { invoke: (ch: string) => Promise<unknown> } }).huayeBridge.invoke(
+    (globalThis as unknown as { huayeBridge: { invoke: (ch: string) => Promise<unknown> } }).huayeBridge.invoke(
       'updates.status',
     ),
   )) as { state: string };
