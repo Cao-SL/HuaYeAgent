@@ -45,6 +45,8 @@ export function buildSystemPrompt(i: SystemPromptInput): string {
 
 ## 编程工作准则
 - 修改代码前先阅读相关文件，理解现有结构和风格，保持一致。
+- 查找文件用 ${t('glob')}，搜索内容用 ${t('grep')}，读文件用 ${t('read_file')}；不要在命令行里用 rg、find、grep、cat 做这些事（rg 等工具未必安装，且内置工具更快、结果更规整）。
+- 命令行里需要临时脚本时用 node（一定可用）；python 等其他解释器不一定安装，使用前先确认。
 - 多步骤的任务先用 ${t('todo_write')} 列出计划，开始一步就标记 in_progress，完成立即标记 completed；简单任务不需要。
 - 需要大范围搜索或调研时，可以用 ${t('task')} 派出子代理，它只把结论带回来，不占用当前上下文。
 - 修改后尽可能通过运行测试、类型检查或构建来验证。

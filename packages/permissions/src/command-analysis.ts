@@ -248,6 +248,14 @@ export function classifyCommand(rawArgv: string[]): CommandClass {
   if (name === 'tsc') return args.includes('--watch') || args.includes('-w') ? 'other' : 'safe';
   if (name === 'vitest') return args[0] === 'run' || args.includes('--run') ? 'safe' : 'other';
   if (name === 'jest' || name === 'pytest' || name === 'eslint' || name === 'prettier') return 'safe';
+  // 运行项目里的测试文件与 `npm test` 风险等价，auto 模式下不应每次打断用户；
+  // 任意脚本与 -e / -p（模型临场写的代码）仍需确认
+  if (name === 'node') {
+    if (args[0] === '--test' || args[0] === '--check' || args[0] === '-c') return 'safe';
+    const first = args[0];
+    const testFile = /^(\.\/)?([\w@-]+\/)*([\w.-]+\.(test|spec)\.(m?js|cjs|ts|mts)|(tests?|__tests__)\/[\w./-]+\.(m?js|cjs|ts|mts))$/;
+    if (first !== undefined && args.length === 1 && !first.includes('..') && testFile.test(first)) return 'safe';
+  }
   if (name === 'cargo') return ['build', 'test', 'check', 'clippy', 'fmt', 'doc', 'tree', 'metadata'].includes(args[0] ?? '') ? 'safe' : 'other';
   if (name === 'go') return ['build', 'test', 'vet', 'fmt', 'list', 'env', 'doc'].includes(args[0] ?? '') ? 'safe' : 'other';
   if ((name === 'python' || name === 'python3' || name === 'py') && args[0] === '-m' && ['pytest', 'unittest', 'mypy', 'ruff', 'black', 'flake8'].includes(args[1] ?? '')) return 'safe';

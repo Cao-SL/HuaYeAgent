@@ -4,7 +4,20 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 
 export default tseslint.config(
-  { ignores: ['**/out/**', '**/dist/**', '**/release/**', '**/coverage/**', '**/node_modules/**', '**/*.cjs'] },
+  {
+    ignores: [
+      '.claude/**',
+      '**/out/**',
+      '**/dist/**',
+      '**/release/**',
+      '**/coverage/**',
+      '**/node_modules/**',
+      '**/*.cjs',
+      // 评测 fixture 是给模型改的“待修复代码”，故意含有 bug 和未用变量
+      'evals/tasks/*/fixture/**',
+      'evals/results/**',
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

@@ -1,0 +1,8 @@
+{
+  "id": "rename-symbol",
+  "title": "全局重命名符号",
+  "prompt": "把函数 `getUsr` 重命名为 `getUser`，项目里所有定义、导入、调用和测试都要同步修改，改完后测试必须通过。只改这个函数名，不要改动其他标识符（例如 `getUsrCount` 这类名字相近的函数保持原样）。",
+  "timeoutSec": 300,
+  "maxSteps": 30,
+  "tags": ["refactor", "rename"]
+}

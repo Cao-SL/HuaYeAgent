@@ -1,0 +1,8 @@
+{
+  "id": "grep-find-bug",
+  "title": "根据报错信息定位并修复 bug",
+  "prompt": "用户反馈：运行 `node src/cli.js report --month 2024-08` 时报错 `ERR_MONTH_RANGE: month out of range (2024-08)`，但 8 月显然是合法月份。2024-03 之类的月份却正常。请定位根因并修复，不要只针对 8 月打补丁。",
+  "timeoutSec": 300,
+  "maxSteps": 30,
+  "tags": ["debug", "grep"]
+}

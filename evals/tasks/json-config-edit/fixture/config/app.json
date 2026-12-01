@@ -1,0 +1,37 @@
+{
+  "name": "atlas-dashboard",
+  "server": {
+    "host": "0.0.0.0",
+    "port": 8080,
+    "cors": {
+      "enabled": true,
+      "origins": [
+        "https://atlas.example.com"
+      ]
+    }
+  },
+  "features": {
+    "darkMode": false,
+    "betaReports": false,
+    "export": {
+      "csv": true,
+      "pdf": false
+    }
+  },
+  "i18n": {
+    "defaultLocale": "en",
+    "locales": [
+      "en",
+      "de",
+      "ja"
+    ]
+  },
+  "cache": {
+    "ttlSeconds": 300,
+    "maxEntries": 1000
+  },
+  "admin": {
+    "port": 8080,
+    "enabled": false
+  }
+}

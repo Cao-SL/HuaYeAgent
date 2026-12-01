@@ -1,0 +1,6 @@
+{
+  "name": "api-errors",
+  "version": "5.1.0",
+  "private": true,
+  "type": "module"
+}

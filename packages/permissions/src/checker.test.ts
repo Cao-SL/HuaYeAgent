@@ -52,8 +52,8 @@ describe('模式默认表（kind × mode 全矩阵）', () => {
 
 describe('只读 / 安全命令白名单', () => {
   const readonly = ['git status', 'git diff HEAD~1', 'git log --oneline -n 5', 'ls -la', 'dir', 'cat package.json', 'node --version', 'pnpm ls', 'git branch', 'rg TODO src', 'find . -name "*.ts"'];
-  const safeDev = ['npm test', 'pnpm test', 'npm run lint', 'pnpm typecheck', 'npx tsc --noEmit', 'vitest run', 'cargo test'];
-  const other = ['npm install', 'git push', 'git commit -m x', 'rm -rf dist', 'node script.js', 'python -c "print(1)"', 'git branch -D main', 'find . -delete', 'git -c core.pager=evil log', './run.sh', 'CI=1 npm test'];
+  const safeDev = ['npm test', 'pnpm test', 'npm run lint', 'pnpm typecheck', 'npx tsc --noEmit', 'vitest run', 'cargo test', 'node --test', 'node fib.test.js', 'node test/run.mjs'];
+  const other = ['npm install', 'git push', 'git commit -m x', 'rm -rf dist', 'node script.js', 'node ../x.test.js', 'node -e "1"', 'python -c "print(1)"', 'git branch -D main', 'find . -delete', 'git -c core.pager=evil log', './run.sh', 'CI=1 npm test'];
 
   it.each(readonly)('plan 允许只读命令：%s', (cmd) => {
     expect(checker.check(sh(cmd), ctx('plan')).verdict).toBe('allow');

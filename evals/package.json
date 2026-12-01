@@ -1,0 +1,19 @@
+{
+  "name": "@huaye/evals",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Harness 评测集与无头跑分脚本（调用真实 API，不进 CI）",
+  "dependencies": {
+    "@huaye/agent-core": "workspace:*",
+    "@huaye/permissions": "workspace:*",
+    "@huaye/providers": "workspace:*",
+    "@huaye/sandbox": "workspace:*",
+    "@huaye/shared": "workspace:*",
+    "@huaye/tools": "workspace:*",
+    "zod": "^4"
+  },
+  "devDependencies": {
+    "vite-node": "3.2.4"
+  }
+}

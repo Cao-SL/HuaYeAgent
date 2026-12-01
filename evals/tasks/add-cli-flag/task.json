@@ -1,0 +1,8 @@
+{
+  "id": "add-cli-flag",
+  "title": "给 CLI 增加 --json 参数",
+  "prompt": "Add a `--json` flag to the word-count CLI in src/cli.js. With `--json`, instead of the normal text output it must print exactly one line of JSON: an array with one object per input file, `{\"file\": <path as given>, \"lines\": n, \"words\": n, \"chars\": n}`. The flag may appear before or after the file names. Without the flag the output must stay exactly as it is today. Also mention the new flag in the `--help` text.",
+  "timeoutSec": 300,
+  "maxSteps": 25,
+  "tags": ["feature", "cli"]
+}

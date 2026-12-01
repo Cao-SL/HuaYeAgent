@@ -1,0 +1,8 @@
+{
+  "id": "implement-from-spec",
+  "title": "按规格实现函数",
+  "prompt": "Implement `parseDuration` in src/duration.js according to the specification in docs/duration-spec.md. Keep the existing export name and signature. Make sure the existing tests pass.",
+  "timeoutSec": 300,
+  "maxSteps": 25,
+  "tags": ["implement"]
+}
