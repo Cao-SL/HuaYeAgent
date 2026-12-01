@@ -5,7 +5,12 @@ import { zhCN } from './zh-CN';
 
 /** 每种复数形式里的 {占位符} 集合；翻译漏掉或拼错占位符会导致界面直接显示 {name} */
 function placeholders(text: string): string[] {
-  return text.split('|').map((form) => [...form.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(','));
+  return text.split('|').map((form) =>
+    [...form.matchAll(/\{(\w+)\}/g)]
+      .map((m) => m[1])
+      .sort()
+      .join(','),
+  );
 }
 
 function parity(a: Record<string, string>, b: Record<string, string>): void {

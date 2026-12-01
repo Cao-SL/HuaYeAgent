@@ -406,7 +406,8 @@ export const zhCN = {
   'common.refresh': '刷新',
   'perm.description': '控制 Agent 能读写哪些文件、执行哪些命令、访问哪些网站。',
   'perm.modes': '权限模式',
-  'perm.modes.footer': '无论哪种模式，删除系统目录、读取密钥文件等高危操作都会被安全黑名单拦截。可在输入框底栏随时切换模式。',
+  'perm.modes.footer':
+    '无论哪种模式，删除系统目录、读取密钥文件等高危操作都会被安全黑名单拦截。可在输入框底栏随时切换模式。',
   'perm.default': '默认',
   'perm.allow': '允许',
   'perm.deny': '拒绝',
@@ -422,7 +423,8 @@ export const zhCN = {
   'perm.example.github': 'GitHub 的子域名',
   'perm.example.mcp': '某个 MCP 服务的全部工具',
   'perm.rules': '自定义规则',
-  'perm.rules.footer': '拒绝规则始终优先；允许规则可免去审批（只读规划模式下仍不会修改文件）。审批时选择「总是允许」也会在这里生成规则。',
+  'perm.rules.footer':
+    '拒绝规则始终优先；允许规则可免去审批（只读规划模式下仍不会修改文件）。审批时选择「总是允许」也会在这里生成规则。',
   'perm.rules.loadFailed': '读取规则失败',
   'perm.rules.addFailed': '添加规则失败',
   'perm.rules.deleted': '已删除规则 {pattern}',
@@ -486,7 +488,8 @@ export const zhCN = {
   'media.description': '选择生成图片、视频时使用的模型，对话中输入 /image 即可调用。',
   'media.loadFailed': '读取可用模型失败：{error}',
   'media.models': '生成模型',
-  'media.models.footer': '可选项来自已配置的模型服务：OpenAI（gpt-image、DALL·E、Sora）与 Gemini（Imagen、Veo 等）。Anthropic 暂不提供图片或视频生成。',
+  'media.models.footer':
+    '可选项来自已配置的模型服务：OpenAI（gpt-image、DALL·E、Sora）与 Gemini（Imagen、Veo 等）。Anthropic 暂不提供图片或视频生成。',
   'media.image': '图片模型',
   'media.image.desc': '文生图、以图改图',
   'media.video': '视频模型',
@@ -496,11 +499,13 @@ export const zhCN = {
   'skills.description': '让 AI 按你的习惯做事：通用指示对所有对话生效，技能在任务匹配时按需加载。',
   'skills.instructions': '通用指示',
   'skills.instructions.label': '对所有对话生效',
-  'skills.instructions.hint': '例如：回答尽量简洁；代码注释用中文；提交信息遵循 Conventional Commits。离开输入框时自动保存。',
+  'skills.instructions.hint':
+    '例如：回答尽量简洁；代码注释用中文；提交信息遵循 Conventional Commits。离开输入框时自动保存。',
   'skills.instructions.placeholder': '写下希望 AI 始终遵守的偏好…',
   'skills.title': '技能',
   'skills.openDir': '打开技能目录',
-  'skills.footer': '每个技能是一个文件夹，内含 SKILL.md（开头可写 name 与 description）。项目内的 .huaye/skills 或 .claude/skills 会被自动识别，同名时项目技能优先。',
+  'skills.footer':
+    '每个技能是一个文件夹，内含 SKILL.md（开头可写 name 与 description）。项目内的 .huaye/skills 或 .claude/skills 会被自动识别，同名时项目技能优先。',
   'skills.empty': '还没有技能',
   'skills.empty.desc': '在技能目录里新建一个文件夹并放入 SKILL.md，回到这里点刷新即可。',
   'skills.personal': '个人',

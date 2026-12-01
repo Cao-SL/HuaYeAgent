@@ -52,7 +52,11 @@ export function translate(lang: Language, key: MessageKey, params?: MessageParam
 /**
  * 插值参数可以是 React 节点（如 <Kbd>），用于句中嵌入组件的文案；语序由各语言的模板决定。
  */
-export function translateRich(lang: Language, key: MessageKey, params: Readonly<Record<string, ReactNode>>): ReactNode {
+export function translateRich(
+  lang: Language,
+  key: MessageKey,
+  params: Readonly<Record<string, ReactNode>>,
+): ReactNode {
   const count = params.count;
   const raw = pickPlural(lang, lookup(lang, key), typeof count === 'number' ? { count } : undefined);
   const out: ReactNode[] = [];

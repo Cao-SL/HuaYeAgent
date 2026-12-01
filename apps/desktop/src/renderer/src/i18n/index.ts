@@ -19,7 +19,8 @@ export function useT(): Translator {
   return useMemo(() => {
     const fn = (key: MessageKey, params?: MessageParams) => translate(lang, key, params);
     return Object.assign(fn, {
-      rich: (key: MessageKey, params: Readonly<Record<string, ReactNode>>) => translateRich(lang, key, params),
+      rich: (key: MessageKey, params: Readonly<Record<string, ReactNode>>) =>
+        translateRich(lang, key, params),
       lang,
     });
   }, [lang]);

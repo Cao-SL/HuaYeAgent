@@ -72,7 +72,13 @@ export function getUiStrings(): UiStrings {
   return current;
 }
 
-export function UiStringsProvider({ strings, children }: { strings: Partial<UiStrings>; children: ReactNode }) {
+export function UiStringsProvider({
+  strings,
+  children,
+}: {
+  strings: Partial<UiStrings>;
+  children: ReactNode;
+}) {
   const value = useMemo(() => ({ ...DEFAULT_UI_STRINGS, ...strings }), [strings]);
   useEffect(() => {
     current = value;

@@ -60,8 +60,10 @@ const enUS: { readonly [K in MainMessageKey]: string } = {
   'error.conversationMissing': 'This chat no longer exists',
   'error.conversationBusy': 'This chat is still running — stop it or wait for it to finish',
   'error.emptyMessage': 'The message is empty',
-  'error.noModel': 'No model selected. Add a model provider in Settings, then pick a model below the composer.',
-  'error.providerMissing': 'The model provider no longer exists — it may have been deleted. Please choose another model',
+  'error.noModel':
+    'No model selected. Add a model provider in Settings, then pick a model below the composer.',
+  'error.providerMissing':
+    'The model provider no longer exists — it may have been deleted. Please choose another model',
   'error.providerDisabled': 'The model provider “{name}” is turned off',
   'error.providerNoKey': 'The model provider “{name}” has no API key yet',
   'error.projectMissing': 'The project no longer exists',
