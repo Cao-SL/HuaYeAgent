@@ -47,6 +47,17 @@ describe('mock 适配器', () => {
     expect(demoReply('hi')).toMatch(/^## Demo reply/);
   });
 
+  it('标题请求不走逐词延迟，直接给出短标题', async () => {
+    const slow = createProvider(config('mock', { apiKey: '' }));
+    const system = '为下面的对话生成一个简短标题：不超过 16 个汉字';
+    const t0 = Date.now();
+    const zh = textOf(await collect(slow.stream({ model: 'm', system, messages: [msg('user', '用户：你好\n\n助手：## 演示回复')] }, signal())));
+    expect(zh).toBe('演示回复');
+    expect(Date.now() - t0).toBeLessThan(500);
+    const en = textOf(await collect(slow.stream({ model: 'm', system, messages: [msg('user', '用户：hi\n\n助手：## Demo reply')] }, signal())));
+    expect(en).toBe('Demo reply');
+  });
+
   it('确定性：同样输入得到同样输出', async () => {
     const req = { model: 'mock-fast', messages: [msg('user', 'hello')] };
     expect(textOf(await collect(fast.stream(req, signal())))).toBe(textOf(await collect(fast.stream(req, signal()))));

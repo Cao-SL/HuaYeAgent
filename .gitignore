@@ -47,3 +47,4 @@ Thumbs.db
 .claude/worktrees/
 # Eval results (contain model transcripts)
 evals/results/
+.shots/

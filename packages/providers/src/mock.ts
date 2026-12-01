@@ -17,6 +17,9 @@ export function splitWords(text: string): string[] {
   return out;
 }
 
+/** agent-core generateTitle 的系统提示开头，用来识别标题请求 */
+const TITLE_PROMPT_PREFIX = '为下面的对话生成一个简短标题';
+
 const CJK_RE = /[぀-ヿ㐀-鿿가-힯豈-﫿]/;
 
 /**
@@ -157,6 +160,15 @@ export class MockProvider extends BaseProvider {
     }
 
     const question = lastUserText(req.messages);
+
+    // 标题请求不需要演示逐词流式：慢机器上逐词输出整段演示回复要好几秒，侧栏标题会迟迟不出现
+    if (req.system?.startsWith(TITLE_PROMPT_PREFIX)) {
+      const title = prefersEnglish(question) ? 'Demo reply' : '演示回复';
+      yield { type: 'text_delta', text: title };
+      yield { type: 'usage', usage: { inputTokens, outputTokens: approxTokens(title) } };
+      yield { type: 'done', stopReason: 'end' };
+      return;
+    }
     const tool = last?.role === 'user' ? TOOL_RE.exec(question) : null;
     if (tool?.[1]) {
       const rawArgs = (tool[2] ?? '').trim() || '{}';

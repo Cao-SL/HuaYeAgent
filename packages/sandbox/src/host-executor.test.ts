@@ -220,5 +220,6 @@ describe('HostRestrictedExecutor', () => {
     const r = await collect(e.run("Write-Output '中文输出'; exit 4", opts(), new AbortController().signal));
     expect(r.stdout.replace(/\r/g, '')).toBe('中文输出\n');
     expect(r.exit.code).toBe(4);
-  });
+    // CI 上 PowerShell 冷启动常超过默认的 5 秒
+  }, 30_000);
 });
