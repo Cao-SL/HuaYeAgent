@@ -202,11 +202,13 @@ export const AssistantMessage = memo(function AssistantMessage({
   message,
   tools,
   showActions,
+  continuation,
   onRegenerate,
 }: {
   message: CanonicalMessage;
   tools: ToolContextInfo;
   showActions: boolean;
+  continuation?: boolean;
   onRegenerate?: () => void;
 }): ReactElement {
   const text = messageText(message);
@@ -221,7 +223,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   const model = message.meta?.model;
 
   return (
-    <div className="group">
+    <div className={cn('group', continuation && '-mt-3')}>
       {thinking && <Thinking text={thinking} />}
       {message.content.map((b, i) => {
         if (b.type === 'text' && b.text.trim()) {
@@ -266,10 +268,18 @@ export const AssistantMessage = memo(function AssistantMessage({
   );
 });
 
-export function LiveAssistant({ live, tools }: { live: LiveMessage; tools: ToolContextInfo }): ReactElement {
+export function LiveAssistant({
+  live,
+  tools,
+  continuation,
+}: {
+  live: LiveMessage;
+  tools: ToolContextInfo;
+  continuation?: boolean;
+}): ReactElement {
   const streamingText = live.toolCalls.length === 0;
   return (
-    <div>
+    <div className={cn(continuation && '-mt-3')}>
       {live.thinking && <Thinking text={live.thinking} live={!live.text && live.toolCalls.length === 0} />}
       {live.text && (
         <div className={cn('selectable text-md text-primary', streamingText && 'stream-caret')}>

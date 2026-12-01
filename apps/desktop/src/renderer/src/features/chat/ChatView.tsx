@@ -210,7 +210,7 @@ function MessageList({
             <Skeleton className="h-4 w-3/5" />
           </div>
         )}
-        {visible.map((m) =>
+        {visible.map((m, i) =>
           m.role === 'user' ? (
             <UserMessage
               key={m.id}
@@ -225,7 +225,9 @@ function MessageList({
               key={m.id}
               message={m}
               tools={tools}
-              showActions={!busy || m.id !== lastAssistantId}
+              // 一轮里的多步（文本→工具→文本）视觉上是一条回复：步间收紧，操作栏只挂在最后一步
+              continuation={visible[i - 1]?.role === 'assistant'}
+              showActions={(!busy || m.id !== lastAssistantId) && visible[i + 1]?.role !== 'assistant'}
               onRegenerate={
                 !busy && m.id === lastAssistantId
                   ? () => void api.chat.regenerate(conversationId).catch((e: Error) => toast.error(e.message))
@@ -235,7 +237,7 @@ function MessageList({
           ),
         )}
         {run?.compacted && <div className="text-center text-xs text-tertiary">较早的对话已自动压缩为摘要，以节省上下文</div>}
-        {run?.live && <LiveAssistant live={run.live} tools={tools} />}
+        {run?.live && <LiveAssistant live={run.live} tools={tools} continuation={visible.at(-1)?.role === 'assistant'} />}
         {run?.approvals.map((a, i) => <ApprovalCard key={a.id} request={a} primary={i === 0} />)}
         {idle && <WorkingIndicator label={`正在思考… ${formatDuration(Date.now() - run.startedAt)}`} />}
       </div>

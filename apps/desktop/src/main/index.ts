@@ -280,8 +280,10 @@ async function bootstrap(): Promise<void> {
     terminal.killAll();
     void mcp.stopAll();
     for (const stop of watchers.values()) stop();
-    store.close();
   });
+  // 数据库必须等窗口全部关闭后再关：窗口 close 事件还要写入窗口尺寸。
+  // 在 before-quit 里关库会让那次写入抛错，主进程错误弹窗阻塞事件循环，应用永远退不出去
+  app.on('will-quit', () => store.close());
 }
 
 app.on('window-all-closed', () => {

@@ -48,7 +48,7 @@ export function createMainWindow(store: Store): BrowserWindow {
     ...(isWin ? { titleBarOverlay: overlayColors(dark), ...(material ? { backgroundMaterial: 'mica' as const } : {}) } : {}),
     ...(isMac ? { vibrancy: 'sidebar' as const, trafficLightPosition: { x: 16, y: 15 } } : {}),
     ...(!isWin && !isMac ? { titleBarOverlay: overlayColors(dark) } : {}),
-    icon: join(__dirname, '../../resources/icon.png'),
+    icon: app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(__dirname, '../../resources/icon.png'),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

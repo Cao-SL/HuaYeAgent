@@ -5,6 +5,29 @@
 
 ---
 
+## 2026-12-01 · 真实模型联调、退出卡死修复、E2E 与打包
+
+- **真实端点联调**：用户提供的 OpenAI/Anthropic 兼容中转（地址与 key 只放在被忽略的 `.env`，模板见 `.env.example`）。`pnpm test:live` 7 项全绿（OpenAI/Anthropic 的流式文本和工具调用，外加 gpt-image-1 生图）。
+  - 坑：开发机外壳残留的 `ANTHROPIC_BASE_URL` 会覆盖 `.env`，导致 401。`vitest.live.config.ts` 改为直接解析 `.env` 并优先使用。
+- **在应用里实测两个协议**（亮/暗截图已检查）：在项目中让 Agent 读文件、改 `fib.js`、用 node 验证、写测试并运行，全部跑通；KaTeX 和表格渲染正常。
+- **修复 1，退出卡死（严重）**：`before-quit` 里先关了数据库，随后窗口 close 事件还要写窗口尺寸。写入抛错后，主进程错误弹窗阻塞事件循环，应用永远退不出去，在 Playwright 之外也能复现。现改为在 `will-quit` 关库，`Store.close()` 改为幂等。
+- **修复 2，追问失败**：自动标题在运行生命周期内 await，回复结束后的几秒里追问会报「当前会话正在运行」。现改为后台生成，生成期间如被手动改名则不覆盖。
+- **体验**：
+  - 同一轮的多步（文本→工具→文本）收紧间距，操作栏只挂在最后一步；
+  - 侧栏「还没有对话」在项目下已有对话时不再出现；
+  - 设置对话框的无障碍名称从「对话框」改为「设置」。
+- **E2E**：`e2e/app.spec.ts` 5 个用例（富文本、拒绝审批+反馈、PPT 预览、图片视频、命令面板/设置）全部通过，用时 17 秒（此前因退出卡死要 3 分多钟且失败）。
+- **打包与 CI**：
+  - main/preload 打包全部依赖，安装包内不再带 node_modules；
+  - 新增 `electron-builder.yml`（mac dmg/zip 双架构、win NSIS x64/arm64）；
+  - 新增 `.github/workflows/ci.yml`（Windows + macOS 跑 verify 和 E2E）。
+- **ROADMAP**：已实现的任务改为 `REVIEW`。仍为 DOING / TODO 的：
+  - M1-12：缺回复分支切换；
+  - M2-03 / M2-08：与 ADR 0002 有差距，即先读后改护栏，以及 system 中的日期和模式；
+  - M6-04：缺自动更新；
+  - M2-10~12、M3-10、M6-03/05/06/08：未开始。
+- 下一步：按 ADR 0002 补 M2-03 / M2-08；然后 M2-10 HarnessProfile、M2-11 TodoWrite。
+
 ## 2026-12-01 · ADR 0002 自研 Agent Harness
 
 - 讨论一方 Agent（Claude Code / Codex）体验更好的原因，结论：harness 设计占大头，其他模型接入它们同样好用。

@@ -420,8 +420,12 @@ export class AgentService {
     if (fresh && isFirstExchange && fresh.title === '新对话') {
       const userText = messageText(history[history.length - 1]!);
       const assistantText = result.messages.filter((m) => m.role === 'assistant').map(messageText).join('\n');
-      const title = await generateTitle({ provider, model: settings.titleModel || model, userText, assistantText });
-      this.d.conversationUpdated(store.updateConversation(conv.id, { title }));
+      // 不 await：标题要再走一次模型请求（慢模型可达数秒），放在运行生命周期内会让会话一直处于"运行中"，用户无法立刻追问
+      void generateTitle({ provider, model: settings.titleModel || model, userText, assistantText }).then((title) => {
+        // 生成期间用户可能已手动改名
+        if (store.getConversation(conv.id)?.title !== '新对话') return;
+        this.d.conversationUpdated(store.updateConversation(conv.id, { title }));
+      });
     } else if (fresh) {
       this.d.conversationUpdated(fresh);
     }

@@ -85,7 +85,8 @@ export const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(func
             {description ? <DialogDescription>{description}</DialogDescription> : null}
           </div>
         ) : (
-          <DialogPrimitive.Title className="sr-only">对话框</DialogPrimitive.Title>
+          // Radix 用 aria-labelledby 指向标题，会盖过调用方的 aria-label，所以把它作为隐藏标题的文本
+          <DialogPrimitive.Title className="sr-only">{props['aria-label'] ?? '对话框'}</DialogPrimitive.Title>
         )}
         {children ? <div className={cn('min-h-0 overflow-y-auto', (title || description) && 'mt-4')}>{children}</div> : null}
         {footer ? <DialogFooter>{footer}</DialogFooter> : null}

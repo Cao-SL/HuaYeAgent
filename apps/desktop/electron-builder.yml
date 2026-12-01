@@ -1,0 +1,56 @@
+# 主进程 / preload / 渲染进程的全部依赖都已由 electron-vite 打包进 out/，安装包不再携带 node_modules
+appId: com.huaye.agent
+productName: HuaYe Agent
+copyright: Copyright © 2026 HuaYe
+directories:
+  buildResources: resources
+  output: release/${version}
+files:
+  - out/**/*
+  - package.json
+  - '!**/*.map'
+extraResources:
+  - from: resources/icon.png
+    to: icon.png
+asar: true
+npmRebuild: false
+# node-pty 为可选依赖：存在时终端使用真实 PTY，否则退回管道模式
+includeSubNodeModules: false
+
+mac:
+  category: public.app-category.developer-tools
+  icon: resources/icon.png
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  hardenedRuntime: true
+  darkModeSupport: true
+  extendInfo:
+    NSDocumentsFolderUsageDescription: HuaYe Agent 需要访问你打开的项目文件夹
+    NSDesktopFolderUsageDescription: HuaYe Agent 需要访问你打开的项目文件夹
+    NSDownloadsFolderUsageDescription: HuaYe Agent 需要访问你打开的项目文件夹
+dmg:
+  title: ${productName} ${version}
+  window:
+    width: 540
+    height: 380
+
+win:
+  icon: resources/icon.png
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+  artifactName: ${productName}-${version}-${arch}-setup.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: HuaYe Agent
+
+linux:
+  icon: resources/icon.png
+  category: Development
+  target: [AppImage]

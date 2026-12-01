@@ -269,7 +269,7 @@ function modeDefault(e: EvalContext, action: ActionDescriptor): Decision {
         const hits = hosts.map((h) => rules.find((r) => matchHostPattern(r.parsed.pattern, h)));
         if (hits.every(Boolean)) return decide('allow', `命中允许规则 ${hits[0]!.rule.pattern}`, hits[0]!.rule.id);
       }
-      return decide('ask', `${label}：访问网络${hosts.length ? `（${hosts.join('、')}）` : ''}需要确认`);
+      return decide('ask', `${label}：访问网络${hosts.some(Boolean) ? `（${hosts.filter(Boolean).join('、')}）` : ''}需要确认`);
     }
     case 'generate':
       if (m === 'plan' || m === 'ask') return decide('ask', `${label}：生成内容需要确认`);

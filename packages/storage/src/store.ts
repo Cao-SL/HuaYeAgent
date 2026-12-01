@@ -49,7 +49,12 @@ export class Store {
     this.db = openDatabase(file);
   }
 
+  private closed = false;
+
   close(): void {
+    // 幂等：退出流程里可能被多处调用（不依赖 DatabaseSync.isOpen，旧版 Node 没有）
+    if (this.closed) return;
+    this.closed = true;
     this.db.close();
   }
 

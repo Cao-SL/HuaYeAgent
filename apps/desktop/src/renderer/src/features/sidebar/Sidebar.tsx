@@ -335,7 +335,8 @@ export function Sidebar(): ReactElement {
           </div>
         ))}
         {q && filtered.length === 0 && <div className="px-2.5 py-6 text-center text-sm text-tertiary">没有匹配的对话</div>}
-        {!q && conversations.filter((c) => !c.projectId).length === 0 && (
+        {/* 项目下已有对话时不算空：提示语会让人以为对话丢了 */}
+        {!q && conversations.length === 0 && (
           <div className="px-2.5 py-4 text-xs leading-relaxed text-tertiary">还没有对话。在右侧输入框中开始第一段对话吧。</div>
         )}
         <div className="h-3" />
