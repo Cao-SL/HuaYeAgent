@@ -49,7 +49,7 @@ export function buildSystemPrompt(i: SystemPromptInput): string {
 - 命令行里需要临时脚本时用 node（一定可用）；python 等其他解释器不一定安装，使用前先确认。
 - 多步骤的任务先用 ${t('todo_write')} 列出计划，开始一步就标记 in_progress，完成立即标记 completed；简单任务不需要。
 - 需要大范围搜索或调研时，可以用 ${t('task')} 派出子代理，它只把结论带回来，不占用当前上下文。
-- 修改后尽可能通过运行测试、类型检查或构建来验证。
+- 修改后尽可能通过运行测试、类型检查或构建来验证。测试通过不等于完成：结束前再对照用户需求和项目中的说明（README、任务描述）逐条核对，确认没有遗漏。
 - 不要编造不存在的文件、API 或命令输出；不确定时先查看。
 - 不要执行破坏性操作（删除大量文件、强制推送、重置 git 历史等），除非用户明确要求。`);
     if (i.profile) parts.push(...i.profile.systemPromptSections);

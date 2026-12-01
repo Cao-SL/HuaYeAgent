@@ -339,6 +339,13 @@ async function runToolCall<S>(
   }
 }
 
+/** 空回复 / 截断后最多催促几次，避免模型持续空转耗尽步数 */
+const MAX_EMPTY_RETRIES = 2;
+const NUDGE_EMPTY =
+  '<system-reminder>你的上一条回复没有任何正文或工具调用。请直接继续完成任务：需要操作就调用工具，已经完成就简要说明结果。</system-reminder>';
+const NUDGE_TRUNCATED =
+  '<system-reminder>你的上一条回复因长度上限被截断了。请从中断处继续；如果是在写大段内容，改用工具分多次小步写入。</system-reminder>';
+
 /**
  * Agent 主循环：请求模型 → 执行工具 → 回填结果 → 再请求，直到模型不再调用工具。
  * 不抛异常，所有结局都体现在返回值与 run_end 事件中。
@@ -350,6 +357,8 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
   const produced: CanonicalMessage[] = [];
   // 当前这批工具调用已完成的结果（取消时用于补齐历史）
   let results: ToolResultBlock[] = [];
+  let nudge: CanonicalMessage | null = null;
+  let retries = 0;
   deps.emit({ type: 'run_start', runId, conversationId: params.conversationId });
 
   const finish = (reason: AgentRunResult['reason'], error?: string): AgentRunResult => {
@@ -362,6 +371,8 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
       if (params.signal.aborted) return finish('cancelled');
 
       let history = [...params.history, ...produced];
+      // 催促只对这一次请求生效，不进入会话记录：用户看不到，也不会污染之后的上下文
+      if (nudge) history.push(nudge);
       if (params.prepareHistory) history = await params.prepareHistory(history, params.signal);
       if (deps.resolveMedia) history = await deps.resolveMedia(history);
 
@@ -377,7 +388,25 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
       if (stopReason === 'error') return finish('error', error);
 
       const calls = message.content.filter((b): b is ToolCallBlock => b.type === 'tool_call');
-      if (!calls.length) return finish('done');
+      nudge = null;
+      if (!calls.length) {
+        // 只有思考、或被 max_tokens 截断的回复不是「做完了」：评测中这是最常见的半途而废原因
+        const hasText = message.content.some((b) => b.type === 'text' && b.text.trim().length > 0);
+        const truncated = stopReason === 'max_tokens';
+        if (hasText && !truncated) return finish('done');
+        if (retries >= MAX_EMPTY_RETRIES) {
+          if (hasText) return finish('done');
+          return finish('error', '模型连续没有给出任何回复或操作，已停止。可以换个说法重试，或发送「继续」。');
+        }
+        retries++;
+        nudge = {
+          id: newId('msg'),
+          role: 'user',
+          createdAt: Date.now(),
+          content: [{ type: 'text', text: truncated ? NUDGE_TRUNCATED : NUDGE_EMPTY }],
+        };
+        continue;
+      }
 
       results = [];
       const allReadOnly = calls.every((c) => deps.tools.get(c.name)?.readOnly);

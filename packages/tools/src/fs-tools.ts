@@ -224,14 +224,14 @@ export const listDirTool = defineTool<{ path?: string }, ToolServices>({
   describe: (i, ctx) => ({
     tool: 'list_dir',
     kind: 'read',
-    ...summaryOf('action.listDir', { path: i.path ?? '.' }),
-    paths: [ctx.resolvePath(i.path ?? '.')],
+    ...summaryOf('action.listDir', { path: i.path || '.' }),
+    paths: [ctx.resolvePath(i.path || '.')],
   }),
   async execute(i, ctx) {
-    const st = await ctx.fs.stat(i.path ?? '.');
+    const st = await ctx.fs.stat(i.path || '.');
     if (!st) return textResult(`目录不存在：${i.path}`, true);
     if (st.type === 'file') return textResult(`${i.path} 是文件，不是目录。查看内容请用 read_file。`, true);
-    const entries = await ctx.fs.list(i.path ?? '.');
+    const entries = await ctx.fs.list(i.path || '.');
     if (!entries.length) return textResult('（空目录）');
     const sorted = [...entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
     return textResult(sorted.map((e) => (e.type === 'dir' ? `${e.name}/` : e.name)).join('\n'));

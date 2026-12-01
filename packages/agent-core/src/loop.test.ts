@@ -233,6 +233,44 @@ describe('runAgent', () => {
     expect(p.requests).toHaveLength(3);
   });
 
+  it('nudges once when the reply is thinking-only, without saving the nudge', async () => {
+    const p = fakeProvider((_r, n) =>
+      n === 0
+        ? [{ type: 'thinking_delta', text: '想一想' }, { type: 'done', stopReason: 'end' }]
+        : [{ type: 'text_delta', text: '完成' }, { type: 'done', stopReason: 'end' }],
+    );
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], signal: new AbortController().signal });
+    expect(r.reason).toBe('done');
+    expect(p.requests).toHaveLength(2);
+    const last = p.requests[1]!.messages.at(-1)!;
+    expect(last.role).toBe('user');
+    expect(JSON.stringify(last.content)).toContain('system-reminder');
+    // 催促不进入会话记录
+    expect(r.messages.every((m) => m.role === 'assistant')).toBe(true);
+  });
+
+  it('continues after a max_tokens truncation', async () => {
+    const p = fakeProvider((_r, n) =>
+      n === 0
+        ? [{ type: 'text_delta', text: '写到一半' }, { type: 'done', stopReason: 'max_tokens' }]
+        : [{ type: 'text_delta', text: '写完了' }, { type: 'done', stopReason: 'end' }],
+    );
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], signal: new AbortController().signal });
+    expect(r.reason).toBe('done');
+    expect(p.requests).toHaveLength(2);
+    expect(JSON.stringify(p.requests[1]!.messages.at(-1)!.content)).toContain('截断');
+  });
+
+  it('gives up with an error after repeated empty replies', async () => {
+    const p = fakeProvider(() => [{ type: 'done', stopReason: 'end' }]);
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], signal: new AbortController().signal });
+    expect(r.reason).toBe('error');
+    expect(p.requests).toHaveLength(3);
+  });
+
   it('keeps thinking signature and tool call signature', async () => {
     const p = fakeProvider((_r, n) =>
       n === 0

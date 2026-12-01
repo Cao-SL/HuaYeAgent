@@ -18,7 +18,7 @@ export const shellTool = defineTool<{ command: string; timeout_ms?: number; desc
   name: 'shell',
   title: '执行命令',
   description:
-    '在项目目录中执行 shell 命令并返回输出（stdout 与 stderr 合并）与退出码。适合运行构建、测试、git、包管理器等。不要执行需要交互输入的命令；长时间运行的服务（如 dev server）不要用此工具启动。',
+    '在项目目录中执行 shell 命令并返回输出（stdout 与 stderr 合并）与退出码。适合运行构建、测试、git、包管理器等。不要执行需要交互输入的命令；长时间运行的服务（如 dev server）不要用此工具启动。临时文件写在项目目录内并在用完后删除，不要用 /tmp：Windows 上 Git Bash 的 /tmp 与 Node 等程序看到的路径并不相同。',
   inputSchema: z.object({
     command: z.string().describe('要执行的命令'),
     timeout_ms: z.number().int().min(1000).max(600_000).optional().describe('超时毫秒数，默认 120000'),
