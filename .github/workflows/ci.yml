@@ -27,6 +27,8 @@ jobs:
       # 打一个不压缩的目录包并跑安装包冒烟测试：asar、node-pty 解包与可执行位、isPackaged 分支只有这里能覆盖。
       # macOS 上没有证书时用 ad-hoc 签名（identity=-），Apple Silicon 才能启动未签名的应用
       - name: Package (dir)
+        # Windows 默认 pwsh 会把未加引号的 -c.mac.identity=- 拆成两个参数
+        shell: bash
         run: |
           pnpm -F @huaye/desktop exec electron-vite build
           pnpm -F @huaye/desktop exec electron-builder --config electron-builder.yml --dir --publish never -c.mac.identity=-
