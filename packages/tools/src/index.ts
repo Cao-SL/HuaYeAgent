@@ -10,6 +10,7 @@ export * from './fs-tools';
 export * from './exec-tools';
 export * from './media-tools';
 export * from './deck-tools';
+export * from './apply-patch';
 
 export interface BuiltinToolOptions {
   /** 有项目时才提供文件与命令工具 */
