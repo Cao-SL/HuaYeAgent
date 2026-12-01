@@ -20,7 +20,9 @@
     "test:live": "vitest run --config vitest.live.config.ts",
     "eval": "vite-node evals/run.ts --",
     "verify": "pnpm typecheck && pnpm lint && pnpm test",
-    "prepare": "husky"
+    "prepare": "husky",
+    "test:packaged": "node scripts/test-packaged.mjs",
+    "dist:dir": "pnpm -F @huaye/desktop dist:dir"
   },
   "devDependencies": {
     "@commitlint/cli": "^19",

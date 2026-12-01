@@ -20,6 +20,7 @@ import { UpdateService } from './updater';
 import { WebService } from './web-service';
 import { createMainWindow } from './window';
 import { initMainI18n, mt } from './i18n';
+import { mergeLoginEnv, readLoginShellEnv } from './login-env';
 
 // 允许测试 / 便携模式指定数据目录，避免污染真实用户数据
 if (process.env.HUAYE_DATA_DIR) app.setPath('userData', process.env.HUAYE_DATA_DIR);
@@ -138,6 +139,11 @@ function parseRange(header: string | null, size: number): { start: number; end: 
 }
 
 async function bootstrap(): Promise<void> {
+  if (process.platform !== 'win32') {
+    // 必须在启动 MCP 服务、终端、Agent 之前补齐 PATH；上限 3 秒，rc 文件很慢时宁可用原环境也不卡住启动
+    const login = await readLoginShellEnv({ platform: process.platform, env: process.env, execPath: process.execPath, timeoutMs: 3000 });
+    if (login) Object.assign(process.env, mergeLoginEnv(process.env, login));
+  }
   const dataDir = app.getPath('userData');
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(join(dataDir, 'workspace'), { recursive: true });

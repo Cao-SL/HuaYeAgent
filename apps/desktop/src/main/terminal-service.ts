@@ -1,5 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { accessSync, chmodSync, constants, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { newId } from '@huaye/shared';
 
 interface PtyLike {
@@ -14,6 +16,36 @@ interface NodePtyModule {
     args: string[],
     opts: { name: string; cols: number; rows: number; cwd: string; env: NodeJS.ProcessEnv },
   ): PtyLike & { onData(cb: (d: string) => void): void; onExit(cb: (e: { exitCode: number }) => void): void };
+}
+
+/**
+ * spawn-helper 缺少可执行位时 node-pty 报 posix_spawnp failed。打包时 afterPack 已修正，
+ * 这里兜底开发环境（例如从 Windows 拷来的 node_modules）；asar 内的文件实际位于 app.asar.unpacked。
+ */
+export function ensureSpawnHelperExecutable(
+  entry: string,
+  platform: string = process.platform,
+  arch: string = process.arch,
+): string[] {
+  const root = join(dirname(entry), '..').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
+  const fixed: string[] = [];
+  for (const p of [
+    join(root, 'prebuilds', `${platform}-${arch}`, 'spawn-helper'),
+    join(root, 'build', 'Release', 'spawn-helper'),
+  ]) {
+    try {
+      if (!existsSync(p)) continue;
+      try {
+        accessSync(p, constants.X_OK);
+      } catch {
+        chmodSync(p, 0o755);
+        fixed.push(p);
+      }
+    } catch {
+      // 只读位置（例如签名后的系统目录）改不了就算了，让 node-pty 自己报错
+    }
+  }
+  return fixed;
 }
 
 /**
@@ -34,6 +66,7 @@ export class TerminalService {
     try {
       const req = createRequire(__filename);
       this.pty = req('node-pty') as NodePtyModule;
+      if (process.platform !== 'win32') ensureSpawnHelperExecutable(req.resolve('node-pty'));
     } catch (e) {
       // 打包后 node-pty 缺失或 ABI 不匹配只会静默退化，留一行日志便于排查
       console.warn('[terminal] node-pty 加载失败，使用管道模式：', e instanceof Error ? e.message : e);
@@ -46,6 +79,8 @@ export class TerminalService {
     if (process.platform === 'win32') {
       return { file: 'powershell.exe', args: ['-NoLogo'] };
     }
+    // macOS 的终端应用惯例是登录 shell（读 .zprofile，Homebrew 的 PATH 就写在那里）；默认 shell 自 Catalina 起是 zsh
+    if (process.platform === 'darwin') return { file: process.env.SHELL || '/bin/zsh', args: ['-l'] };
     return { file: process.env.SHELL || '/bin/bash', args: ['-i'] };
   }
 
@@ -66,11 +101,15 @@ export class TerminalService {
     }
 
     // 管道模式：没有回显，由这里补上，让体验接近终端
-    const child: ChildProcessWithoutNullStreams = spawn(file, process.platform === 'win32' ? ['-NoLogo', '-NoExit', '-Command', '-'] : args, {
-      cwd,
-      env,
-      windowsHide: true,
-    });
+    const child: ChildProcessWithoutNullStreams = spawn(
+      file,
+      process.platform === 'win32' ? ['-NoLogo', '-NoExit', '-Command', '-'] : args,
+      {
+        cwd,
+        env,
+        windowsHide: true,
+      },
+    );
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (d: string) => this.onData(id, d.replace(/\r?\n/g, '\r\n')));

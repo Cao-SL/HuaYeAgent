@@ -1,0 +1,78 @@
+name: Release
+
+# 推送 v* 标签时在 macOS 与 Windows 上打正式安装包，草稿发布到 GitHub Releases（人工检查后再公开）。
+# 签名与公证所需的机密都是可选的：缺少时仍会出包，只是未签名（mac 用 ad-hoc 签名），详见 docs/RELEASE.md。
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm verify
+      - run: pnpm -F @huaye/desktop exec electron-vite build
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        env:
+          # Developer ID Application 证书（.p12 的 base64）与密码；为空时 electron-builder 不会签名
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          # 三项齐全时 electron-builder 在签名后自动提交公证并装订票据
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          UPDATE_URL: ${{ vars.HUAYE_UPDATE_URL }}
+        run: |
+          args="--config electron-builder.yml --mac --publish never"
+          if [ -z "$CSC_LINK" ]; then
+            echo "::warning::未配置 MAC_CSC_LINK，产出 ad-hoc 签名的内测包（不能公证，用户需右键打开）"
+            unset CSC_LINK CSC_KEY_PASSWORD
+            args="$args -c.mac.identity=-"
+          fi
+          if [ -n "$UPDATE_URL" ]; then args="$args -c.publish.url=$UPDATE_URL/\${os}/\${arch}"; fi
+          cd apps/desktop && pnpm exec electron-builder $args
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          # 代码签名证书可选；未签名的安装包首次运行会被 SmartScreen 提示
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          UPDATE_URL: ${{ vars.HUAYE_UPDATE_URL }}
+        run: |
+          [ -z "$WIN_CSC_LINK" ] && unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
+          args="--config electron-builder.yml --win --publish never"
+          if [ -n "$UPDATE_URL" ]; then args="$args -c.publish.url=$UPDATE_URL/\${os}/\${arch}"; fi
+          cd apps/desktop && pnpm exec electron-builder $args
+
+      # 正式包也跑一遍安装包冒烟测试（--mac/--win 同时产出了 *-unpacked / .app 目录）
+      - run: pnpm test:packaged
+
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          draft: true
+          files: |
+            apps/desktop/release/*/*.dmg
+            apps/desktop/release/*/*.zip
+            apps/desktop/release/*/*.exe
+            apps/desktop/release/*/*.blockmap
+            apps/desktop/release/*/latest*.yml

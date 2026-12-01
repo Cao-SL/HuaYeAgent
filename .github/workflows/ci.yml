@@ -24,6 +24,13 @@ jobs:
       - run: pnpm verify
       # E2E 用 mock 模型与临时数据目录，不访问网络
       - run: pnpm test:e2e
+      # 打一个不压缩的目录包并跑安装包冒烟测试：asar、node-pty 解包与可执行位、isPackaged 分支只有这里能覆盖。
+      # macOS 上没有证书时用 ad-hoc 签名（identity=-），Apple Silicon 才能启动未签名的应用
+      - name: Package (dir)
+        run: |
+          pnpm -F @huaye/desktop exec electron-vite build
+          pnpm -F @huaye/desktop exec electron-builder --config electron-builder.yml --dir --publish never -c.mac.identity=-
+      - run: pnpm test:packaged
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
