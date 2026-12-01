@@ -1,0 +1,262 @@
+# HuaYe Agent 架构设计
+
+> 状态：v0.1 · 2026-12-01 · 技术选型理由见 [adr/0001-tech-stack.md](adr/0001-tech-stack.md)
+
+## 1. 总览
+
+```
+┌──────────────────────────── Electron App ─────────────────────────────┐
+│                                                                        │
+│  Renderer（React UI，无 Node 权限）                                     │
+│   ├─ 对话视图（富文本 / 媒体 / 审批卡片）  ├─ 项目 & 文件树 & 编辑器      │
+│   ├─ PPT 预览                            └─ 设置中心                   │
+│              │  typed IPC（preload 暴露，zod 校验）                      │
+│  ────────────┼───────────────────────────────────────────────────────  │
+│  Main（Node）│                                                          │
+│   ├─ AppServices：会话 / 项目 / 设置 / 密钥（safeStorage）/ 媒体库       │
+│   ├─ AgentRuntime ── agent-core（循环、上下文、事件流）                  │
+│   │        ├─ providers（OpenAI / Anthropic / Gemini 适配器）           │
+│   │        ├─ tools（fs / shell / web / media / pptx / mcp）            │
+│   │        ├─ permissions（模式 + 规则 + 审批 + 审计）                  │
+│   │        └─ sandbox（host-restricted / docker）                      │
+│   └─ Storage：SQLite（drizzle）+ 数据目录（媒体、检查点、日志）           │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+**原则**
+
+1. **核心与 UI 解耦**：`packages/*` 不依赖 Electron，可在纯 Node / Vitest 中运行与测试。Electron 只是宿主。
+2. **统一内部消息格式**：三家协议只在 provider 适配层出现，其余代码只认 `CanonicalMessage`。
+3. **一切副作用经过权限引擎**：工具不直接碰文件系统/进程，必须通过 `ToolContext` 提供的受控能力。
+4. **事件驱动**：Agent 运行产生事件流（`AgentEvent`），UI、落库、审计都是订阅者。
+5. **单一数据源渲染 PPT**：Deck JSON → HTML 预览 与 Deck JSON → PPTX 导出，共用同一份布局计算。
+
+## 2. 仓库结构（pnpm monorepo）
+
+```
+HuaYeAgent/
+├─ apps/
+│  └─ desktop/                 Electron 应用（electron-vite）
+│     ├─ src/main/             主进程：服务装配、IPC handler、窗口
+│     ├─ src/preload/          contextBridge 暴露 typed API
+│     └─ src/renderer/         React UI
+├─ packages/
+│  ├─ shared/                  通用类型、zod schema、IPC 契约、工具函数
+│  ├─ providers/               LLM 协议适配：openai / anthropic / gemini
+│  ├─ agent-core/              Agent 循环、工具注册表、上下文压缩、事件
+│  ├─ permissions/             权限模式、规则匹配、审批队列、审计
+│  ├─ sandbox/                 命令执行沙箱：host-restricted / docker
+│  ├─ tools/                   内置工具实现（fs、shell、web、media、pptx）
+│  ├─ media/                   图片/视频生成服务商适配、异步任务轮询
+│  ├─ pptx/                    Deck DSL、布局引擎、HTML 渲染、PPTX 导出
+│  ├─ storage/                 SQLite schema（drizzle）、仓储层、迁移
+│  └─ ui/                      共享 React 组件（Markdown 渲染器、Slide 预览等）
+├─ docs/                       PRD / 架构 / 路线图 / ADR / 任务卡
+└─ e2e/                        Playwright（Electron）端到端测试
+```
+
+包依赖方向（只允许自上而下）：
+
+```
+apps/desktop
+   ├─ ui ─────────────────────────────┐
+   ├─ agent-core ─┬─ providers        │
+   │              ├─ tools ─┬─ sandbox├─→ shared
+   │              │         ├─ media  │
+   │              │         └─ pptx   │
+   │              └─ permissions      │
+   └─ storage ────────────────────────┘
+```
+
+`packages/*` 之间禁止循环依赖；`shared` 不依赖任何内部包。由 ESLint（`import/no-cycle` + 自定义边界规则）在 CI 中强制。
+
+## 3. 核心抽象
+
+### 3.1 统一消息格式（packages/shared）
+
+```ts
+type ContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; source: MediaSource; mimeType: string }
+  | { type: 'file'; source: MediaSource; mimeType: string; name: string }
+  | { type: 'thinking'; text: string; signature?: string }      // Anthropic 签名需原样回传
+  | { type: 'tool_call'; id: string; name: string; input: unknown }
+  | { type: 'tool_result'; callId: string; content: ContentBlock[]; isError?: boolean }
+  | { type: 'media_output'; kind: 'image' | 'video'; assetId: string }
+  | { type: 'deck'; deckId: string };
+
+type MediaSource = { kind: 'asset'; assetId: string } | { kind: 'url'; url: string } | { kind: 'base64'; data: string };
+
+interface CanonicalMessage {
+  id: string;
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: ContentBlock[];
+  meta?: { model?: string; usage?: Usage; providerRaw?: unknown };
+}
+```
+
+### 3.2 Provider 适配器（packages/providers）
+
+```ts
+interface ModelProvider {
+  readonly protocol: 'openai' | 'anthropic' | 'gemini';
+  listModels(): Promise<ModelInfo[]>;
+  stream(req: ChatRequest, signal: AbortSignal): AsyncIterable<StreamEvent>;
+}
+
+type StreamEvent =
+  | { type: 'text_delta'; text: string }
+  | { type: 'thinking_delta'; text: string }
+  | { type: 'tool_call_start'; id: string; name: string }
+  | { type: 'tool_call_delta'; id: string; argsJson: string }
+  | { type: 'tool_call_end'; id: string }
+  | { type: 'usage'; usage: Usage }
+  | { type: 'done'; stopReason: 'end' | 'tool_use' | 'max_tokens' | 'stop' }
+  | { type: 'error'; error: ProviderError };
+```
+
+- 每个协议一个适配器：`toWire(ChatRequest)` → SDK 请求，`fromWire(chunk)` → `StreamEvent`。
+- 使用官方 SDK（`openai`、`@anthropic-ai/sdk`、`@google/genai`），均支持自定义 `baseURL`。
+- 工具 schema 统一用 JSON Schema（由 zod 生成），适配器负责转成各家格式（Gemini 需裁剪不支持的关键字）。
+- **测试**：每个适配器用录制好的 SSE fixture 做回放测试，不依赖真实网络；另有 `pnpm test:live` 用真实 key 冒烟（CI 不跑）。
+
+### 3.3 Agent 循环（packages/agent-core）
+
+```
+用户消息 → 组装上下文(system + 项目记忆 + 历史[压缩]) → provider.stream
+   ↓ 流式事件转发 UI
+stopReason = tool_use ?
+   ├─ 是 → 对每个 tool_call：校验入参 → permissions.check → (询问用户) → tool.execute(ctx)
+   │        → tool_result 追加 → 回到 provider.stream
+   └─ 否 → 结束本轮，落库
+```
+
+```ts
+interface Tool<I = unknown, O = unknown> {
+  name: string;
+  description: string;
+  inputSchema: ZodType<I>;
+  kind: 'read' | 'write' | 'execute' | 'network' | 'generate';  // 权限分类
+  describeAction(input: I): ActionDescriptor;                   // 给权限引擎和审批 UI 用
+  execute(input: I, ctx: ToolContext): Promise<ToolOutput<O>>;
+}
+
+interface ToolContext {
+  projectRoot: string | null;
+  fs: GuardedFs;          // 已绑定路径约束
+  exec: SandboxExecutor;  // 已绑定沙箱
+  signal: AbortSignal;
+  emit(e: ToolProgressEvent): void;
+}
+```
+
+- 支持并发只读工具调用；写/执行类串行。
+- 循环上限（默认 50 步）、单次工具超时、用户随时中断（AbortSignal 贯穿）。
+- 上下文压缩：接近窗口 80% 时，把早期轮次摘要为一条 system 消息，保留最近 N 轮原文。
+
+### 3.4 权限引擎（packages/permissions）
+
+```ts
+type PermissionMode = 'plan' | 'ask' | 'auto' | 'full';
+
+interface ActionDescriptor {
+  tool: string;
+  kind: Tool['kind'];
+  paths?: string[];       // 涉及的绝对路径
+  command?: string;       // shell 命令原文
+  hosts?: string[];       // 网络目标
+}
+
+type Decision = { verdict: 'allow' | 'deny' | 'ask'; reason: string; ruleId?: string };
+```
+
+判定顺序：**硬性黑名单 → 用户 deny 规则 → 用户 allow 规则 → 模式默认表（PRD F3.4）**。
+
+- 规则语法：`Shell(git status*)`、`Write(src/**)`、`Network(api.github.com)`，作用域：全局 / 项目 / 本会话。
+- 审批弹窗选项：允许一次 / 本会话允许 / 总是允许（写入项目规则）/ 拒绝（可附理由反馈给模型）。
+- shell 命令解析：拆分 `&&`、`|`、`;` 子命令逐个判定；无法解析时降级为 `ask`。
+- 所有判定与结果写入审计表 `audit_log`，设置中可查看。
+
+### 3.5 沙箱（packages/sandbox）
+
+```ts
+interface SandboxExecutor {
+  readonly level: 'host-restricted' | 'docker';
+  run(cmd: string, opts: { cwd: string; env?: Record<string, string>; timeoutMs: number; network: boolean }, signal: AbortSignal): AsyncIterable<ExecEvent>;
+}
+```
+
+| 级别 | 实现 | 隔离强度 | 依赖 |
+| --- | --- | --- | --- |
+| host-restricted（默认） | 子进程；cwd 锁定工作区；清洗环境变量（去掉 *KEY*/*TOKEN*）；超时与输出上限；路径参数越界检测 | 弱（防误操作，不防恶意） | 无 |
+| docker | 工作区以 bind mount 挂载到容器 `/workspace`；`--network none` 可选；CPU/内存限额；容器按项目复用 | 强 | Docker Desktop |
+
+- 本机当前未安装 Docker，所以 host-restricted 必须完整可用；Docker 级别在检测到 Docker 时才可选。
+- 文件工具（GuardedFs）独立于 shell 沙箱：所有路径 `realpath` 后校验是否在允许根目录内，防止 `..` 与符号链接逃逸。
+
+### 3.6 媒体生成（packages/media）
+
+- `ImageGenerator` / `VideoGenerator` 接口；视频为异步任务（提交 → 轮询 → 下载），进度以事件推给 UI。
+- 产物统一存入数据目录 `assets/<sha256>.<ext>`，数据库记录元数据；消息中只存 `assetId`。
+- 渲染进程通过自定义协议 `huaye-asset://<assetId>` 加载，不暴露文件路径。
+
+### 3.7 PPT（packages/pptx）
+
+```
+LLM ──(tool: create_deck / update_slide, 参数为 Deck JSON)──▶ Deck DSL（zod 校验）
+                                                         │
+                               布局引擎（版式 → 元素绝对坐标，单位 EMU/inch）
+                                   ├──▶ HTML/React 渲染 → 应用内预览
+                                   └──▶ pptxgenjs → .pptx 导出
+```
+
+- Deck DSL：`Deck { theme, slides: Slide[] }`，`Slide { layout: 'title'|'section'|'bullets'|'two-column'|'image-text'|'chart'|'table'|'quote'..., ... }`。
+  模型只填内容与版式名，不写坐标，降低出错率。
+- 图片元素可引用 `media` 生成的 asset。图表用 pptxgenjs 原生 chart（可在 PowerPoint 中继续编辑）。
+- 保真预览：主路径为 HTML 渲染（同一布局结果）；若检测到 LibreOffice，可额外提供"按 PowerPoint 实际渲染"预览（转 PDF）。
+
+### 3.8 存储（packages/storage）
+
+SQLite（better-sqlite3 + drizzle-orm），主要表：
+
+| 表 | 说明 |
+| --- | --- |
+| `providers` | 服务商配置（协议、baseURL、密钥引用） |
+| `models` | 模型及能力声明 |
+| `projects` | 项目路径、权限模式、沙箱级别、默认模型 |
+| `conversations` | 会话（可关联项目） |
+| `messages` | 消息（content 为 JSON，增量写入） |
+| `assets` | 媒体与附件元数据 |
+| `decks` | PPT Deck JSON 与版本 |
+| `permission_rules` | allow/deny 规则 |
+| `audit_log` | 权限判定与工具执行记录 |
+| `checkpoints` | 文件快照索引（内容存数据目录） |
+
+密钥不入库，仅存 safeStorage 加密后的密文文件引用。
+
+### 3.9 IPC
+
+- `packages/shared/src/ipc` 定义契约：`{ channel, input: zod, output: zod }`；main 端注册 handler，preload 生成类型安全的 `window.huaye.*` 客户端。
+- 流式数据（Agent 事件）走 `MessagePort`/事件通道，按 `runId` 订阅。
+- Renderer 启用 `contextIsolation`、`sandbox: true`、`nodeIntegration: false`、严格 CSP。
+
+## 4. 前端
+
+- React 18 + TypeScript + Tailwind CSS + shadcn/ui（Radix）+ Zustand（UI 状态）+ TanStack Query（IPC 数据）。
+- 富文本：`react-markdown` + `remark-gfm` + `remark-math`/`rehype-katex` + Shiki 高亮 + Mermaid；流式下对未闭合语法做补全后再解析。
+- 编辑器：Monaco（文件编辑与 Diff）；终端：xterm.js。
+- 消息列表虚拟化（`@tanstack/react-virtual`）。
+
+## 5. 质量与工程
+
+| 项 | 工具 |
+| --- | --- |
+| 包管理 | pnpm workspace（corepack 启用） |
+| 构建 | electron-vite（app），tsup（packages） |
+| 类型 | TypeScript strict，`tsc -b` 项目引用 |
+| 规范 | ESLint（flat config）+ Prettier |
+| 单测 | Vitest |
+| E2E | Playwright（`_electron`） |
+| 提交 | Conventional Commits + commitlint + husky + lint-staged |
+| CI | GitHub Actions（接入远端后启用）：typecheck / lint / test / build |
+| 打包 | electron-builder |
