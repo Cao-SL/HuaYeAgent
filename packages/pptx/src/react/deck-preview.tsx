@@ -14,7 +14,35 @@ export interface DeckPreviewProps {
   showNotes?: boolean;
   style?: CSSProperties;
   className?: string;
+  /** 界面文案；包不依赖应用的 i18n，由调用方按当前语言传入，缺省为中文 */
+  strings?: Partial<DeckPreviewStrings>;
 }
+
+export interface DeckPreviewStrings {
+  preview: (title: string) => string;
+  thumbnails: string;
+  slide: (n: number) => string;
+  layoutWarning: string;
+  prev: string;
+  next: string;
+  present: string;
+  notes: string;
+  presentMode: string;
+  exitPresent: string;
+}
+
+export const DEFAULT_DECK_PREVIEW_STRINGS: DeckPreviewStrings = {
+  preview: (title) => `演示文稿预览：${title}`,
+  thumbnails: '幻灯片缩略图',
+  slide: (n) => `第 ${n} 页`,
+  layoutWarning: '有排版提示',
+  prev: '上一页',
+  next: '下一页',
+  present: '演示',
+  notes: '备注',
+  presentMode: '演示模式',
+  exitPresent: '退出演示',
+};
 
 const RATIO = SLIDE_H / SLIDE_W;
 const THUMB_W = 168;
@@ -111,7 +139,17 @@ function useWindowSize(active: boolean): { w: number; h: number } {
  * 整份演示预览：左侧缩略图栏 + 主视图 + 翻页工具栏 + 演示模式。
  * 键盘：←/→/↑/↓/PageUp/PageDown/空格 翻页，Home/End 首尾页，F5 或 Shift+Enter 进入演示，Esc 退出演示。
  */
-export function DeckPreview({ deck, onSlideChange, index: controlled, resolveImageUrl, showNotes = true, style, className }: DeckPreviewProps): ReactElement {
+export function DeckPreview({
+  deck,
+  onSlideChange,
+  index: controlled,
+  resolveImageUrl,
+  showNotes = true,
+  style,
+  className,
+  strings,
+}: DeckPreviewProps): ReactElement {
+  const str = { ...DEFAULT_DECK_PREVIEW_STRINGS, ...strings };
   const laid = useMemo(() => layoutDeck(deck), [deck]);
   const total = laid.slides.length;
   const clamp = useCallback((i: number) => Math.min(Math.max(i, 0), Math.max(total - 1, 0)), [total]);
@@ -233,7 +271,7 @@ export function DeckPreview({ deck, onSlideChange, index: controlled, resolveIma
       className={`hy-pptx${className ? ` ${className}` : ''}`}
       tabIndex={0}
       onKeyDown={onKeyDown}
-      aria-label={`演示文稿预览：${deck.title}`}
+      aria-label={str.preview(deck.title)}
       style={{
         display: 'flex',
         flexDirection: compact ? 'column' : 'row',
@@ -247,7 +285,7 @@ export function DeckPreview({ deck, onSlideChange, index: controlled, resolveIma
     >
       <style>{CSS}</style>
       <nav
-        aria-label="幻灯片缩略图"
+        aria-label={str.thumbnails}
         style={
           compact
             ? { order: 2, flex: 'none', overflowX: 'auto', overflowY: 'hidden', padding: '4px 12px 12px', display: 'flex', flexDirection: 'row', gap: 8 }
@@ -267,7 +305,7 @@ export function DeckPreview({ deck, onSlideChange, index: controlled, resolveIma
                 type="button"
                 className="hy-pptx-thumb"
                 aria-current={i === current}
-                aria-label={`第 ${i + 1} 页`}
+                aria-label={str.slide(i + 1)}
                 title={s.warnings.length ? s.warnings.join('\n') : undefined}
                 onClick={() => go(i)}
                 tabIndex={-1}
@@ -275,7 +313,7 @@ export function DeckPreview({ deck, onSlideChange, index: controlled, resolveIma
                 <SlideView slide={src} theme={laid.theme} width={compact ? COMPACT_THUMB_W : THUMB_W} laidOut={s} resolveImageUrl={resolveImageUrl} />
                 {s.warnings.length > 0 && (
                   <span
-                    aria-label="有排版提示"
+                    aria-label={str.layoutWarning}
                     style={{ position: 'absolute', top: 6, right: 6, width: 8, height: 8, borderRadius: 4, background: 'var(--warning, #D9822B)' }}
                   />
                 )}
@@ -295,13 +333,13 @@ export function DeckPreview({ deck, onSlideChange, index: controlled, resolveIma
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 'none' }}>
-          <button type="button" className="hy-pptx-btn" onClick={() => go(current - 1)} disabled={current <= 0} aria-label="上一页" title="上一页（←）">
+          <button type="button" className="hy-pptx-btn" onClick={() => go(current - 1)} disabled={current <= 0} aria-label={str.prev} title={`${str.prev} (←)`}>
             <Icon d={ICON_PREV} />
           </button>
           <span style={{ fontSize: 13, color: 'var(--hy-text2)', minWidth: 56, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>
             {total === 0 ? '0 / 0' : `${current + 1} / ${total}`}
           </span>
-          <button type="button" className="hy-pptx-btn" onClick={() => go(current + 1)} disabled={current >= total - 1} aria-label="下一页" title="下一页（→）">
+          <button type="button" className="hy-pptx-btn" onClick={() => go(current + 1)} disabled={current >= total - 1} aria-label={str.next} title={`${str.next} (→)`}>
             <Icon d={ICON_NEXT} />
           </button>
           <span
@@ -310,9 +348,9 @@ export function DeckPreview({ deck, onSlideChange, index: controlled, resolveIma
           >
             {deck.title}
           </span>
-          <button type="button" className="hy-pptx-btn hy-primary" onClick={startPresent} disabled={total === 0} title="演示（F5）">
+          <button type="button" className="hy-pptx-btn hy-primary" onClick={startPresent} disabled={total === 0} title={`${str.present} (F5)`}>
             <Icon d={ICON_PLAY} size={16} />
-            演示
+            {str.present}
           </button>
         </div>
 
@@ -331,24 +369,24 @@ export function DeckPreview({ deck, onSlideChange, index: controlled, resolveIma
               whiteSpace: 'pre-wrap',
             }}
           >
-            <span style={{ color: 'var(--hy-text3)', marginRight: 8 }}>备注</span>
+            <span style={{ color: 'var(--hy-text3)', marginRight: 8 }}>{str.notes}</span>
             {slide.notes}
           </div>
         )}
       </main>
 
       {presenting && slide && ls && (
-        <div className="hy-pptx-present" role="dialog" aria-label="演示模式" onClick={() => go(current + 1)}>
+        <div className="hy-pptx-present" role="dialog" aria-label={str.presentMode} onClick={() => go(current + 1)}>
           <SlideView slide={slide} theme={laid.theme} width={presentW} laidOut={ls} resolveImageUrl={resolveImageUrl} />
           <div className="hy-pptx-present-hud" onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="hy-pptx-btn" onClick={() => go(current - 1)} disabled={current <= 0} aria-label="上一页">
+            <button type="button" className="hy-pptx-btn" onClick={() => go(current - 1)} disabled={current <= 0} aria-label={str.prev}>
               <Icon d={ICON_PREV} />
             </button>
             <span style={{ fontSize: 13, minWidth: 52, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>{`${current + 1} / ${total}`}</span>
-            <button type="button" className="hy-pptx-btn" onClick={() => go(current + 1)} disabled={current >= total - 1} aria-label="下一页">
+            <button type="button" className="hy-pptx-btn" onClick={() => go(current + 1)} disabled={current >= total - 1} aria-label={str.next}>
               <Icon d={ICON_NEXT} />
             </button>
-            <button type="button" className="hy-pptx-btn" onClick={exitPresent} aria-label="退出演示（Esc）" title="退出演示（Esc）">
+            <button type="button" className="hy-pptx-btn" onClick={exitPresent} aria-label={`${str.exitPresent} (Esc)`} title={`${str.exitPresent} (Esc)`}>
               <Icon d={ICON_CLOSE} />
             </button>
           </div>

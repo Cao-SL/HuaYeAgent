@@ -47,6 +47,7 @@ import type { ProviderService } from './provider-service';
 import type { WebService } from './web-service';
 import type { SkillsService } from './skills-service';
 import { gitSnapshot } from './git';
+import { mt } from './i18n';
 import { anchorAt, fork, startOf, summarize, switchTo, type BranchBook } from './branches';
 import type { BranchInfo } from '../shared/api';
 
@@ -113,8 +114,8 @@ export class AgentService {
   async send(input: SendInput): Promise<RunState> {
     const { store } = this.d;
     let conv = store.getConversation(input.conversationId);
-    if (!conv) throw new Error('会话不存在');
-    if (this.runs.has(conv.id)) throw new Error('当前会话正在运行，请先停止或等待完成');
+    if (!conv) throw new Error(mt('error.conversationMissing'));
+    if (this.runs.has(conv.id)) throw new Error(mt('error.conversationBusy'));
 
     const patch: Partial<ConversationRecord> = {};
     if (input.providerId && input.providerId !== conv.providerId) patch.providerId = input.providerId;
@@ -249,7 +250,7 @@ export class AgentService {
       }
     }
     if (text.trim()) blocks.push({ type: 'text', text });
-    if (!blocks.length) throw new Error('消息内容为空');
+    if (!blocks.length) throw new Error(mt('error.emptyMessage'));
     return blocks;
   }
 
@@ -257,7 +258,7 @@ export class AgentService {
     const s = this.d.store.getSettings();
     const providerId = conv.providerId ?? project?.providerId ?? s.defaultProviderId;
     const model = conv.model ?? project?.model ?? s.defaultModel;
-    if (!providerId || !model) throw new Error('还没有选择模型。请先在设置中添加模型服务，并在输入框下方选择模型。');
+    if (!providerId || !model) throw new Error(mt('error.noModel'));
     return { providerId, model };
   }
 
@@ -452,7 +453,7 @@ export class AgentService {
             this.approvals.delete(request.id);
             reject(new Error('cancelled'));
           });
-          if (settings.notifications) this.d.notify('需要你的批准', request.action.summary);
+          if (settings.notifications) this.d.notify(mt('notify.approval'), request.action.summary);
         }),
       toolContext: (call, signal, progress): ToolContext<ToolServices> => ({
         cwd,
@@ -600,7 +601,7 @@ export class AgentService {
     }
 
     if (result.reason === 'done' && settings.notifications) {
-      this.d.notify('任务完成', fresh?.title ?? 'HuaYe Agent');
+      this.d.notify(mt('notify.done'), fresh?.title ?? 'HuaYe Agent');
     }
   }
 

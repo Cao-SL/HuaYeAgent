@@ -2,6 +2,7 @@ import { CircleCheck, CircleX, Info, TriangleExclamationPoint } from 'lucide-rea
 import type { ReactNode } from 'react';
 import { Toaster as SonnerToaster, toast, type ExternalToast, type ToasterProps } from 'sonner';
 import { cn } from '../lib/cn';
+import { getUiStrings } from '../lib/ui-strings';
 import { useResolvedTheme } from '../lib/use-theme';
 import { glassSurface } from './popover';
 import { Spinner } from './spinner';
@@ -65,6 +66,6 @@ export function toastUndo(message: ReactNode, onUndo: () => void, options?: Exte
   return toast(message, {
     duration: 6000,
     ...options,
-    action: { label: '撤销', onClick: onUndo },
+    action: { label: getUiStrings().undo, onClick: onUndo },
   });
 }

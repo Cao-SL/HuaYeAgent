@@ -5,6 +5,8 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { IconButton, useResolvedTheme } from '@huaye/ui';
 import { api, onEvent } from '../../lib/api';
+import { t } from '../../i18n/core';
+import { useT } from '../../i18n';
 
 interface Session {
   id: string | null;
@@ -43,7 +45,8 @@ async function start(projectId: string, s: Session): Promise<void> {
     onEvent('terminal:exit', (e) => {
       if (e.id !== id) return;
       s.exited = true;
-      s.term.write(`\r\n\x1b[2m[进程已退出${e.code !== null ? `，代码 ${e.code}` : ''}，按回车重新启动]\x1b[0m\r\n`);
+      const msg = e.code !== null ? t('terminal.exitedWithCode', { code: e.code }) : t('terminal.exited');
+      s.term.write(`\r\n\x1b[2m[${msg}]\x1b[0m\r\n`);
     }),
   ];
   void api.terminal.resize(id, s.term.cols, s.term.rows);
@@ -92,6 +95,7 @@ function getSession(projectId: string): Session {
 export function TerminalView({ projectId }: { projectId: string }): ReactElement {
   const host = useRef<HTMLDivElement>(null);
   const theme = useResolvedTheme();
+  const tr = useT();
   const [session, setSession] = useState<Session | null>(null);
 
   useEffect(() => {
@@ -121,10 +125,10 @@ export function TerminalView({ projectId }: { projectId: string }): ReactElement
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-surface">
       <div className="flex h-8 shrink-0 items-center justify-end gap-0.5 border-b border-border px-2">
-        <IconButton size="xs" label="清屏" icon={<Eraser />} onClick={() => session?.term.clear()} />
+        <IconButton size="xs" label={tr('terminal.clear')} icon={<Eraser />} onClick={() => session?.term.clear()} />
         <IconButton
           size="xs"
-          label="重新启动"
+          label={tr('terminal.restart')}
           icon={<RotateCcw />}
           onClick={() => {
             if (!session) return;

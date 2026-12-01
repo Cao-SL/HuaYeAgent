@@ -10,22 +10,23 @@ import { GitTab } from './GitTab';
 import { MediaTab } from './MediaTab';
 import { NoProject } from './shared';
 import { TerminalView } from './TerminalView';
+import { useT, type MessageKey } from '../../i18n';
 
 interface TabDef {
   id: PanelTab;
-  label: string;
+  label: MessageKey;
   icon: ReactNode;
   /** 需要项目时给出的空状态说明；undefined 表示不依赖项目 */
-  needsProject?: string;
+  needsProject?: MessageKey;
 }
 
 const TABS: TabDef[] = [
-  { id: 'files', label: '文件', icon: <Folder />, needsProject: '打开一个文件夹后，即可在这里浏览和编辑项目文件。' },
-  { id: 'changes', label: '改动', icon: <FileDiff /> },
-  { id: 'git', label: 'Git', icon: <GitBranch />, needsProject: '打开一个文件夹后，即可查看 Git 改动并提交。' },
-  { id: 'deck', label: '演示', icon: <Presentation /> },
-  { id: 'media', label: '媒体', icon: <Images /> },
-  { id: 'terminal', label: '终端', icon: <SquareTerminal />, needsProject: '打开一个文件夹后，即可在项目目录中运行命令。' },
+  { id: 'files', label: 'panel.files', icon: <Folder />, needsProject: 'panel.files.needsProject' },
+  { id: 'changes', label: 'panel.changes', icon: <FileDiff /> },
+  { id: 'git', label: 'panel.git', icon: <GitBranch />, needsProject: 'panel.git.needsProject' },
+  { id: 'deck', label: 'panel.deck', icon: <Presentation /> },
+  { id: 'media', label: 'panel.media', icon: <Images /> },
+  { id: 'terminal', label: 'panel.terminal', icon: <SquareTerminal />, needsProject: 'panel.terminal.needsProject' },
 ];
 
 const isPanelTab = (v: string): v is PanelTab => TABS.some((t) => t.id === v);
@@ -57,6 +58,7 @@ export function RightPanel(): ReactElement {
   const project = useCurrentProject();
   const projectId = project?.id;
   const [wrapRef, compact] = useCompact();
+  const t = useT();
 
   // 访问过的页签保持挂载（隐藏而不卸载）：终端会话、文件树展开状态、滚动位置在切换后都还在
   const [visited, setVisited] = useState<ReadonlySet<PanelTab>>(() => new Set([tab]));
@@ -72,10 +74,10 @@ export function RightPanel(): ReactElement {
     }
   }, [projectId, filePath]);
 
-  const renderTab = (t: TabDef): ReactNode => {
-    if (t.needsProject && !projectId) return <NoProject description={t.needsProject} />;
-    const active = tab === t.id;
-    switch (t.id) {
+  const renderTab = (def: TabDef): ReactNode => {
+    if (def.needsProject && !projectId) return <NoProject description={t(def.needsProject)} />;
+    const active = tab === def.id;
+    switch (def.id) {
       case 'files':
         return projectId ? <FilesTab key={projectId} projectId={projectId} /> : null;
       case 'changes':
@@ -104,21 +106,22 @@ export function RightPanel(): ReactElement {
         style={isWin ? { paddingRight: WIN_CAPTION_WIDTH } : undefined}
       >
         <div ref={wrapRef} className="flex min-w-0 flex-1 items-stretch overflow-hidden">
-          <TabsList variant="underline" aria-label="面板页签" className={cn('h-full border-b-0', compact ? 'gap-0.5' : 'gap-4')}>
-            {TABS.map((t) => {
+          <TabsList variant="underline" aria-label={t('panel.tabs')} className={cn('h-full border-b-0', compact ? 'gap-0.5' : 'gap-4')}>
+            {TABS.map((def) => {
+              const label = t(def.label);
               const trigger = (
                 <TabsTrigger
-                  key={t.id}
-                  value={t.id}
-                  aria-label={t.label}
+                  key={def.id}
+                  value={def.id}
+                  aria-label={label}
                   className={cn('[&_svg]:size-4', compact && 'px-1.5')}
                 >
-                  {t.icon}
-                  {compact ? null : <span>{t.label}</span>}
+                  {def.icon}
+                  {compact ? null : <span>{label}</span>}
                 </TabsTrigger>
               );
               return compact ? (
-                <Tooltip key={t.id} content={t.label} side="bottom">
+                <Tooltip key={def.id} content={label} side="bottom">
                   {trigger}
                 </Tooltip>
               ) : (
@@ -129,7 +132,7 @@ export function RightPanel(): ReactElement {
         </div>
         <div className="flex shrink-0 items-center">
           <IconButton
-            label="关闭面板"
+            label={t('panel.close')}
             shortcut="Ctrl+J"
             tooltipSide="bottom"
             size="sm"
@@ -139,14 +142,14 @@ export function RightPanel(): ReactElement {
         </div>
       </header>
 
-      {TABS.filter((t) => visited.has(t.id)).map((t) => (
+      {TABS.filter((def) => visited.has(def.id)).map((def) => (
         <TabsContent
-          key={t.id}
-          value={t.id}
+          key={def.id}
+          value={def.id}
           forceMount
           className="flex min-h-0 flex-1 flex-col focus-visible:outline-none data-[state=inactive]:hidden"
         >
-          {renderTab(t)}
+          {renderTab(def)}
         </TabsContent>
       ))}
     </Tabs>

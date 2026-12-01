@@ -1,33 +1,54 @@
 import type { AccentSetting, ModelRecord, PermissionMode, Protocol, ProviderError, ProviderErrorKind, ProviderRecord } from '@huaye/shared';
 import { PERMISSION_MODES } from '@huaye/shared';
 import type { BadgeTone, SelectOption } from '@huaye/ui';
+import { getLanguage, t, type MessageKey } from '../../i18n/core';
 
-export const PROTOCOL_LABELS: Record<Protocol, string> = {
-  openai: 'OpenAI 兼容',
-  anthropic: 'Anthropic',
-  gemini: 'Google Gemini',
-  mock: '演示（离线）',
+// 以下文案都在调用时翻译（而不是模块加载时求值），这样切换语言后重新渲染即可生效
+
+const PROTOCOL_LABEL_KEYS: Record<Protocol, MessageKey | null> = {
+  openai: 'protocol.openai',
+  anthropic: null,
+  gemini: null,
+  mock: 'protocol.mock',
+};
+const PROTOCOL_BRANDS: Record<Protocol, string> = { openai: 'OpenAI', anthropic: 'Anthropic', gemini: 'Google Gemini', mock: '' };
+
+export function protocolLabel(p: Protocol): string {
+  const key = PROTOCOL_LABEL_KEYS[p];
+  return key ? t(key) : PROTOCOL_BRANDS[p];
+}
+
+/** 新建服务时按协议给一个默认名字，省去用户命名；名字会存进数据库，取创建时的界面语言 */
+export function protocolDefaultName(p: Protocol): string {
+  return p === 'mock' ? t('protocol.mockName') : { openai: 'OpenAI', anthropic: 'Anthropic', gemini: 'Gemini' }[p];
+}
+
+export function protocolOptions(): SelectOption<Protocol>[] {
+  return (['openai', 'anthropic', 'gemini'] as const).map((p) => ({ value: p, label: protocolLabel(p) }));
+}
+
+const MODE_LABEL_KEYS: Record<PermissionMode, MessageKey> = {
+  plan: 'mode.plan',
+  ask: 'mode.ask',
+  auto: 'mode.auto',
+  full: 'mode.full',
 };
 
-/** 新建服务时按协议给一个默认名字，省去用户命名 */
-export const PROTOCOL_DEFAULT_NAMES: Record<Protocol, string> = {
-  openai: 'OpenAI',
-  anthropic: 'Anthropic',
-  gemini: 'Gemini',
-  mock: '演示模型',
+/** 设置页用的模式说明，比输入框切换器里的更完整 */
+const MODE_DETAIL_KEYS: Record<PermissionMode, MessageKey> = {
+  plan: 'mode.plan.detail',
+  ask: 'mode.ask.detail',
+  auto: 'mode.auto.detail',
+  full: 'mode.full.detail',
 };
 
-export const PROTOCOL_OPTIONS: SelectOption<Protocol>[] = (['openai', 'anthropic', 'gemini'] as const).map((p) => ({
-  value: p,
-  label: PROTOCOL_LABELS[p],
-}));
+export function modeLabel(m: PermissionMode): string {
+  return t(MODE_LABEL_KEYS[m]);
+}
 
-export const MODE_LABELS: Record<PermissionMode, string> = {
-  plan: '只读规划',
-  ask: '请求批准',
-  auto: '自动编辑',
-  full: '完全访问',
-};
+export function modeDetail(m: PermissionMode): string {
+  return t(MODE_DETAIL_KEYS[m]);
+}
 
 /** 与输入框权限切换器的颜色提示一致（DESIGN 4.2：只读灰、请求蓝、自动绿、完全橙） */
 export const MODE_TONES: Record<PermissionMode, BadgeTone> = {
@@ -37,20 +58,18 @@ export const MODE_TONES: Record<PermissionMode, BadgeTone> = {
   full: 'warning',
 };
 
-export const MODE_OPTIONS: SelectOption<PermissionMode>[] = PERMISSION_MODES.map((m) => ({
-  value: m.id,
-  label: MODE_LABELS[m.id],
-  description: m.description,
-}));
+export function modeOptions(): SelectOption<PermissionMode>[] {
+  return PERMISSION_MODES.map((m) => ({ value: m.id, label: modeLabel(m.id), description: modeDetail(m.id) }));
+}
 
-export const ACCENTS: Array<{ id: AccentSetting; label: string; swatch: string }> = [
+export const ACCENTS: Array<{ id: AccentSetting; label: MessageKey; swatch: string }> = [
   // 色块直接引用 theme.css 中的 --swatch-* token，而不是在这里写色值
-  { id: 'indigo', label: '靛蓝', swatch: 'bg-(--swatch-indigo)' },
-  { id: 'blue', label: '蓝色', swatch: 'bg-(--swatch-blue)' },
-  { id: 'teal', label: '青色', swatch: 'bg-(--swatch-teal)' },
-  { id: 'green', label: '绿色', swatch: 'bg-(--swatch-green)' },
-  { id: 'orange', label: '橙色', swatch: 'bg-(--swatch-orange)' },
-  { id: 'rose', label: '玫红', swatch: 'bg-(--swatch-rose)' },
+  { id: 'indigo', label: 'accent.indigo', swatch: 'bg-(--swatch-indigo)' },
+  { id: 'blue', label: 'accent.blue', swatch: 'bg-(--swatch-blue)' },
+  { id: 'teal', label: 'accent.teal', swatch: 'bg-(--swatch-teal)' },
+  { id: 'green', label: 'accent.green', swatch: 'bg-(--swatch-green)' },
+  { id: 'orange', label: 'accent.orange', swatch: 'bg-(--swatch-orange)' },
+  { id: 'rose', label: 'accent.rose', swatch: 'bg-(--swatch-rose)' },
 ];
 
 const SEP = '::';
@@ -81,20 +100,21 @@ export function chatModelOptions(providers: ProviderRecord[], models: ModelRecor
 export function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
   if (n >= 10_000) return `${(n / 1000).toFixed(1)}K`;
-  return n.toLocaleString('zh-CN');
+  return n.toLocaleString(getLanguage());
 }
 
-const ERROR_HINTS: Partial<Record<ProviderErrorKind, string>> = {
-  auth: 'API Key 无效或没有权限',
-  rate_limit: '请求过于频繁或额度不足',
-  network: '网络连接失败，请检查网络或 Base URL',
-  server: '服务端暂时不可用',
-  invalid_request: '请求被拒绝，请检查 Base URL 与协议是否匹配',
+const ERROR_HINTS: Partial<Record<ProviderErrorKind, MessageKey>> = {
+  auth: 'provider.error.auth',
+  rate_limit: 'provider.error.rateLimit',
+  network: 'provider.error.network',
+  server: 'provider.error.server',
+  invalid_request: 'provider.error.invalidRequest',
 };
 
 /** 说人话的错误：先给可行动的提示，再附原始信息便于排查 */
 export function describeProviderError(error: ProviderError): string {
-  const hint = ERROR_HINTS[error.kind];
-  if (!hint) return error.message;
-  return error.message && error.message !== hint ? `${hint}：${error.message}` : hint;
+  const key = ERROR_HINTS[error.kind];
+  if (!key) return error.message;
+  const hint = t(key);
+  return error.message && error.message !== hint ? t('provider.error.withDetail', { hint, message: error.message }) : hint;
 }

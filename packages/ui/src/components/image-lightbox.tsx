@@ -2,6 +2,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { forwardRef, useState, type ImgHTMLAttributes } from 'react';
 import { cn } from '../lib/cn';
+import { useUiStrings } from '../lib/ui-strings';
 
 export interface ImageLightboxProps {
   src: string;
@@ -12,6 +13,7 @@ export interface ImageLightboxProps {
 
 /** 全屏查看图片：Esc / 点击空白处 / 关闭按钮退出。 */
 export function ImageLightbox({ src, alt, open, onOpenChange }: ImageLightboxProps) {
+  const strings = useUiStrings();
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
@@ -23,7 +25,7 @@ export function ImageLightbox({ src, alt, open, onOpenChange }: ImageLightboxPro
             if (e.target === e.currentTarget) onOpenChange(false);
           }}
         >
-          <DialogPrimitive.Title className="sr-only">{alt || '图片预览'}</DialogPrimitive.Title>
+          <DialogPrimitive.Title className="sr-only">{alt || strings.imagePreview}</DialogPrimitive.Title>
           <img
             src={src}
             alt={alt ?? ''}
@@ -32,7 +34,7 @@ export function ImageLightbox({ src, alt, open, onOpenChange }: ImageLightboxPro
           />
           {alt ? <div className="max-w-2xl truncate text-sm text-on-accent/80">{alt}</div> : null}
           <DialogPrimitive.Close
-            aria-label="关闭"
+            aria-label={strings.close}
             className={cn(
               'absolute top-4 right-4 inline-flex size-9 items-center justify-center rounded-md text-on-accent/80 transition-colors',
               'hover:bg-on-accent/12 hover:text-on-accent focus-visible:outline-2 focus-visible:outline-on-accent',

@@ -1,5 +1,6 @@
 import { memo, useMemo } from 'react';
 import { cn } from '../lib/cn';
+import { useUiStrings } from '../lib/ui-strings';
 
 export interface HtmlPreviewProps {
   /** HTML 文档 / 片段，或 SVG 源码 */
@@ -21,10 +22,11 @@ function wrapSvg(svg: string): string {
  */
 export const HtmlPreview = memo(function HtmlPreview({ code, kind = 'html', height = 360, className, title }: HtmlPreviewProps) {
   const srcDoc = useMemo(() => (kind === 'svg' ? wrapSvg(code) : code), [code, kind]);
+  const strings = useUiStrings();
   return (
     <div className={cn('resize-y overflow-hidden bg-surface', className)} style={{ height }}>
       <iframe
-        title={title ?? (kind === 'svg' ? 'SVG 预览' : 'HTML 预览')}
+        title={title ?? (kind === 'svg' ? strings.svgPreview : strings.htmlPreview)}
         sandbox="allow-scripts"
         srcDoc={srcDoc}
         referrerPolicy="no-referrer"

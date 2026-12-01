@@ -1,21 +1,14 @@
 import { Check, Monitor, Moon, Sun } from 'lucide-react';
 import { useMemo, useState, type ReactElement } from 'react';
 import type { AppSettings, PermissionMode, ThemeSetting } from '@huaye/shared';
-import { PERMISSION_MODES } from '@huaye/shared';
 import { Button, cn, Input, SegmentedControl, Select, Switch, toast, Tooltip, type SelectOption } from '@huaye/ui';
 import { api, modKey } from '../../lib/api';
 import { useApp } from '../../stores/app';
-import { ACCENTS, chatModelOptions, MODE_LABELS, MODE_OPTIONS, modelKey, parseModelKey } from './constants';
+import { LANGUAGES, useT, type Language } from '../../i18n';
+import { ACCENTS, chatModelOptions, modeDetail, modeLabel, modelKey, modeOptions, parseModelKey } from './constants';
 import { errorMessage, SettingsGroup, SettingsPage, SettingsRow } from './parts';
 
 type SearchProvider = NonNullable<AppSettings['searchProvider']>;
-
-const SEARCH_OPTIONS: SelectOption<SearchProvider>[] = [
-  { value: 'none', label: '不使用' },
-  { value: 'tavily', label: 'Tavily' },
-  { value: 'brave', label: 'Brave Search' },
-  { value: 'bing', label: 'Bing' },
-];
 
 const FOLLOW = '__follow__';
 
@@ -24,6 +17,7 @@ export function GeneralPane(): ReactElement {
   const providers = useApp((s) => s.providers);
   const models = useApp((s) => s.models);
   const update = useApp((s) => s.updateSettings);
+  const t = useT();
 
   const modelOptions = useMemo(() => chatModelOptions(providers, models), [providers, models]);
   const defaultKey =
@@ -32,43 +26,54 @@ export function GeneralPane(): ReactElement {
   // 标题模型只存模型 ID（主进程用当前会话的服务调用它），因此按 ID 去重
   const titleOptions = useMemo<SelectOption[]>(() => {
     const seen = new Set<string>();
-    const opts: SelectOption[] = [{ value: FOLLOW, label: '跟随当前模型' }];
+    const opts: SelectOption[] = [{ value: FOLLOW, label: t('general.titleModel.follow') }];
     for (const m of models) {
       if (!m.enabled || seen.has(m.id)) continue;
       seen.add(m.id);
       opts.push({ value: m.id, label: m.displayName || m.id });
     }
     return opts;
-  }, [models]);
+  }, [models, t]);
 
-  const modeDesc = PERMISSION_MODES.find((m) => m.id === settings.defaultMode)?.description;
+  // 每次渲染重新生成，切换语言后选项文案随之更新；只有四项，开销可忽略
+  const modes = modeOptions();
 
   return (
-    <SettingsPage title="通用" description="外观、默认行为与常用偏好。">
-      <SettingsGroup title="外观">
-        <SettingsRow label="主题" description="跟随系统时会随 macOS / Windows 的深浅色自动切换">
+    <SettingsPage title={t('settings.tab.general')} description={t('general.description')}>
+      <SettingsGroup title={t('general.appearance')}>
+        <SettingsRow label={t('general.language')} description={t('general.language.desc')}>
+          <SegmentedControl<Language>
+            aria-label={t('general.language')}
+            value={settings.language}
+            onValueChange={(lang) => void useApp.getState().setLanguage(lang)}
+            // 语言名始终用各自的母语书写，看不懂当前界面的人也能找到自己的语言
+            options={LANGUAGES.map((l) => ({ value: l.id, label: l.label }))}
+          />
+        </SettingsRow>
+        <SettingsRow label={t('general.theme')} description={t('general.theme.desc')}>
           <SegmentedControl<ThemeSetting>
-            aria-label="主题"
+            aria-label={t('general.theme')}
             value={settings.theme}
             onValueChange={(theme) => void update({ theme })}
             options={[
-              { value: 'system', label: '自动', icon: <Monitor /> },
-              { value: 'light', label: '浅色', icon: <Sun /> },
-              { value: 'dark', label: '深色', icon: <Moon /> },
+              { value: 'system', label: t('general.theme.system'), icon: <Monitor /> },
+              { value: 'light', label: t('general.theme.light'), icon: <Sun /> },
+              { value: 'dark', label: t('general.theme.dark'), icon: <Moon /> },
             ]}
           />
         </SettingsRow>
-        <SettingsRow label="强调色" description="用于主按钮、选中态与焦点环">
-          <div role="radiogroup" aria-label="强调色" className="flex items-center gap-2">
+        <SettingsRow label={t('general.accent')} description={t('general.accent.desc')}>
+          <div role="radiogroup" aria-label={t('general.accent')} className="flex items-center gap-2">
             {ACCENTS.map((a) => {
               const active = settings.accent === a.id;
+              const label = t(a.label);
               return (
-                <Tooltip key={a.id} content={a.label}>
+                <Tooltip key={a.id} content={label}>
                   <button
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    aria-label={a.label}
+                    aria-label={label}
                     onClick={() => void update({ accent: a.id })}
                     className={cn(
                       'flex size-5 items-center justify-center rounded-full text-on-accent shadow-control outline-none',
@@ -87,16 +92,16 @@ export function GeneralPane(): ReactElement {
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title="模型">
-        <SettingsRow label="默认模型" description="新对话默认使用的模型">
+      <SettingsGroup title={t('general.models')}>
+        <SettingsRow label={t('settings.defaultModel')} description={t('general.defaultModel.desc')}>
           <Select
-            aria-label="默认模型"
+            aria-label={t('settings.defaultModel')}
             size="sm"
             className="w-56"
             align="end"
             options={modelOptions}
             value={defaultKey}
-            placeholder={modelOptions.length ? '请选择' : '请先添加模型服务'}
+            placeholder={modelOptions.length ? t('ui.selectPlaceholder') : t('general.defaultModel.none')}
             disabled={!modelOptions.length}
             onValueChange={(v) => {
               const parsed = parseModelKey(v);
@@ -104,9 +109,9 @@ export function GeneralPane(): ReactElement {
             }}
           />
         </SettingsRow>
-        <SettingsRow label="标题生成模型" description="给对话自动起标题；选一个便宜的小模型可以省钱">
+        <SettingsRow label={t('general.titleModel')} description={t('general.titleModel.desc')}>
           <Select
-            aria-label="标题生成模型"
+            aria-label={t('general.titleModel')}
             size="sm"
             className="w-56"
             align="end"
@@ -115,41 +120,44 @@ export function GeneralPane(): ReactElement {
             onValueChange={(v) => void update({ titleModel: v === FOLLOW ? undefined : v })}
           />
         </SettingsRow>
-        <SettingsRow label="深度思考" description="支持的模型会先思考再回答，更慢但更准确">
+        <SettingsRow label={t('general.thinking')} description={t('general.thinking.desc')}>
           <Switch
-            aria-label="深度思考"
+            aria-label={t('general.thinking')}
             checked={settings.thinkingEnabled}
             onCheckedChange={(thinkingEnabled) => void update({ thinkingEnabled })}
           />
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title="Agent" footer={modeDesc ? `${MODE_LABELS[settings.defaultMode]}：${modeDesc}` : undefined}>
-        <SettingsRow label="默认权限模式" description="新对话中 Agent 修改文件、执行命令的权限">
+      <SettingsGroup
+        title="Agent"
+        footer={t('general.modeFooter', { mode: modeLabel(settings.defaultMode), detail: modeDetail(settings.defaultMode) })}
+      >
+        <SettingsRow label={t('general.defaultMode')} description={t('general.defaultMode.desc')}>
           <Select<PermissionMode>
-            aria-label="默认权限模式"
+            aria-label={t('general.defaultMode')}
             size="sm"
             className="w-40"
             align="end"
             contentClassName="w-72"
-            options={MODE_OPTIONS}
+            options={modes}
             value={settings.defaultMode}
             onValueChange={(defaultMode) => void update({ defaultMode })}
           />
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title="输入与通知">
-        <SettingsRow label="按 Enter 发送" description={`关闭后用 ${modKey}+Enter 发送，Enter 换行`}>
+      <SettingsGroup title={t('general.input')}>
+        <SettingsRow label={t('general.sendOnEnter')} description={t('general.sendOnEnter.desc', { mod: modKey })}>
           <Switch
-            aria-label="按 Enter 发送"
+            aria-label={t('general.sendOnEnter')}
             checked={settings.sendOnEnter}
             onCheckedChange={(sendOnEnter) => void update({ sendOnEnter })}
           />
         </SettingsRow>
-        <SettingsRow label="系统通知" description="窗口不在前台时，任务完成或需要审批会发通知">
+        <SettingsRow label={t('general.notifications')} description={t('general.notifications.desc')}>
           <Switch
-            aria-label="系统通知"
+            aria-label={t('general.notifications')}
             checked={settings.notifications}
             onCheckedChange={(notifications) => void update({ notifications })}
           />
@@ -167,6 +175,14 @@ function WebSearchGroup(): ReactElement {
   const update = useApp((s) => s.updateSettings);
   const [key, setKey] = useState('');
   const [saving, setSaving] = useState(false);
+  const t = useT();
+
+  const searchOptions: SelectOption<SearchProvider>[] = [
+    { value: 'none', label: t('general.search.none') },
+    { value: 'tavily', label: 'Tavily' },
+    { value: 'brave', label: 'Brave Search' },
+    { value: 'bing', label: 'Bing' },
+  ];
 
   const saveKey = async () => {
     const value = key.trim();
@@ -176,29 +192,29 @@ function WebSearchGroup(): ReactElement {
       await api.settings.setSecret('search_api_key', value);
       await update({ searchApiKeySet: true });
       setKey('');
-      toast.success('搜索 API Key 已保存');
+      toast.success(t('general.search.saved'));
     } catch (e) {
-      toast.error('保存失败', { description: errorMessage(e) });
+      toast.error(t('common.saveFailed'), { description: errorMessage(e) });
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <SettingsGroup title="网页搜索" footer="开启后 Agent 可以联网搜索最新信息。API Key 加密保存在本机。">
-      <SettingsRow label="搜索服务">
+    <SettingsGroup title={t('general.search')} footer={t('general.search.footer')}>
+      <SettingsRow label={t('general.search.provider')}>
         <Select<SearchProvider>
-          aria-label="搜索服务"
+          aria-label={t('general.search.provider')}
           size="sm"
           className="w-40"
           align="end"
-          options={SEARCH_OPTIONS}
+          options={searchOptions}
           value={provider}
           onValueChange={(searchProvider) => void update({ searchProvider })}
         />
       </SettingsRow>
       {provider !== 'none' ? (
-        <SettingsRow label="API Key" description={keySet ? '已保存，留空保持不变' : '尚未填写'}>
+        <SettingsRow label="API Key" description={keySet ? t('common.keySavedKeep') : t('common.keyNotSet')}>
           <form
             className="flex items-center gap-2"
             onSubmit={(e) => {
@@ -210,14 +226,14 @@ function WebSearchGroup(): ReactElement {
               type="password"
               size="sm"
               className="w-56"
-              aria-label="搜索 API Key"
+              aria-label={t('general.search.keyLabel')}
               autoComplete="off"
-              placeholder={keySet ? '已保存 ••••••' : '粘贴 API Key'}
+              placeholder={keySet ? t('common.keySavedMask') : t('common.pasteKey')}
               value={key}
               onChange={(e) => setKey(e.target.value)}
             />
             <Button type="submit" size="sm" variant="primary" disabled={!key.trim()} loading={saving}>
-              保存
+              {t('common.save')}
             </Button>
           </form>
         </SettingsRow>

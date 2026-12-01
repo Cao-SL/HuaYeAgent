@@ -3,6 +3,7 @@ export { cn, type ClassValue } from './lib/cn';
 export { useResolvedTheme, type ResolvedTheme } from './lib/use-theme';
 export { copyText } from './lib/clipboard';
 export { isMacPlatform, formatKey, formatShortcut } from './lib/platform';
+export { UiStringsProvider, useUiStrings, getUiStrings, DEFAULT_UI_STRINGS, type UiStrings } from './lib/ui-strings';
 
 // 基础组件
 export { Button, buttonBase, buttonVariants, type ButtonProps, type ButtonVariant, type ButtonSize } from './components/button';

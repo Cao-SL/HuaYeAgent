@@ -10,15 +10,16 @@ import { MediaPane } from './MediaPane';
 import { ModelsPane } from './ModelsPane';
 import { PermissionsPane } from './PermissionsPane';
 import { SkillsPane } from './SkillsPane';
+import { useT, type MessageKey } from '../../i18n';
 
-const TABS: Array<{ id: SettingsTab; label: string; icon: ReactNode }> = [
-  { id: 'general', label: '通用', icon: <Settings2 /> },
-  { id: 'models', label: '模型服务', icon: <Cpu /> },
-  { id: 'media', label: '图片与视频', icon: <ImageIcon /> },
-  { id: 'permissions', label: '权限与安全', icon: <ShieldCheck /> },
-  { id: 'skills', label: '技能与指示', icon: <BookOpen /> },
-  { id: 'mcp', label: 'MCP 扩展', icon: <Plug /> },
-  { id: 'about', label: '关于', icon: <Info /> },
+const TABS: Array<{ id: SettingsTab; label: MessageKey; icon: ReactNode }> = [
+  { id: 'general', label: 'settings.tab.general', icon: <Settings2 /> },
+  { id: 'models', label: 'settings.tab.models', icon: <Cpu /> },
+  { id: 'media', label: 'settings.tab.media', icon: <ImageIcon /> },
+  { id: 'permissions', label: 'settings.tab.permissions', icon: <ShieldCheck /> },
+  { id: 'skills', label: 'settings.tab.skills', icon: <BookOpen /> },
+  { id: 'mcp', label: 'settings.tab.mcp', icon: <Plug /> },
+  { id: 'about', label: 'settings.tab.about', icon: <Info /> },
 ];
 
 function Pane({ tab }: { tab: SettingsTab }): ReactElement {
@@ -47,12 +48,13 @@ function Pane({ tab }: { tab: SettingsTab }): ReactElement {
 export function SettingsDialog(): ReactElement {
   const open = useApp((s) => s.settingsOpen);
   const tab = useApp((s) => s.settingsTab);
+  const t = useT();
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && useApp.getState().closeSettings()}>
       <DialogContent
         showClose={false}
-        aria-label="设置"
+        aria-label={t('common.settings')}
         className={cn(
           'h-[min(620px,calc(100vh-48px))] max-w-[880px] overflow-hidden p-0',
           // DialogContent 会把 children 包一层滚动容器；让它撑满，滚动交给各分组自己处理
@@ -61,21 +63,21 @@ export function SettingsDialog(): ReactElement {
       >
         <div className="flex min-h-0 w-full flex-1">
           <nav
-            aria-label="设置分组"
+            aria-label={t('settings.sections')}
             className="flex w-52 shrink-0 flex-col gap-0.5 border-r border-border bg-sidebar px-2.5 pt-4 pb-3 backdrop-blur-xl"
           >
             <div className="flex items-center justify-between px-2 pb-3">
-              <span className="text-md font-semibold text-primary">设置</span>
+              <span className="text-md font-semibold text-primary">{t('common.settings')}</span>
               <span className="text-xs text-tertiary">{modKey}+,</span>
             </div>
-            {TABS.map((t) => {
-              const active = t.id === tab;
+            {TABS.map((item) => {
+              const active = item.id === tab;
               return (
                 <button
-                  key={t.id}
+                  key={item.id}
                   type="button"
                   aria-current={active ? 'page' : undefined}
-                  onClick={() => useApp.getState().openSettings(t.id)}
+                  onClick={() => useApp.getState().openSettings(item.id)}
                   className={cn(
                     'flex h-8 items-center gap-2.5 rounded-md px-2 text-left text-sm outline-none',
                     'transition-colors duration-fast ease-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
@@ -88,16 +90,16 @@ export function SettingsDialog(): ReactElement {
                       active ? 'bg-on-accent/20 text-on-accent' : 'bg-accent text-on-accent',
                     )}
                   >
-                    {t.icon}
+                    {item.icon}
                   </span>
-                  <span className="truncate">{t.label}</span>
+                  <span className="truncate">{t(item.label)}</span>
                 </button>
               );
             })}
           </nav>
           <div className="relative min-w-0 flex-1 bg-app">
             <IconButton
-              label="关闭"
+              label={t('common.close')}
               icon={<X />}
               size="sm"
               hideTooltip

@@ -8,6 +8,7 @@ import {
   type ProviderRecord,
 } from '@huaye/shared';
 import { api } from '../lib/api';
+import { detectLanguage, setLanguage as syncI18nLanguage, type Language } from '../i18n/core';
 
 export type PanelTab = 'files' | 'changes' | 'git' | 'deck' | 'media' | 'terminal';
 export type SettingsTab = 'general' | 'models' | 'media' | 'permissions' | 'skills' | 'mcp' | 'about';
@@ -44,6 +45,8 @@ interface AppState {
   init(): Promise<void>;
   refreshSettings(): Promise<void>;
   updateSettings(patch: Partial<AppSettings>): Promise<void>;
+  /** 用户主动选择语言：记下「已选择过」，此后不再按系统语言自动切换 */
+  setLanguage(lang: Language): Promise<void>;
   refreshProviders(): Promise<void>;
   refreshProjects(): Promise<void>;
   refreshConversations(): Promise<void>;
@@ -110,14 +113,22 @@ export const useApp = create<AppState>((set, get) => ({
   search: '',
 
   async init() {
-    const [settings, providers, models, projects, conversations, ui] = await Promise.all([
+    const [loaded, providers, models, projects, conversations, ui, languageChosen] = await Promise.all([
       api.settings.get(),
       api.providers.list(),
       api.providers.models(),
       api.projects.list(),
       api.conversations.list(),
       api.settings.getKv<UiPersist>('ui.layout'),
+      api.settings.getKv<boolean>('ui.languageChosen'),
     ]);
+    let settings = loaded;
+    // 首次启动（还没走完向导、也没手动选过语言）时按系统语言决定默认界面语言：
+    // 非中文系统默认英文，避免外语用户一打开就面对看不懂的向导。之后只听用户的选择。
+    if (!settings.onboarded && !languageChosen) {
+      const detected = detectLanguage(navigator.language);
+      if (detected !== settings.language) settings = await api.settings.update({ language: detected });
+    }
     const activeId = ui?.activeId && conversations.some((c) => c.id === ui.activeId) ? ui.activeId : null;
     set({
       ready: true,
@@ -140,6 +151,10 @@ export const useApp = create<AppState>((set, get) => ({
     // 乐观更新，保证开关类控件即时响应
     set({ settings: { ...get().settings, ...patch } });
     set({ settings: await api.settings.update(patch) });
+  },
+  async setLanguage(lang) {
+    void api.settings.setKv('ui.languageChosen', true);
+    await get().updateSettings({ language: lang });
   },
   async refreshProviders() {
     const [providers, models] = await Promise.all([api.providers.list(), api.providers.models()]);
@@ -219,6 +234,10 @@ export const useApp = create<AppState>((set, get) => ({
     set({ search: q });
   },
 }));
+
+// 非 React 代码（toast、格式化函数）用的 t() 读模块级语言，这里保持它与设置同步
+syncI18nLanguage(useApp.getState().settings.language);
+useApp.subscribe((s) => syncI18nLanguage(s.settings.language));
 
 /** 当前会话记录 */
 export function useActiveConversation(): ConversationRecord | undefined {

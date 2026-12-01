@@ -22,6 +22,7 @@ import { basename, fileToBase64, formatBytes } from '../../lib/format';
 import { useApp, useCurrentProject } from '../../stores/app';
 import { ModePicker, ModelPicker, useModelRecord, type ModelChoice } from './pickers';
 import { openProjectFolder } from '../sidebar/Sidebar';
+import { t as translate, useT, type MessageKey } from '../../i18n';
 
 export interface ComposerValue {
   text: string;
@@ -58,13 +59,23 @@ interface PendingFile extends Attachment {
 
 const MAX_FILE = 20 * 1024 * 1024;
 
-const COMMANDS = [
-  { cmd: '/ppt', label: '制作演示文稿', icon: Presentation, template: '帮我制作一份关于「」的演示文稿，大约 8 页' },
-  { cmd: '/image', label: '生成图片', icon: ImagePlus, template: '生成一张图片：' },
-  { cmd: '/video', label: '生成视频', icon: Video, template: '生成一段视频：' },
-  { cmd: '/plan', label: '切换到只读规划模式', icon: ClipboardList, template: '' },
-  { cmd: '/new', label: '新对话', icon: MessageSquarePlus, template: '' },
-] as const;
+// 模板是发给模型的提示词起稿，跟随界面语言，让用户用自己的语言继续写
+const COMMANDS: ReadonlyArray<{ cmd: string; label: MessageKey; icon: typeof Presentation; template?: MessageKey }> = [
+  { cmd: '/ppt', label: 'composer.cmd.ppt', icon: Presentation, template: 'composer.cmd.ppt.template' },
+  { cmd: '/image', label: 'composer.cmd.image', icon: ImagePlus, template: 'composer.cmd.image.template' },
+  { cmd: '/video', label: 'composer.cmd.video', icon: Video, template: 'composer.cmd.video.template' },
+  { cmd: '/plan', label: 'composer.cmd.plan', icon: ClipboardList },
+  { cmd: '/new', label: 'common.newChat', icon: MessageSquarePlus },
+];
+
+/** 模板里待填写主题的位置：中文模板用「」，英文模板用 "" 标出，光标落在两者之间 */
+function caretSlot(s: string): number {
+  for (const pair of ['「」', '""']) {
+    const pos = s.indexOf(pair);
+    if (pos >= 0) return pos + 1;
+  }
+  return s.length;
+}
 
 const drafts = new Map<string, string>();
 
@@ -81,17 +92,17 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   const project = useCurrentProject();
   const modelRec = useModelRecord(model);
   const sendOnEnter = useApp((s) => s.settings.sendOnEnter);
+  const t = useT();
 
   useImperativeHandle(ref, () => ({
     focus: () => taRef.current?.focus(),
-    setText: (t) => {
-      setText(t);
+    setText: (value) => {
+      setText(value);
       requestAnimationFrame(() => {
         const el = taRef.current;
         if (!el) return;
         el.focus();
-        const pos = t.indexOf('「」');
-        const caret = pos >= 0 ? pos + 1 : t.length;
+        const caret = caretSlot(value);
         el.setSelectionRange(caret, caret);
       });
     },
@@ -125,13 +136,13 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     const next: PendingFile[] = [];
     for (const f of Array.from(list)) {
       if (f.size > MAX_FILE) {
-        toast.error(`「${f.name}」超过 20MB，暂不支持`);
+        toast.error(translate('composer.fileTooLarge', { name: f.name }));
         continue;
       }
       const data = await fileToBase64(f);
       const mimeType = f.type || 'application/octet-stream';
       next.push({
-        name: f.name || `粘贴的图片.${mimeType.split('/')[1] ?? 'png'}`,
+        name: f.name || `${translate('composer.pastedImage')}.${mimeType.split('/')[1] ?? 'png'}`,
         mimeType,
         data,
         size: f.size,
@@ -139,7 +150,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
       });
     }
     if (next.some((f) => f.mimeType.startsWith('image/')) && modelRec && !modelRec.capabilities.vision) {
-      toast.warning(`当前模型「${modelRec.displayName}」可能不支持图片输入`);
+      toast.warning(translate('composer.noVision', { model: modelRec.displayName }));
     }
     setFiles((cur) => [...cur, ...next]);
   };
@@ -176,7 +187,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     if (c.cmd === '/plan') {
       props.onModeChange('plan');
       setText('');
-      toast('已切换到「只读规划」模式');
+      toast(translate('composer.switchedToPlan'));
       return;
     }
     if (c.cmd === '/new') {
@@ -184,22 +195,21 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
       useApp.getState().newConversation();
       return;
     }
-    const t = c.template;
-    setText(t);
+    const template = c.template ? translate(c.template) : '';
+    setText(template);
     requestAnimationFrame(() => {
-      const pos = t.indexOf('「」');
-      const caret = pos >= 0 ? pos + 1 : t.length;
+      const caret = caretSlot(template);
       taRef.current?.setSelectionRange(caret, caret);
     });
   };
 
   const send = async () => {
     if (running || sending) return;
-    const t = text.trim();
-    if (!t && files.length === 0) return;
+    const trimmed = text.trim();
+    if (!trimmed && files.length === 0) return;
     setSending(true);
     try {
-      const ok = await props.onSend({ text: t, attachments: files.map(({ name, mimeType, data }) => ({ name, mimeType, data })) });
+      const ok = await props.onSend({ text: trimmed, attachments: files.map(({ name, mimeType, data }) => ({ name, mimeType, data })) });
       if (ok) {
         setText('');
         setFiles([]);
@@ -250,7 +260,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
                 >
                   <c.icon className="size-4 shrink-0" strokeWidth={1.75} />
                   <span className="font-mono text-xs">{c.cmd}</span>
-                  <span className={cn('text-sm', i === cmdIndex ? 'text-on-accent' : 'text-secondary')}>{c.label}</span>
+                  <span className={cn('text-sm', i === cmdIndex ? 'text-on-accent' : 'text-secondary')}>{t(c.label)}</span>
                 </button>
               ))
             : mention!.items.map((p, i) => (
@@ -291,7 +301,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
               )}
               <button
                 type="button"
-                aria-label={`移除 ${f.name}`}
+                aria-label={t('composer.removeFile', { name: f.name })}
                 onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}
                 className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-inverse text-on-inverse opacity-0 shadow-sm transition-opacity group-hover:opacity-100"
               >
@@ -306,7 +316,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
         ref={taRef}
         rows={1}
         value={text}
-        placeholder={props.placeholder ?? (project ? `给 AI 布置任务，@ 引用文件，/ 使用命令…` : '有什么可以帮你？/ 使用命令，可粘贴图片或文件')}
+        placeholder={props.placeholder ?? (project ? t('composer.placeholderProject') : t('composer.placeholder'))}
         onChange={(e) => {
           setText(e.target.value);
           setCmdIndex(0);
@@ -380,10 +390,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
             e.target.value = '';
           }}
         />
-        <IconButton label="添加图片或文件" icon={<Paperclip />} size="sm" onClick={() => fileInput.current?.click()} />
+        <IconButton label={t('composer.attach')} icon={<Paperclip />} size="sm" onClick={() => fileInput.current?.click()} />
         {project && (
           <IconButton
-            label="引用项目文件"
+            label={t('composer.mention')}
             icon={<AtSign />}
             size="sm"
             onClick={() => {
@@ -404,7 +414,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
         <ModelPicker value={model} onChange={props.onModelChange} />
         <ModePicker value={mode} onChange={props.onModeChange} />
         {modelRec?.capabilities.thinking && (
-          <Tooltip content={thinking ? '深度思考：已开启' : '深度思考：已关闭'}>
+          <Tooltip content={thinking ? t('composer.thinkingOn') : t('composer.thinkingOff')}>
             <button
               type="button"
               aria-pressed={thinking}
@@ -415,26 +425,26 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
               )}
             >
               <Brain className="size-3.5" strokeWidth={1.75} />
-              思考
+              {t('composer.thinking')}
             </button>
           </Tooltip>
         )}
         <div className="ml-auto flex items-center gap-1.5">
-          <Tooltip content={project ? project.path : '打开一个文件夹，让 AI 读写代码、执行命令'}>
+          <Tooltip content={project ? project.path : t('composer.openFolderHint')}>
             <button
               type="button"
               onClick={() => void (project ? useApp.getState().openPanel('files') : openProjectFolder())}
               className="flex h-7 max-w-[160px] items-center gap-1.5 rounded-md px-2 text-sm text-tertiary transition-colors hover:bg-subtle hover:text-secondary"
             >
               <FolderOpen className="size-3.5 shrink-0" strokeWidth={1.75} />
-              <span className="truncate">{project ? project.name : '打开文件夹'}</span>
+              <span className="truncate">{project ? project.name : t('common.openFolder')}</span>
             </button>
           </Tooltip>
           {running ? (
-            <Tooltip content="停止生成" shortcut="Esc">
+            <Tooltip content={t('composer.stop')} shortcut="Esc">
               <button
                 type="button"
-                aria-label="停止生成"
+                aria-label={t('composer.stop')}
                 onClick={props.onStop}
                 className="flex size-8 items-center justify-center rounded-full bg-inverse text-on-inverse transition-transform active:scale-95"
               >
@@ -442,10 +452,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
               </button>
             </Tooltip>
           ) : (
-            <Tooltip content="发送" shortcut={sendOnEnter ? 'Enter' : `${modKey}+Enter`}>
+            <Tooltip content={t('composer.send')} shortcut={sendOnEnter ? 'Enter' : `${modKey}+Enter`}>
               <button
                 type="button"
-                aria-label="发送"
+                aria-label={t('composer.send')}
                 disabled={!canSend}
                 onClick={() => void send()}
                 className={cn(

@@ -9,21 +9,24 @@ import { formatTokens } from './constants';
 import { errorMessage, SettingsGroup, SettingsPage, SettingsRow } from './parts';
 import { AppMark } from './AppMark';
 import { installUpdate, useUpdateStatus } from './use-update-status';
+import { t as translate } from '../../i18n/core';
+import { useT, type MessageKey } from '../../i18n';
 
 type SystemInfo = Awaited<ReturnType<typeof api.system.info>>;
 
-const SHORTCUTS: Array<{ keys: string[]; label: string }> = [
-  { keys: ['Ctrl', 'K'], label: '命令面板' },
-  { keys: ['Ctrl', 'N'], label: '新对话' },
-  { keys: ['Ctrl', 'B'], label: '折叠 / 展开左栏' },
-  { keys: ['Ctrl', 'J'], label: '切换右侧面板' },
-  { keys: ['Ctrl', ','], label: '设置' },
-  { keys: ['Ctrl', '/'], label: '快捷键速查' },
+const SHORTCUTS: Array<{ keys: string[]; label: MessageKey }> = [
+  { keys: ['Ctrl', 'K'], label: 'shortcuts.palette' },
+  { keys: ['Ctrl', 'N'], label: 'common.newChat' },
+  { keys: ['Ctrl', 'B'], label: 'command.toggleSidebar' },
+  { keys: ['Ctrl', 'J'], label: 'command.togglePanel' },
+  { keys: ['Ctrl', ','], label: 'common.settings' },
+  { keys: ['Ctrl', '/'], label: 'shortcuts.list' },
 ];
 
 export function AboutPane(): ReactElement {
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [usage, setUsage] = useState<UsageSummary[] | null>(null);
+  const t = useT();
 
   useEffect(() => {
     let alive = true;
@@ -45,7 +48,7 @@ export function AboutPane(): ReactElement {
     try {
       await api.system.showItemInFolder(info.dataDir);
     } catch (e) {
-      toast.error('无法打开目录', { description: errorMessage(e) });
+      toast.error(t('about.openDirFailed'), { description: errorMessage(e) });
     }
   };
 
@@ -55,13 +58,13 @@ export function AboutPane(): ReactElement {
   );
 
   return (
-    <SettingsPage title="关于">
+    <SettingsPage title={t('settings.tab.about')}>
       <div className="flex items-center gap-4 px-1 py-2">
         <AppMark size="lg" />
         <div className="min-w-0">
           <div className="text-xl font-semibold text-primary">HuaYe Agent</div>
           <div className="mt-0.5 text-sm text-secondary">
-            {info ? `版本 ${info.version}` : '读取中…'}
+            {info ? t('about.version', { version: info.version }) : t('common.loading')}
             {info ? <span className="text-tertiary"> · {platformName(info.platform)}</span> : null}
           </div>
         </div>
@@ -69,41 +72,41 @@ export function AboutPane(): ReactElement {
 
       <UpdateGroup />
 
-      <SettingsGroup title="运行环境">
-        <SettingsRow label="数据目录" description={info?.dataDir ?? '读取中…'}>
+      <SettingsGroup title={t('about.environment')}>
+        <SettingsRow label={t('about.dataDir')} description={info?.dataDir ?? t('common.loading')}>
           <Button size="sm" icon={<FolderOpen />} disabled={!info} onClick={() => void openDataDir()}>
-            打开
+            {t('common.open')}
           </Button>
         </SettingsRow>
-        <SettingsRow label="终端" description="Agent 执行命令使用的 Shell">
+        <SettingsRow label={t('about.shell')} description={t('about.shell.desc')}>
           <span className="max-w-60 truncate font-mono text-xs text-secondary" title={info?.shell}>
             {info?.shell ?? '—'}
           </span>
         </SettingsRow>
-        <SettingsRow label="Docker 沙箱" description="可用时可以把命令放进容器里执行">
+        <SettingsRow label={t('about.docker')} description={t('about.docker.desc')}>
           {info ? (
             <Badge tone={info.dockerAvailable ? 'success' : 'neutral'} dot>
-              {info.dockerAvailable ? '可用' : '未检测到'}
+              {info.dockerAvailable ? t('about.docker.available') : t('about.docker.missing')}
             </Badge>
           ) : null}
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title="用量统计" footer="按模型累计的 token 用量，仅统计本机记录。">
+      <SettingsGroup title={t('about.usage')} footer={t('about.usage.footer')}>
         {usage === null ? (
           <div className="flex justify-center py-4">
             <Spinner size="sm" />
           </div>
         ) : usage.length === 0 ? (
-          <p className="px-3.5 py-3 text-sm text-tertiary">还没有用量记录。</p>
+          <p className="px-3.5 py-3 text-sm text-tertiary">{t('about.usage.empty')}</p>
         ) : (
           <table className="w-full text-sm">
             <thead>
               <tr className="text-xs text-tertiary">
-                <th className="px-3.5 py-2 text-left font-medium">模型</th>
-                <th className="px-3.5 py-2 text-right font-medium">输入</th>
-                <th className="px-3.5 py-2 text-right font-medium">输出</th>
-                <th className="px-3.5 py-2 text-right font-medium">消息</th>
+                <th className="px-3.5 py-2 text-left font-medium">{t('about.usage.model')}</th>
+                <th className="px-3.5 py-2 text-right font-medium">{t('about.usage.input')}</th>
+                <th className="px-3.5 py-2 text-right font-medium">{t('about.usage.output')}</th>
+                <th className="px-3.5 py-2 text-right font-medium">{t('about.usage.messages')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border border-t border-border">
@@ -119,7 +122,7 @@ export function AboutPane(): ReactElement {
               ))}
               {total && usage.length > 1 ? (
                 <tr className="bg-subtle/50 font-medium">
-                  <td className="px-3.5 py-2 text-primary">合计</td>
+                  <td className="px-3.5 py-2 text-primary">{t('about.usage.total')}</td>
                   <td className="px-3.5 py-2 text-right text-primary tabular-nums">{formatTokens(total.input)}</td>
                   <td className="px-3.5 py-2 text-right text-primary tabular-nums">{formatTokens(total.output)}</td>
                   <td className="px-3.5 py-2 text-right text-primary tabular-nums">{total.messages}</td>
@@ -130,11 +133,11 @@ export function AboutPane(): ReactElement {
         )}
       </SettingsGroup>
 
-      <SettingsGroup title="常用快捷键" footer={`在任意位置按 ${isMac ? '⌘' : 'Ctrl'}+/ 查看全部快捷键。`}>
+      <SettingsGroup title={t('about.shortcuts')} footer={t('about.shortcuts.footer', { mod: isMac ? '⌘' : 'Ctrl' })}>
         <div className="grid grid-cols-2 divide-border">
           {SHORTCUTS.map((s) => (
             <div key={s.label} className="flex min-h-10 items-center justify-between gap-3 border-b border-border px-3.5 py-2 odd:border-r [&:nth-last-child(-n+2)]:border-b-0">
-              <span className="text-sm text-primary">{s.label}</span>
+              <span className="text-sm text-primary">{t(s.label)}</span>
               <Kbd keys={s.keys} />
             </div>
           ))}
@@ -144,19 +147,18 @@ export function AboutPane(): ReactElement {
   );
 }
 
-const AUTO_HINT = '启动时与每 6 小时自动检查，新版本在后台下载';
-
 /** 每个状态对应的标题、说明与右侧操作；只有 ready 时出现主按钮，避免误触重启。 */
 function UpdateGroup(): ReactElement {
   const status = useUpdateStatus();
   const [checking, setChecking] = useState(false);
+  const t = useT();
 
   const check = async () => {
     setChecking(true);
     try {
       await api.updates.check();
     } catch (e) {
-      toast.error('检查更新失败', { description: errorMessage(e) });
+      toast.error(t('update.checkFailed'), { description: errorMessage(e) });
     } finally {
       setChecking(false);
     }
@@ -179,7 +181,7 @@ function UpdateGroup(): ReactElement {
   switch (status?.state) {
     case undefined:
     case 'disabled':
-      control = checkButton('检查更新', true);
+      control = checkButton(t('update.check'), true);
       break;
     case 'downloading':
       control = <span className="text-xs text-secondary tabular-nums">{status.percent}%</span>;
@@ -187,57 +189,59 @@ function UpdateGroup(): ReactElement {
     case 'ready':
       control = (
         <Button size="sm" variant="primary" icon={<RotateCw />} onClick={() => void installUpdate()}>
-          重启并更新
+          {t('update.restart')}
         </Button>
       );
       break;
     case 'error':
-      control = checkButton('重试');
+      control = checkButton(t('common.retry'));
       break;
     default:
-      control = checkButton('检查更新');
+      control = checkButton(t('update.check'));
   }
 
   return (
-    <SettingsGroup title="软件更新">
+    <SettingsGroup title={t('update.title')}>
       <SettingsRow label={view.label} description={view.description}>
         {control}
       </SettingsRow>
       {status?.state === 'downloading' ? (
         <div className="px-3.5 pb-3">
-          <Progress value={status.percent} label="更新下载进度" />
+          <Progress value={status.percent} label={t('update.progress')} />
         </div>
       ) : null}
     </SettingsGroup>
   );
 }
 
+// 在渲染期间调用（UpdateGroup 已订阅语言），所以用非 hook 的 t 也会随语言更新
 function describe(s: UpdateStatus | null): { label: ReactNode; description: ReactNode } {
+  const autoHint = translate('update.autoHint');
   switch (s?.state) {
     case undefined:
-      return { label: '软件更新', description: '读取中…' };
+      return { label: translate('update.title'), description: translate('common.loading') };
     case 'disabled':
-      return { label: s.reason, description: '安装版会在启动时与每 6 小时自动检查' };
+      return { label: s.reason, description: translate('update.disabledHint') };
     case 'idle':
-      return { label: '自动检查已开启', description: AUTO_HINT };
+      return { label: translate('update.idle'), description: autoHint };
     case 'checking':
-      return { label: '正在检查更新…', description: AUTO_HINT };
+      return { label: translate('update.checking'), description: autoHint };
     case 'latest':
       return {
         label: (
           <span className="inline-flex items-center gap-1.5">
             <CircleCheck className="size-4 text-success" strokeWidth={1.75} />
-            已是最新版本
+            {translate('update.latest')}
           </span>
         ),
-        description: `上次检查：${formatTime(s.checkedAt)}`,
+        description: translate('update.lastChecked', { time: formatTime(s.checkedAt) }),
       };
     case 'downloading':
-      return { label: `正在下载新版本 ${s.version}`.trim(), description: '下载完成后会提示你重启，不会打断当前工作' };
+      return { label: translate('update.downloading', { version: s.version }).trim(), description: translate('update.downloading.desc') };
     case 'ready':
-      return { label: `新版本 ${s.version} 已就绪`, description: '重启应用即可完成更新' };
+      return { label: translate('update.ready', { version: s.version }), description: translate('update.ready.desc') };
     case 'error':
-      return { label: '检查更新失败', description: <span className="break-words text-danger">{s.message}</span> };
+      return { label: translate('update.checkFailed'), description: <span className="break-words text-danger">{s.message}</span> };
   }
 }
 

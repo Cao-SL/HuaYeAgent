@@ -45,6 +45,8 @@ import {
   rowClass,
   useDebouncedCallback,
 } from './shared';
+import { t as translate } from '../../i18n/core';
+import { useT, type MessageKey } from '../../i18n';
 
 type Pending =
   | { kind: 'create'; parent: string; type: 'file' | 'dir' }
@@ -57,7 +59,7 @@ interface MenuState {
   node: FileNode | null;
 }
 
-const REVEAL_LABEL = isMac ? '在访达中显示' : '在资源管理器中显示';
+const REVEAL_LABEL: MessageKey = isMac ? 'common.showInFinder' : 'common.showInExplorer';
 
 function sortNodes(list: FileNode[]): FileNode[] {
   return [...list].sort((a, b) =>
@@ -81,6 +83,7 @@ const isUnder = (p: string, base: string): boolean => p === base || p.startsWith
 
 export function FilesTab({ projectId }: { projectId: string }): ReactElement {
   const filePath = useApp((s) => s.panel.filePath);
+  const tr = useT();
   const [tree, setTree] = useState<Record<string, FileNode[]>>({});
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [rootState, setRootState] = useState<{ loading: boolean; error: string | null }>({ loading: true, error: null });
@@ -198,7 +201,7 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
       else next.delete(dir);
       return next;
     });
-    if (opening) void loadDir(dir).catch((e: unknown) => toast.error('无法读取目录', { description: errMsg(e) }));
+    if (opening) void loadDir(dir).catch((e: unknown) => toast.error(translate('files.readDirFailed'), { description: errMsg(e) }));
   };
 
   /** 新建的目标目录：选中目录则建在里面，选中文件则建在同级 */
@@ -229,7 +232,7 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
       const ok = await attempt(async () => {
         await api.files.create(projectId, path, p.type);
         return true;
-      }, p.type === 'dir' ? '无法新建文件夹' : '无法新建文件');
+      }, p.type === 'dir' ? translate('files.newFolderFailed') : translate('files.newFileFailed'));
       if (!ok) return;
       await loadDir(p.parent).catch(() => undefined);
       setSelected(path);
@@ -241,7 +244,7 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
     const ok = await attempt(async () => {
       await api.files.rename(projectId, p.path, to);
       return true;
-    }, '重命名失败');
+    }, translate('files.renameFailed'));
     if (!ok) return;
     moveDraft(projectId, p.path, to);
     setExpanded((prev) => new Set([...prev].map((d) => (isUnder(d, p.path) ? to + d.slice(p.path.length) : d))));
@@ -256,9 +259,9 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
     const ok = await attempt(async () => {
       await api.files.delete(projectId, node.path);
       return true;
-    }, '删除失败');
+    }, translate('common.deleteFailed'));
     if (!ok) return;
-    toast.success('已移到回收站', { description: node.name });
+    toast.success(translate('files.trashed'), { description: node.name });
     dropDraft(projectId, node.path);
     if (filePath && isUnder(filePath, node.path)) closeFile();
     if (selected && isUnder(selected, node.path)) setSelected(null);
@@ -319,7 +322,7 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
         <FileIcon name="" dir={pending.type === 'dir'} className={pending.type === 'dir' ? 'text-accent' : 'text-secondary'} />
         <InlineName
           initial=""
-          placeholder={pending.type === 'dir' ? '文件夹名称' : '文件名称'}
+          placeholder={pending.type === 'dir' ? tr('files.folderName') : tr('files.fileName')}
           onCommit={(v) => void commitPending(v)}
           onCancel={() => setPending(null)}
         />
@@ -377,11 +380,11 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
           ) : (
             <span className="min-w-0 truncate">{node.name}</span>
           )}
-          {draft ? <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label="未保存" /> : null}
+          {draft ? <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label={tr('editor.unsaved')} /> : null}
           {renaming ? null : (
             <span className={rowActionsClass}>
               <IconButton
-                label="更多操作"
+                label={tr('common.moreActions')}
                 size="xs"
                 icon={<Ellipsis />}
                 hideTooltip
@@ -411,12 +414,12 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
           ref={searchRef}
           size="sm"
           value={query}
-          placeholder="搜索文件"
-          aria-label="搜索文件"
+          placeholder={tr('files.search')}
+          aria-label={tr('files.search')}
           leading={<Search />}
           trailing={
             query ? (
-              <IconButton label="清除" size="xs" icon={<X />} hideTooltip onClick={() => setQuery('')} />
+              <IconButton label={tr('files.clear')} size="xs" icon={<X />} hideTooltip onClick={() => setQuery('')} />
             ) : undefined
           }
           className="min-w-0 flex-1"
@@ -433,16 +436,16 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
             }
           }}
         />
-        <IconButton label="新建文件" size="sm" icon={<FilePlus />} onClick={() => startCreate(targetDir(null), 'file')} />
-        <IconButton label="新建文件夹" size="sm" icon={<FolderPlus />} onClick={() => startCreate(targetDir(null), 'dir')} />
-        <IconButton label="全部折叠" size="sm" icon={<ChevronsDownUp />} onClick={() => setExpanded(new Set())} />
-        <IconButton label="刷新" size="sm" icon={<RefreshCw />} onClick={() => void refresh()} />
+        <IconButton label={tr('files.newFile')} size="sm" icon={<FilePlus />} onClick={() => startCreate(targetDir(null), 'file')} />
+        <IconButton label={tr('files.newFolder')} size="sm" icon={<FolderPlus />} onClick={() => startCreate(targetDir(null), 'dir')} />
+        <IconButton label={tr('files.collapseAll')} size="sm" icon={<ChevronsDownUp />} onClick={() => setExpanded(new Set())} />
+        <IconButton label={tr('common.refresh')} size="sm" icon={<RefreshCw />} onClick={() => void refresh()} />
       </Toolbar>
 
       <ScrollArea
         ref={listRef}
         role="tree"
-        aria-label="项目文件"
+        aria-label={tr('files.tree')}
         className="flex-1 px-1.5 py-1"
         onContextMenu={(e) => {
           e.preventDefault();
@@ -451,7 +454,7 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
       >
         {results !== null ? (
           results.length === 0 ? (
-            <EmptyState icon={<Search />} title="没有匹配的文件" description={`换个关键词试试：“${query.trim()}”`} />
+            <EmptyState icon={<Search />} title={tr('files.noMatch')} description={tr('files.noMatch.desc', { query: query.trim() })} />
           ) : (
             results.map((p) => (
               <div
@@ -493,7 +496,7 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
           </div>
         ) : rootState.error ? (
           <EmptyState
-            title="无法读取项目目录"
+            title={tr('files.loadFailed')}
             description={rootState.error}
             action={
               <Button
@@ -504,16 +507,16 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
                     .catch((e: unknown) => setRootState({ loading: false, error: errMsg(e) }));
                 }}
               >
-                重试
+                {tr('common.retry')}
               </Button>
             }
           />
         ) : rows.length === 0 ? (
           <EmptyState
             icon={<FilePlus />}
-            title="文件夹是空的"
-            description="新建一个文件开始吧"
-            action={<Button onClick={() => startCreate('', 'file')}>新建文件</Button>}
+            title={tr('files.empty')}
+            description={tr('files.empty.desc')}
+            action={<Button onClick={() => startCreate('', 'file')}>{tr('files.newFile')}</Button>}
           />
         ) : (
           rows
@@ -532,10 +535,10 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
           {menuDir ? (
             <>
               <DropdownMenuItem icon={<FilePlus />} onSelect={deferred(() => startCreate(menuNode?.path ?? '', 'file'))}>
-                新建文件
+                {tr('files.newFile')}
               </DropdownMenuItem>
               <DropdownMenuItem icon={<FolderPlus />} onSelect={deferred(() => startCreate(menuNode?.path ?? '', 'dir'))}>
-                新建文件夹
+                {tr('files.newFolder')}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
             </>
@@ -547,13 +550,13 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
                 shortcut="F2"
                 onSelect={deferred(() => setPending({ kind: 'rename', path: menuNode.path, type: menuNode.type }))}
               >
-                重命名
+                {tr('common.rename')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 icon={<ClipboardCopy />}
-                onSelect={() => void copyText(menuNode.path).then((ok) => ok && toast.success('已复制相对路径'))}
+                onSelect={() => void copyText(menuNode.path).then((ok) => ok && toast.success(tr('files.pathCopied')))}
               >
-                复制相对路径
+                {tr('files.copyPath')}
               </DropdownMenuItem>
             </>
           ) : null}
@@ -561,13 +564,13 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
             icon={<ExternalLink />}
             onSelect={() => void attempt(() => api.files.reveal(projectId, menuNode?.path ?? ''))}
           >
-            {REVEAL_LABEL}
+            {tr(REVEAL_LABEL)}
           </DropdownMenuItem>
           {menuNode ? (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem icon={<Trash />} danger shortcut={isMac ? 'Cmd+Backspace' : 'Del'} onSelect={() => void remove(menuNode)}>
-                删除
+                {tr('common.delete')}
               </DropdownMenuItem>
             </>
           ) : null}
@@ -596,6 +599,7 @@ function InlineName({
   const ref = useRef<HTMLInputElement>(null);
   const done = useRef(false);
   const [value, setValue] = useState(initial);
+  const tr = useT();
 
   useEffect(() => {
     const id = requestAnimationFrame(() => {
@@ -622,7 +626,7 @@ function InlineName({
       size="sm"
       value={value}
       placeholder={placeholder}
-      aria-label={placeholder ?? '名称'}
+      aria-label={placeholder ?? tr('models.name')}
       className="selectable h-5 min-w-0 flex-1 px-1"
       onClick={(e) => e.stopPropagation()}
       onChange={(e) => setValue(e.target.value)}

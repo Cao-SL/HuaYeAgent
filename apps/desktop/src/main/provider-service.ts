@@ -7,6 +7,7 @@ import {
 import { newId, type ModelInfo, type ModelProvider, type ProviderConfig, type ProviderError } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
 import type { ProviderInput, TestResult } from '../shared/api';
+import { mt } from './i18n';
 
 /** 管理 provider 实例（按配置缓存）与模型列表刷新 */
 export class ProviderService {
@@ -16,9 +17,9 @@ export class ProviderService {
 
   get(providerId: string): ModelProvider {
     const config = this.store.getProviderConfig(providerId);
-    if (!config) throw new Error('模型服务不存在，可能已被删除，请重新选择模型');
-    if (!config.enabled) throw new Error(`模型服务「${config.name}」已停用`);
-    if (!config.apiKey && config.protocol !== 'mock') throw new Error(`模型服务「${config.name}」还没有填写 API Key`);
+    if (!config) throw new Error(mt('error.providerMissing'));
+    if (!config.enabled) throw new Error(mt('error.providerDisabled', { name: config.name }));
+    if (!config.apiKey && config.protocol !== 'mock') throw new Error(mt('error.providerNoKey', { name: config.name }));
     const key = JSON.stringify(config);
     const hit = this.cache.get(providerId);
     if (hit && hit.key === key) return hit.provider;

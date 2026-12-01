@@ -11,6 +11,7 @@ import {
 } from '@huaye/ui';
 import type { ApprovalChoice, ApprovalRequest } from '@huaye/shared';
 import { api } from '../../lib/api';
+import { useT } from '../../i18n';
 
 function isTyping(el: EventTarget | null): boolean {
   const t = el as HTMLElement | null;
@@ -23,6 +24,7 @@ export function ApprovalCard({ request, primary }: { request: ApprovalRequest; p
   const [denying, setDenying] = useState(false);
   const [feedback, setFeedback] = useState('');
   const { action } = request;
+  const t = useT();
 
   const respond = (choice: ApprovalChoice, fb?: string) => {
     if (busy) return;
@@ -52,7 +54,7 @@ export function ApprovalCard({ request, primary }: { request: ApprovalRequest; p
         <div className="min-w-0 flex-1 px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-medium text-primary">
             <ShieldAlert className="size-4 text-warning" strokeWidth={1.75} />
-            需要你的批准
+            {t('approval.title')}
           </div>
           <div className="mt-1.5 text-sm text-primary">{action.summary}</div>
           {action.command && (
@@ -84,38 +86,38 @@ export function ApprovalCard({ request, primary }: { request: ApprovalRequest; p
                   if (e.key === 'Enter') respond('deny', feedback.trim() || undefined);
                   if (e.key === 'Escape') setDenying(false);
                 }}
-                placeholder="告诉 AI 为什么拒绝或应该怎么做（可选），回车确认"
+                placeholder={t('approval.feedbackPlaceholder')}
                 className="h-7 min-w-0 flex-1 rounded-md border border-border bg-surface px-2 text-sm outline-none focus:ring-2 focus:ring-accent"
               />
               <Button size="sm" variant="danger" loading={busy} onClick={() => respond('deny', feedback.trim() || undefined)}>
-                拒绝
+                {t('approval.deny')}
               </Button>
             </div>
           ) : (
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button size="sm" variant="primary" loading={busy} onClick={() => respond('allow_once')}>
-                允许 {primary && <Kbd size="sm" className="ml-1 opacity-70">Y</Kbd>}
+                {t('approval.allow')} {primary && <Kbd size="sm" className="ml-1 opacity-70">Y</Kbd>}
               </Button>
               <div className="flex">
                 <Button size="sm" variant="secondary" disabled={busy} onClick={() => respond('allow_session')} className="rounded-r-none">
-                  本会话允许 {primary && <Kbd size="sm" className="ml-1">A</Kbd>}
+                  {t('approval.allowSession')} {primary && <Kbd size="sm" className="ml-1">A</Kbd>}
                 </Button>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button size="sm" variant="secondary" disabled={busy} aria-label="更多允许选项" className="rounded-l-none border-l border-border px-1.5">
+                    <Button size="sm" variant="secondary" disabled={busy} aria-label={t('approval.moreOptions')} className="rounded-l-none border-l border-border px-1.5">
                       <ChevronDown className="size-3.5" />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="start">
                     <DropdownMenuItem onSelect={() => respond('allow_always')}>
-                      总是允许
+                      {t('approval.allowAlways')}
                       {request.suggestedPattern && <span className="ml-2 font-mono text-xs text-tertiary">{request.suggestedPattern}</span>}
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDenying(true)} className={cn('text-danger')}>
-                拒绝 {primary && <Kbd size="sm" className="ml-1">N</Kbd>}
+                {t('approval.deny')} {primary && <Kbd size="sm" className="ml-1">N</Kbd>}
               </Button>
             </div>
           )}

@@ -15,13 +15,22 @@ import {
   toast,
 } from '@huaye/ui';
 import { listThemes, validateDeck, type Deck, type ImageRef } from '@huaye/pptx';
-import { DeckPreview } from '@huaye/pptx/react';
+import { DeckPreview, type DeckPreviewStrings } from '@huaye/pptx/react';
 import type { DeckRecord } from '@huaye/shared';
 import { api, assetUrl, onEvent } from '../../lib/api';
 import { useApp } from '../../stores/app';
 import { ScopeToggle, Toolbar, attempt, errMsg, type Scope } from './shared';
+import { t as translate } from '../../i18n/core';
+import { useT, type MessageKey } from '../../i18n';
 
 const THEMES = listThemes();
+
+// 演示主题名来自 @huaye/pptx 的数据（中文），界面里按 id 换成当前语言；未知主题沿用原名
+const THEME_NAME_KEYS: Record<string, MessageKey> = {
+  aurora: 'deck.theme.aurora',
+  paper: 'deck.theme.paper',
+  midnight: 'deck.theme.midnight',
+};
 
 function resolveImageUrl(ref: ImageRef): string | undefined {
   if ('assetId' in ref) return assetUrl(ref.assetId);
@@ -39,6 +48,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 export function DeckTab({ active }: { active: boolean }): ReactElement {
   const activeId = useApp((s) => s.activeId);
+  const t = useT();
   const deckId = useApp((s) => s.panel.deckId);
   const [scopePref, setScope] = useState<Scope>('conversation');
   const scope: Scope = activeId ? scopePref : 'all';
@@ -53,7 +63,7 @@ export function DeckTab({ active }: { active: boolean }): ReactElement {
       const list = await api.decks.list(scope === 'conversation' && activeId ? activeId : undefined);
       setDecks([...list].sort((a, b) => b.updatedAt - a.updatedAt));
     } catch (e) {
-      toast.error('无法读取演示文稿', { description: errMsg(e) });
+      toast.error(translate('deck.loadFailed'), { description: errMsg(e) });
       setDecks([]);
     }
   }, [scope, activeId]);
@@ -69,7 +79,7 @@ export function DeckTab({ active }: { active: boolean }): ReactElement {
     try {
       const rec = await api.decks.get(id);
       setCurrent(rec);
-      setCurrentError(rec ? null : '这份演示文稿已不存在');
+      setCurrentError(rec ? null : translate('deck.gone'));
     } catch (e) {
       setCurrentError(errMsg(e));
     }
@@ -101,8 +111,24 @@ export function DeckTab({ active }: { active: boolean }): ReactElement {
   const options = useMemo(() => {
     const list = decks ?? [];
     const all = current && !list.some((d) => d.id === current.id) ? [current, ...list] : list;
-    return all.map((d) => ({ value: d.id, label: d.title || '未命名演示' }));
-  }, [decks, current]);
+    return all.map((d) => ({ value: d.id, label: d.title || t('deck.untitled') }));
+  }, [decks, current, t]);
+
+  const previewStrings = useMemo<DeckPreviewStrings>(
+    () => ({
+      preview: (title) => t('deck.preview', { title }),
+      thumbnails: t('deck.thumbnails'),
+      slide: (n) => t('deck.slide', { n }),
+      layoutWarning: t('deck.layoutWarning'),
+      prev: t('deck.prev'),
+      next: t('deck.next'),
+      present: t('deck.present'),
+      notes: t('deck.notes'),
+      presentMode: t('deck.presentMode'),
+      exitPresent: t('deck.exitPresent'),
+    }),
+    [t],
+  );
 
   const setTheme = async (themeId: string): Promise<void> => {
     if (!current || !parsed?.ok) return;
@@ -111,16 +137,16 @@ export function DeckTab({ active }: { active: boolean }): ReactElement {
     const prev = current;
     // 乐观更新：主题切换应即时可见，失败再回滚
     setCurrent({ ...current, deck: next });
-    const rec = await attempt(() => api.decks.save(current.id, next), '主题保存失败');
+    const rec = await attempt(() => api.decks.save(current.id, next), t('deck.themeSaveFailed'));
     setCurrent(rec ?? prev);
   };
 
   const exportPptx = async (): Promise<void> => {
     if (!current) return;
     setExporting(true);
-    const ok = await attempt(() => api.decks.exportPptx(current.id), '导出失败');
+    const ok = await attempt(() => api.decks.exportPptx(current.id), t('deck.exportFailed'));
     setExporting(false);
-    if (ok) toast.success('已导出 PPTX');
+    if (ok) toast.success(t('deck.exported'));
   };
 
   const toolbar = (
@@ -129,7 +155,7 @@ export function DeckTab({ active }: { active: boolean }): ReactElement {
         <Select
           size="sm"
           variant="ghost"
-          aria-label="选择演示文稿"
+          aria-label={t('deck.select')}
           options={options}
           value={selectedId}
           onValueChange={(id) => useApp.getState().openPanel('deck', { deckId: id })}
@@ -137,39 +163,39 @@ export function DeckTab({ active }: { active: boolean }): ReactElement {
         />
       ) : (
         <span className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-primary" title={current?.title}>
-          {current?.title ?? '演示文稿'}
+          {current?.title ?? t('deck.deck')}
         </span>
       )}
       {activeId ? <ScopeToggle value={scope} onChange={setScope} /> : null}
-      <IconButton label="刷新" size="sm" icon={<RefreshCw />} onClick={() => void reloadList()} />
+      <IconButton label={t('common.refresh')} size="sm" icon={<RefreshCw />} onClick={() => void reloadList()} />
       {current && parsed?.ok ? (
         <>
           <DropdownMenu>
-            <Tooltip content="主题">
+            <Tooltip content={t('general.theme')}>
               <DropdownMenuTrigger asChild>
-                <IconButton label="主题" hideTooltip size="sm" icon={<Palette />} />
+                <IconButton label={t('general.theme')} hideTooltip size="sm" icon={<Palette />} />
               </DropdownMenuTrigger>
             </Tooltip>
             <DropdownMenuContent align="end" className="min-w-52">
-              <DropdownMenuLabel>演示主题</DropdownMenuLabel>
-              {THEMES.map((t) => (
-                <DropdownMenuItem key={t.id} onSelect={() => void setTheme(t.id)}>
+              <DropdownMenuLabel>{t('deck.theme')}</DropdownMenuLabel>
+              {THEMES.map((theme) => (
+                <DropdownMenuItem key={theme.id} onSelect={() => void setTheme(theme.id)}>
                   <span className="flex min-w-0 flex-1 items-center gap-2">
                     <span className="flex shrink-0 overflow-hidden rounded-sm border border-border">
-                      {t.swatch.map((c, i) => (
+                      {theme.swatch.map((c, i) => (
                         // 色块展示的是主题数据本身的颜色，不属于界面 token
                         <span key={i} className="size-3" style={{ backgroundColor: c }} />
                       ))}
                     </span>
-                    <span className="truncate">{t.name}</span>
+                    <span className="truncate">{THEME_NAME_KEYS[theme.id] ? t(THEME_NAME_KEYS[theme.id]!) : theme.name}</span>
                   </span>
-                  {themeIdOf(parsed.deck) === t.id ? <Check className="text-accent!" /> : null}
+                  {themeIdOf(parsed.deck) === theme.id ? <Check className="text-accent!" /> : null}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
           <IconButton
-            label="导出 PPTX"
+            label={t('deck.export')}
             size="sm"
             icon={<Download />}
             loading={exporting}
@@ -193,11 +219,11 @@ export function DeckTab({ active }: { active: boolean }): ReactElement {
       <EmptyState
         className="flex-1"
         icon={<Presentation />}
-        title={scope === 'conversation' ? '这个会话还没有演示文稿' : '还没有演示文稿'}
-        description="在对话中让 Agent 帮你做 PPT，例如：“做一份介绍产品亮点的 8 页演示”。"
+        title={scope === 'conversation' ? t('deck.emptyInChat') : t('deck.empty')}
+        description={t('deck.empty.desc')}
         action={
           scope === 'conversation' ? (
-            <Button onClick={() => setScope('all')}>查看全部演示</Button>
+            <Button onClick={() => setScope('all')}>{t('deck.viewAll')}</Button>
           ) : undefined
         }
       />
@@ -207,11 +233,11 @@ export function DeckTab({ active }: { active: boolean }): ReactElement {
       <EmptyState
         className="flex-1"
         icon={<Presentation />}
-        title="无法打开演示文稿"
+        title={t('deck.openFailed')}
         description={currentError ?? undefined}
         action={
           deckId ? (
-            <Button onClick={() => useApp.getState().openPanel('deck', { deckId: undefined })}>返回最近的演示</Button>
+            <Button onClick={() => useApp.getState().openPanel('deck', { deckId: undefined })}>{t('deck.backToRecent')}</Button>
           ) : undefined
         }
       />
@@ -221,7 +247,7 @@ export function DeckTab({ active }: { active: boolean }): ReactElement {
       <EmptyState
         className="flex-1"
         icon={<Presentation />}
-        title="演示文稿数据有误"
+        title={t('deck.invalid')}
         description={
           <span className="selectable block text-left font-mono text-xs whitespace-pre-wrap">
             {parsed.errors.slice(0, 5).join('\n')}
@@ -240,6 +266,7 @@ export function DeckTab({ active }: { active: boolean }): ReactElement {
             onSlideChange={setSlide}
             resolveImageUrl={resolveImageUrl}
             className="h-full"
+            strings={previewStrings}
           />
         </div>
       </div>

@@ -46,6 +46,7 @@ import {
   rowClass,
   useDebouncedCallback,
 } from './shared';
+import { useT, type MessageKey } from '../../i18n';
 
 /** 提交说明按项目暂存在模块级：切页签或关面板不会丢 */
 const messages = new Map<string, string>();
@@ -56,17 +57,21 @@ interface Entry {
   code: string;
 }
 
-const STATUS: Record<string, { letter: string; label: string; className: string }> = {
-  M: { letter: 'M', label: '已修改', className: 'text-warning' },
-  A: { letter: 'A', label: '新增', className: 'text-success' },
-  D: { letter: 'D', label: '已删除', className: 'text-danger' },
-  R: { letter: 'R', label: '重命名', className: 'text-accent' },
-  C: { letter: 'C', label: '复制', className: 'text-accent' },
-  U: { letter: '!', label: '冲突', className: 'text-danger' },
-  '?': { letter: 'U', label: '未跟踪', className: 'text-success' },
+const STATUS: Record<string, { letter: string; label: MessageKey; className: string }> = {
+  M: { letter: 'M', label: 'git.status.modified', className: 'text-warning' },
+  A: { letter: 'A', label: 'git.status.added', className: 'text-success' },
+  D: { letter: 'D', label: 'git.status.deleted', className: 'text-danger' },
+  R: { letter: 'R', label: 'git.status.renamed', className: 'text-accent' },
+  C: { letter: 'C', label: 'git.status.copied', className: 'text-accent' },
+  U: { letter: '!', label: 'git.status.conflict', className: 'text-danger' },
+  '?': { letter: 'U', label: 'git.status.untracked', className: 'text-success' },
 };
 
-const FALLBACK_STATUS = { letter: 'M', label: '已修改', className: 'text-warning' };
+const FALLBACK_STATUS: { letter: string; label: MessageKey; className: string } = {
+  letter: 'M',
+  label: 'git.status.modified',
+  className: 'text-warning',
+};
 
 const has = (c: string): boolean => c.trim() !== '' && c !== '!';
 const cleanPath = (p: string): string => (p.includes(' -> ') ? (p.split(' -> ').pop() ?? p) : p);
@@ -83,6 +88,7 @@ function split(status: GitStatus): { staged: Entry[]; changes: Entry[] } {
 }
 
 export function GitTab({ projectId, active }: { projectId: string; active: boolean }): ReactElement {
+  const t = useT();
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessageState] = useState(() => messages.get(projectId) ?? '');
@@ -138,9 +144,9 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
     });
     await reload();
   };
-  const stage = (paths: string[]): Promise<void> => withBusy(paths, () => api.git.stage(projectId, paths), '暂存失败');
+  const stage = (paths: string[]): Promise<void> => withBusy(paths, () => api.git.stage(projectId, paths), t('git.stageFailed'));
   const unstage = (paths: string[]): Promise<void> =>
-    withBusy(paths, () => api.git.unstage(projectId, paths), '取消暂存失败');
+    withBusy(paths, () => api.git.unstage(projectId, paths), t('git.unstageFailed'));
 
   const { staged, changes } = status ? split(status) : { staged: [], changes: [] };
 
@@ -154,11 +160,11 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
       if (staged.length === 0) await api.git.stage(projectId, changes.map((c) => c.path));
       await api.git.commit(projectId, msg);
       return true;
-    }, '提交失败');
+    }, t('git.commitFailed'));
     setCommitting(false);
     if (ok) {
       setMessage('');
-      toast.success('已提交', { description: msg.split('\n')[0] });
+      toast.success(t('git.committed'), { description: msg.split('\n')[0] });
     }
     await reload();
   };
@@ -168,8 +174,8 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
     const ok = await attempt(async () => {
       await api.git.checkout(projectId, branch);
       return true;
-    }, '切换分支失败');
-    if (ok) toast.success(`已切换到 ${branch}`);
+    }, t('git.checkoutFailed'));
+    if (ok) toast.success(t('git.checkedOut', { branch }));
     await reload();
   };
 
@@ -192,9 +198,9 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
       <EmptyState
         className="flex-1"
         icon={<FolderGit2 />}
-        title="无法读取 Git 状态"
+        title={t('git.loadFailed')}
         description={error}
-        action={<Button onClick={() => void reload()}>重试</Button>}
+        action={<Button onClick={() => void reload()}>{t('common.retry')}</Button>}
       />
     );
   }
@@ -204,8 +210,8 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
       <EmptyState
         className="flex-1"
         icon={<FolderGit2 />}
-        title="此项目还不是 Git 仓库"
-        description="初始化后即可在这里查看改动、暂存并提交。"
+        title={t('git.notRepo')}
+        description={t('git.notRepo.desc')}
         action={
           <Button
             variant="primary"
@@ -215,13 +221,13 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
               const ok = await attempt(async () => {
                 await api.git.init(projectId);
                 return true;
-              }, '初始化失败');
+              }, t('git.initFailed'));
               setIniting(false);
-              if (ok) toast.success('已初始化 Git 仓库');
+              if (ok) toast.success(t('git.initialized'));
               await reload();
             }}
           >
-            初始化 Git 仓库
+            {t('git.init')}
           </Button>
         }
       />
@@ -229,26 +235,26 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
   }
 
   const canCommit = message.trim() !== '' && (staged.length > 0 || changes.length > 0);
-  const commitLabel = staged.length > 0 ? `提交 ${staged.length} 个文件` : '全部暂存并提交';
+  const commitLabel = staged.length > 0 ? t('git.commitFiles', { count: staged.length }) : t('git.commitAll');
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <Toolbar>
         <DropdownMenu
           onOpenChange={(o) => {
-            if (o) void attempt(() => api.git.branches(projectId), '无法读取分支').then((b) => b && setBranches(b));
+            if (o) void attempt(() => api.git.branches(projectId), t('git.branchesFailed')).then((b) => b && setBranches(b));
           }}
         >
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="sm" icon={<GitBranch />} iconRight={<ChevronDown />} className="min-w-0 max-w-56">
-              <span className="truncate">{status?.branch ?? '（无分支）'}</span>
+              <span className="truncate">{status?.branch ?? t('git.noBranch')}</span>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent className="max-w-72">
-            <DropdownMenuLabel>切换分支</DropdownMenuLabel>
+            <DropdownMenuLabel>{t('git.switchBranch')}</DropdownMenuLabel>
             {branches === null ? (
               <div className="flex items-center gap-2 px-2 py-1.5 text-sm text-tertiary">
-                <Spinner size="sm" /> 读取中…
+                <Spinner size="sm" /> {t('common.loading')}
               </div>
             ) : (
               <DropdownMenuRadioGroup value={status?.branch ?? branches.current} onValueChange={(b) => void checkout(b)}>
@@ -262,19 +268,19 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
           </DropdownMenuContent>
         </DropdownMenu>
         {status?.ahead ? (
-          <span className="flex items-center text-xs text-tertiary" title={`领先远端 ${status.ahead} 个提交`}>
+          <span className="flex items-center text-xs text-tertiary" title={t('git.ahead', { count: status.ahead })}>
             <ArrowUp size={12} strokeWidth={1.75} />
             {status.ahead}
           </span>
         ) : null}
         {status?.behind ? (
-          <span className="flex items-center text-xs text-tertiary" title={`落后远端 ${status.behind} 个提交`}>
+          <span className="flex items-center text-xs text-tertiary" title={t('git.behind', { count: status.behind })}>
             <ArrowDown size={12} strokeWidth={1.75} />
             {status.behind}
           </span>
         ) : null}
         <span className="flex-1" />
-        <IconButton label="刷新" size="sm" icon={<RefreshCw />} onClick={() => void reload()} />
+        <IconButton label={t('common.refresh')} size="sm" icon={<RefreshCw />} onClick={() => void reload()} />
       </Toolbar>
 
       <div className="flex shrink-0 flex-col gap-2 border-b border-border p-2">
@@ -283,8 +289,8 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
           rows={2}
           maxHeight={160}
           value={message}
-          placeholder={`提交说明（${modKey}+Enter 提交）`}
-          aria-label="提交说明"
+          placeholder={t('git.message.placeholder', { mod: modKey })}
+          aria-label={t('git.message')}
           className="selectable"
           onChange={(e) => setMessage(e.target.value)}
           onKeyDown={(e) => {
@@ -307,18 +313,18 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
 
       <ScrollArea className="flex-1 px-1.5 py-1">
         {staged.length === 0 && changes.length === 0 ? (
-          <EmptyState icon={<Check />} title="工作区很干净" description="没有需要提交的改动。" />
+          <EmptyState icon={<Check />} title={t('git.clean')} description={t('git.clean.desc')} />
         ) : (
           <>
             {staged.length > 0 ? (
               <Section
-                title="暂存的更改"
+                title={t('git.staged')}
                 count={staged.length}
                 folded={folded.staged}
                 onToggle={() => setFolded((f) => ({ ...f, staged: !f.staged }))}
                 action={
                   <IconButton
-                    label="全部取消暂存"
+                    label={t('git.unstageAll')}
                     size="xs"
                     icon={<Minus />}
                     onClick={() => void unstage(staged.map((s) => s.path))}
@@ -332,7 +338,7 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
                     busy={busyPaths.has(e.path)}
                     onOpen={() => setTarget({ path: e.path, staged: true })}
                     action={
-                      <IconButton label="取消暂存" size="xs" icon={<Minus />} onClick={() => void unstage([e.path])} />
+                      <IconButton label={t('git.unstage')} size="xs" icon={<Minus />} onClick={() => void unstage([e.path])} />
                     }
                   />
                 ))}
@@ -340,13 +346,13 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
             ) : null}
             {changes.length > 0 ? (
               <Section
-                title="更改"
+                title={t('git.changes')}
                 count={changes.length}
                 folded={folded.changes}
                 onToggle={() => setFolded((f) => ({ ...f, changes: !f.changes }))}
                 action={
                   <IconButton
-                    label="全部暂存"
+                    label={t('git.stageAll')}
                     size="xs"
                     icon={<Plus />}
                     onClick={() => void stage(changes.map((c) => c.path))}
@@ -363,13 +369,13 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
                       <>
                         {e.code !== 'D' ? (
                           <IconButton
-                            label="打开文件"
+                            label={t('git.openFile')}
                             size="xs"
                             icon={<FileCode />}
                             onClick={() => useApp.getState().openPanel('files', { filePath: e.path })}
                           />
                         ) : null}
-                        <IconButton label="暂存" size="xs" icon={<Plus />} onClick={() => void stage([e.path])} />
+                        <IconButton label={t('git.stage')} size="xs" icon={<Plus />} onClick={() => void stage([e.path])} />
                       </>
                     }
                   />
@@ -434,12 +440,14 @@ function GitRow({
   action: ReactElement;
 }): ReactElement {
   const info = STATUS[entry.code] ?? FALLBACK_STATUS;
+  const t = useT();
+  const statusLabel = t(info.label);
   return (
     <div
       role="button"
       tabIndex={0}
       className={cn(rowClass, 'pl-6', entry.code === 'D' && '[&_.git-name]:line-through')}
-      title={`${entry.path} · ${info.label}`}
+      title={`${entry.path} · ${statusLabel}`}
       onClick={onOpen}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -458,7 +466,7 @@ function GitRow({
           {action}
         </span>
       )}
-      <span className={cn('w-4 shrink-0 text-center font-mono text-xs font-semibold', info.className)} aria-label={info.label}>
+      <span className={cn('w-4 shrink-0 text-center font-mono text-xs font-semibold', info.className)} aria-label={statusLabel}>
         {info.letter}
       </span>
     </div>
@@ -476,6 +484,7 @@ function GitDiff({
 }): ReactElement {
   const [diff, setDiff] = useState<{ before: string; after: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const t = useT();
 
   useEffect(() => {
     let cancelled = false;
@@ -491,10 +500,10 @@ function GitDiff({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <DetailHeader path={target.path} onBack={onBack}>
-        <span className="shrink-0 px-1 text-xs text-tertiary">{target.staged ? '已暂存' : '工作区'}</span>
+        <span className="shrink-0 px-1 text-xs text-tertiary">{target.staged ? t('git.stagedShort') : t('git.workingTree')}</span>
       </DetailHeader>
       {error ? (
-        <EmptyState className="flex-1" title="无法生成对比" description={error} action={<Button onClick={onBack}>返回</Button>} />
+        <EmptyState className="flex-1" title={t('changes.diffFailed')} description={error} action={<Button onClick={onBack}>{t('common.back')}</Button>} />
       ) : diff === null ? (
         <div className="flex flex-col gap-2 p-3">
           <Skeleton className="h-3 w-2/3" />

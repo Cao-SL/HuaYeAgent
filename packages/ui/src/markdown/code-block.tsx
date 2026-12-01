@@ -3,6 +3,7 @@ import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '../lib/cn';
 import { copyText } from '../lib/clipboard';
 import { useResolvedTheme } from '../lib/use-theme';
+import { useUiStrings } from '../lib/ui-strings';
 import { highlightCode } from './highlighter';
 import { HtmlPreview } from './html-preview';
 import { renderMermaid } from './mermaid-renderer';
@@ -118,9 +119,10 @@ function CopyButton({ code }: { code: string }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+  const strings = useUiStrings();
   return (
     <HeaderButton
-      label={copied ? '已复制' : '复制代码'}
+      label={copied ? strings.copied : strings.copyCode}
       onClick={() => {
         void copyText(code).then((ok) => {
           if (!ok) return;
@@ -131,7 +133,7 @@ function CopyButton({ code }: { code: string }) {
       }}
     >
       {copied ? <Check className="text-success" /> : <Copy />}
-      <span className={cn(copied && 'text-success')}>{copied ? '已复制' : '复制'}</span>
+      <span className={cn(copied && 'text-success')}>{copied ? strings.copied : strings.copy}</span>
     </HeaderButton>
   );
 }
@@ -140,6 +142,7 @@ function MermaidPreview({ code, onError }: { code: string; onError: (message: st
   const theme = useResolvedTheme();
   const [svg, setSvg] = useState<{ key: string; svg: string } | null>(null);
   const key = `${theme}\u0000${code}`;
+  const strings = useUiStrings();
 
   useEffect(() => {
     let cancelled = false;
@@ -160,7 +163,7 @@ function MermaidPreview({ code, onError }: { code: string; onError: (message: st
   if (!svg) {
     return (
       <div className="flex h-40 items-center justify-center text-sm text-tertiary">
-        <span className="animate-shimmer">正在渲染图表…</span>
+        <span className="animate-shimmer">{strings.renderingDiagram}</span>
       </div>
     );
   }
@@ -198,7 +201,8 @@ export const CodeBlock = memo(function CodeBlock({
 
   const showPreview = !streaming && kind !== null && view === 'preview' && !(kind === 'mermaid' && mermaidError);
   const highlighted = useHighlight(code, lang, !streaming && !showPreview);
-  const label = LANG_LABELS[lang] ?? (lang || '代码');
+  const strings = useUiStrings();
+  const label = LANG_LABELS[lang] ?? (lang || strings.code);
 
   return (
     <div
@@ -215,26 +219,26 @@ export const CodeBlock = memo(function CodeBlock({
             title={mermaidError}
           >
             <TriangleExclamationPoint strokeWidth={1.75} />
-            图表渲染失败，已显示源码
+            {strings.diagramFailed}
           </span>
         ) : null}
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {kind && !streaming && !(kind === 'mermaid' && mermaidError) ? (
             <div className="mr-1 flex items-center gap-0.5 rounded-md bg-muted/60 p-0.5">
-              <HeaderButton label="预览" active={view === 'preview'} onClick={() => setView('preview')}>
+              <HeaderButton label={strings.preview} active={view === 'preview'} onClick={() => setView('preview')}>
                 <Eye />
-                预览
+                {strings.preview}
               </HeaderButton>
-              <HeaderButton label="代码" active={view === 'code'} onClick={() => setView('code')}>
+              <HeaderButton label={strings.code} active={view === 'code'} onClick={() => setView('code')}>
                 <Code />
-                代码
+                {strings.code}
               </HeaderButton>
             </div>
           ) : null}
           {canCollapse && !showPreview ? (
-            <HeaderButton label={collapsed ? '展开代码' : '收起代码'} onClick={() => setCollapsed((c) => !c)}>
+            <HeaderButton label={collapsed ? strings.expandCode : strings.collapseCode} onClick={() => setCollapsed((c) => !c)}>
               {collapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
-              {collapsed ? '展开' : '收起'}
+              {collapsed ? strings.expand : strings.collapse}
             </HeaderButton>
           ) : null}
           <CopyButton code={code} />
@@ -270,7 +274,7 @@ export const CodeBlock = memo(function CodeBlock({
                 )}
               >
                 <ChevronsUpDown className="size-3.5" strokeWidth={1.75} />
-                展开全部 {lines} 行
+                {strings.expandAllLines(lines)}
               </button>
             </div>
           ) : null}
