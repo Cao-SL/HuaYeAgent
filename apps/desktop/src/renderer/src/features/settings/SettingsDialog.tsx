@@ -81,13 +81,14 @@ export function SettingsDialog(): ReactElement {
                   className={cn(
                     'flex h-8 items-center gap-2.5 rounded-md px-2 text-left text-sm outline-none',
                     'transition-colors duration-fast ease-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
-                    active ? 'bg-accent text-on-accent' : 'text-primary hover:bg-subtle',
+                    // 与主侧栏一致的浅色高亮块：整块强调色在设置这种高频切换的列表里过于抢眼
+                    active ? 'bg-muted font-medium text-primary' : 'text-secondary hover:bg-subtle hover:text-primary',
                   )}
                 >
                   <span
                     className={cn(
-                      'flex size-5.5 shrink-0 items-center justify-center rounded-sm [&_svg]:size-3.5 [&_svg]:[stroke-width:2]',
-                      active ? 'bg-on-accent/20 text-on-accent' : 'bg-accent text-on-accent',
+                      'flex size-5 shrink-0 items-center justify-center [&_svg]:size-4 [&_svg]:[stroke-width:1.75]',
+                      active ? 'text-accent' : 'text-tertiary',
                     )}
                   >
                     {item.icon}
