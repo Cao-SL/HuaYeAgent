@@ -7,7 +7,9 @@ import tailwindcss from '@tailwindcss/vite';
 // 主进程 / preload 把全部依赖（含以 TS 源码导出的 workspace 包）打进产物：
 // 避免 pnpm workspace 依赖在打包时丢失；只有 electron、Node 内置模块与原生模块 node-pty 保持外部
 // （node-pty 带 .node 二进制无法打包，由 electron-builder 作为唯一的生产依赖放进安装包）
-const external = ['electron', 'node-pty', /^node:/, ...builtinModules];
+// bufferutil / utf-8-validate 是 ws 的可选加速依赖（未安装）。vite 开发模式会把找不到的可选 peer 依赖
+// 换成加载即抛错的桩，导致 pnpm dev 启动失败；保持外部后 ws 运行时 try/require 失败会自动回退纯 JS 实现
+const external = ['electron', 'node-pty', 'bufferutil', 'utf-8-validate', /^node:/, ...builtinModules];
 
 export default defineConfig({
   main: {
