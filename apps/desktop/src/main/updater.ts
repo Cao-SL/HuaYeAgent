@@ -113,6 +113,8 @@ export class UpdateService {
   }
 
   private set(s: UpdateStatus): void {
+    // 主动设置与 electron-updater 事件会报告同一状态（checking、error 各两次），重复的不再推给界面
+    if (JSON.stringify(s) === JSON.stringify(this.status)) return;
     this.status = s;
     this.o.emit(s);
   }
