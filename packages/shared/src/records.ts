@@ -126,6 +126,8 @@ export interface AppSettings {
   searchProvider?: 'none' | 'tavily' | 'brave' | 'bing';
   searchApiKeySet?: boolean;
   notifications: boolean;
+  /** 对所有会话生效的自定义指示（放在静态 system 中） */
+  globalInstructions?: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {

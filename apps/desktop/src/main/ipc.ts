@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { relative, isAbsolute, join } from 'node:path';
 import { BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron';
@@ -12,6 +13,7 @@ import type { CheckpointManager } from './checkpoints';
 import { createEntry, listDir, readProjectFile, renameEntry, resolveInProject, searchFiles, writeProjectFile } from './files';
 import { gitBranches, gitCheckout, gitCommit, gitInit, gitShow, gitStage, gitStatus, gitUnstage } from './git';
 import type { McpService } from './mcp-service';
+import type { SkillsService } from './skills-service';
 import type { MediaService } from './media-service';
 import type { ProviderService } from './provider-service';
 import type { TerminalService } from './terminal-service';
@@ -26,6 +28,7 @@ export interface IpcDeps {
   media: MediaService;
   mcp: McpService;
   terminal: TerminalService;
+  skills: SkillsService;
   dataDir: string;
   getWindow(): BrowserWindow | null;
   systemInfo(): { platform: string; version: string; dataDir: string; dockerAvailable: boolean; shell: string };
@@ -78,6 +81,7 @@ const settingsPatch = z
     searchProvider: z.enum(['none', 'tavily', 'brave', 'bing']),
     searchApiKeySet: z.boolean(),
     notifications: z.boolean(),
+    globalInstructions: z.string().max(20000).optional(),
   })
   .partial();
 const projectPatch = z
@@ -207,7 +211,7 @@ const SCHEMAS: Schemas = {
   },
   decks: {
     get: t(id),
-    list: t(id.optional()),
+    list: z.union([z.tuple([]), z.tuple([id.optional()])]) as unknown as z.ZodType<unknown[]>,
     save: t(id, z.unknown()),
     exportPptx: t(id),
   },
@@ -247,6 +251,10 @@ const SCHEMAS: Schemas = {
     delete: t(id),
     status: none,
     reconnect: t(id),
+  },
+  skills: {
+    list: z.union([z.tuple([]), z.tuple([id.optional()])]) as unknown as z.ZodType<unknown[]>,
+    openDir: none,
   },
 };
 
@@ -543,6 +551,13 @@ export function registerIpc(d: IpcDeps): void {
       },
       status: async () => d.mcp.status(),
       reconnect: (mid) => d.mcp.reconnect(mid),
+    },
+    skills: {
+      list: async (pid) => d.skills.list(pid ? (store.getProject(pid)?.path ?? null) : null),
+      openDir: async () => {
+        mkdirSync(d.skills.userDir(), { recursive: true });
+        await shell.openPath(d.skills.userDir());
+      },
     },
   };
 

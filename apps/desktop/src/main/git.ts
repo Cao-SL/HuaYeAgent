@@ -98,3 +98,19 @@ export async function gitCheckout(cwd: string, branch: string): Promise<void> {
 export async function gitInit(cwd: string): Promise<void> {
   await git(cwd, ['init']);
 }
+
+/** 会话开始时给模型的 git 快照：分支、改动文件、最近提交。非仓库或出错时返回 undefined */
+export async function gitSnapshot(cwd: string): Promise<string | undefined> {
+  try {
+    if (!(await isGitRepo(cwd))) return undefined;
+    const [status, log] = await Promise.all([
+      git(cwd, ['-c', 'core.quotepath=false', 'status', '-sb', '--untracked-files=normal']),
+      git(cwd, ['log', '--oneline', '-5']).catch(() => ''),
+    ]);
+    const lines = status.trimEnd().split('\n');
+    const shown = lines.slice(0, 40).join('\n') + (lines.length > 40 ? `\n…（另有 ${lines.length - 40} 项）` : '');
+    return `${shown}${log.trim() ? `\n\n最近提交：\n${log.trim()}` : ''}`;
+  } catch {
+    return undefined;
+  }
+}

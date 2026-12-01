@@ -15,6 +15,7 @@
     "@huaye/agent-core": "workspace:*"
   },
   "devDependencies": {
-    "@types/turndown": "^5.0.6"
+    "@types/turndown": "^5.0.6",
+    "@huaye/sandbox": "workspace:*"
   }
 }

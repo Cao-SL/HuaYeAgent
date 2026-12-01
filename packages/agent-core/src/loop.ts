@@ -16,6 +16,9 @@ import {
   type Usage,
 } from '@huaye/shared';
 import type { Tool, ToolContext, ToolDescribeContext, ToolOutput, ToolRegistry } from './tool';
+import { exposeTools, externalName, internalInput, internalName, toExternalHistory, type HarnessProfile } from './profile';
+import { renderReminders } from './reminders';
+import { loadedDeferredTools } from './tool-search';
 
 export interface AgentDeps<S> {
   provider: ModelProvider;
@@ -53,6 +56,8 @@ export interface AgentRunParams {
   prepareHistory?(history: CanonicalMessage[], signal: AbortSignal): Promise<CanonicalMessage[]>;
   /** 为 false 时不发送工具（纯聊天模型） */
   toolsEnabled?: boolean;
+  /** 工具对外外观；缺省时直接使用内部 ID（测试与无 profile 场景） */
+  profile?: HarnessProfile;
   signal: AbortSignal;
 }
 
@@ -118,12 +123,15 @@ async function streamAssistant<S>(
     else content.push({ type: 'thinking', text });
   };
 
-  const tools = params.toolsEnabled === false ? undefined : deps.tools.specs();
+  const tools =
+    params.toolsEnabled === false
+      ? undefined
+      : exposeTools(deps.tools.list(), params.profile, loadedDeferredTools(requestMessages));
   const stream = deps.provider.stream(
     {
       model: params.model,
       system: params.system,
-      messages: requestMessages,
+      messages: toExternalHistory(renderReminders(requestMessages, params.profile), params.profile),
       tools: tools && tools.length ? tools : undefined,
       maxTokens: params.maxTokens,
       temperature: params.temperature,
@@ -188,7 +196,14 @@ async function streamAssistant<S>(
 
   for (const id of callOrder) {
     const c = calls.get(id)!;
-    const block: ToolCallBlock = { type: 'tool_call', id: c.id, name: c.name, input: parseArgs(c.args) };
+    // 历史里只存内部 ID 与内部参数名，下次请求时再按 profile 翻译出去
+    const name = internalName(params.profile, c.name);
+    const block: ToolCallBlock = {
+      type: 'tool_call',
+      id: c.id,
+      name,
+      input: internalInput(params.profile, name, parseArgs(c.args)),
+    };
     if (c.signature) block.signature = c.signature;
     content.push(block);
   }
@@ -248,7 +263,10 @@ async function runToolCall<S>(
   const fail = (text: string) => result({ content: [{ type: 'text', text }], isError: true });
 
   const tool = deps.tools.get(call.name) as Tool<unknown, S> | undefined;
-  if (!tool) return fail(`未知工具：${call.name}`);
+  if (!tool) {
+    const names = exposeTools(deps.tools.list(), params.profile, loadedDeferredTools(params.history)).map((t) => t.name);
+    return fail(`没有名为 ${externalName(params.profile, call.name)} 的工具。可用的工具：${names.join('、')}。`);
+  }
 
   const raw = call.input as Record<string, unknown> | undefined;
   if (raw && typeof raw === 'object' && '__invalid_json__' in raw) {

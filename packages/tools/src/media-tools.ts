@@ -24,6 +24,8 @@ export const generateImageTool = defineTool<
     reference_asset_ids: z.array(z.string()).optional().describe('参考图的 asset ID'),
   }),
   kind: 'generate',
+  loading: 'deferred',
+  summary: '根据文字描述生成图片（也可基于参考图修改）',
   timeoutMs: 300_000,
   describe: (i) => ({ tool: 'generate_image', kind: 'generate', summary: `生成图片：${i.prompt.slice(0, 60)}` }),
   async execute(i, ctx) {
@@ -87,6 +89,8 @@ export const generateVideoTool = defineTool<
     reference_asset_id: z.string().optional(),
   }),
   kind: 'generate',
+  loading: 'deferred',
+  summary: '根据文字描述生成短视频（耗时较长）',
   timeoutMs: 15 * 60_000,
   describe: (i) => ({ tool: 'generate_video', kind: 'generate', summary: `生成视频：${i.prompt.slice(0, 60)}` }),
   async execute(i, ctx) {

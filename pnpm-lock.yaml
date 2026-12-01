@@ -257,6 +257,9 @@ importers:
         specifier: ^4
         version: 4.6.7
     devDependencies:
+      '@huaye/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
       '@types/turndown':
         specifier: ^5.0.6
         version: 5.0.6

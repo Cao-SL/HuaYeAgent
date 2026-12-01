@@ -225,6 +225,19 @@ export interface HuayeApi {
     status(): Promise<McpStatus[]>;
     reconnect(id: string): Promise<void>;
   };
+  skills: {
+    /** 用户级技能与（传入项目时）项目级技能 */
+    list(projectId?: string): Promise<SkillSummary[]>;
+    /** 在系统文件管理器中打开用户技能目录（不存在则创建） */
+    openDir(): Promise<void>;
+  };
+}
+
+export interface SkillSummary {
+  name: string;
+  description: string;
+  dir: string;
+  scope: 'user' | 'project';
 }
 
 /** 主进程主动推送的事件 */
@@ -266,4 +279,5 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   terminal: ['create', 'write', 'resize', 'kill'],
   media: ['options'],
   mcp: ['list', 'upsert', 'delete', 'status', 'reconnect'],
+  skills: ['list', 'openDir'],
 };

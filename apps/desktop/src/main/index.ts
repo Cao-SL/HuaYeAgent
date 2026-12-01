@@ -6,6 +6,7 @@ import { app, BrowserWindow, Menu, Notification, protocol, safeStorage } from 'e
 import { Store, type SecretCodec } from '@huaye/storage';
 import { detectDocker, detectShell } from '@huaye/sandbox';
 import type { EventName, HuayeEvents } from '../shared/api';
+import { SkillsService } from './skills-service';
 import { AgentService } from './agent-service';
 import { AssetStore } from './assets';
 import { CheckpointManager } from './checkpoints';
@@ -86,6 +87,7 @@ async function bootstrap(): Promise<void> {
   const providers = new ProviderService(store);
   const media = new MediaService(store);
   const web = new WebService(store);
+  const skills = new SkillsService(dataDir);
   const mcp = new McpService(store, (s) => send('mcp:status', s));
   const terminal = new TerminalService(
     (id, data) => send('terminal:data', { id, data }),
@@ -98,6 +100,7 @@ async function bootstrap(): Promise<void> {
     checkpoints,
     media,
     web,
+    skills,
     dataDir,
     broadcast: (e) => send('agent:event', e),
     conversationUpdated: (c) => send('conversation:updated', c),
@@ -178,6 +181,7 @@ async function bootstrap(): Promise<void> {
     media,
     mcp,
     terminal,
+    skills,
     dataDir,
     getWindow: () => win,
     systemInfo: () => ({

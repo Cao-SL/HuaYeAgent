@@ -3,16 +3,28 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   buildSystemPrompt,
+  FileReadState,
+  ToolRegistry,
   compactIfNeeded,
+  createSkillTool,
+  createTaskTool,
+  createTodoWriteTool,
+  createToolSearchTool,
   generateTitle,
+  lastUserMessage,
   runAgent,
+  selectProfile,
+  textResult,
+  toolSummary,
+  type AgentDeps,
   type CompactionState,
+  type SubagentRunner,
+  type Tool,
   type ToolContext,
 } from '@huaye/agent-core';
 import { createPermissionChecker, suggestPattern } from '@huaye/permissions';
 import { createExecutor, createGuardedFs, detectShell } from '@huaye/sandbox';
 import { createBuiltinTools, type ToolServices } from '@huaye/tools';
-import { DECK_AUTHORING_GUIDE } from '@huaye/pptx';
 import {
   messageText,
   newId,
@@ -24,6 +36,7 @@ import {
   type ConversationRecord,
   type PermissionRule,
   type ProjectRecord,
+  type TurnContext,
 } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
 import type { Attachment, RunState, SendInput } from '../shared/api';
@@ -32,6 +45,8 @@ import type { CheckpointManager } from './checkpoints';
 import type { MediaService } from './media-service';
 import type { ProviderService } from './provider-service';
 import type { WebService } from './web-service';
+import type { SkillsService } from './skills-service';
+import { gitSnapshot } from './git';
 
 interface ActiveRun {
   runId: string;
@@ -52,11 +67,26 @@ export interface AgentServiceDeps {
   checkpoints: CheckpointManager;
   media: MediaService;
   web: WebService;
+  skills: SkillsService;
   dataDir: string;
   broadcast(event: AgentEvent & { conversationId: string }): void;
   conversationUpdated(c: ConversationRecord): void;
   notify(title: string, body: string): void;
   extraTools?(): import('@huaye/agent-core').Tool<unknown, ToolServices>[];
+}
+
+/** 本地日期：模型要的是用户所在时区的"今天"，不是 UTC */
+function localDate(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** 子代理进度里显示的一句话：工具标题 + 最有辨识度的参数 */
+function describeCall(reg: ToolRegistry<ToolServices>, name: string, input: unknown): string {
+  const t = reg.get(name);
+  const obj = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
+  const arg = ['path', 'pattern', 'command', 'url', 'query'].map((k) => obj[k]).find((v) => typeof v === 'string');
+  return `${t?.title ?? name}${typeof arg === 'string' ? ` ${arg.slice(0, 80)}` : ''}`;
 }
 
 const TEXT_MIME = /^(text\/|application\/(json|xml|javascript|typescript|x-yaml|yaml|toml|x-sh))/;
@@ -67,6 +97,8 @@ export class AgentService {
   /** 会话级「本会话允许」规则，存在内存中 */
   private readonly sessionRules = new Map<string, PermissionRule[]>();
   private readonly checker = createPermissionChecker();
+  /** 按会话保存文件读取状态：跨轮次有效（模型在上一轮读过的文件，这一轮仍可直接编辑） */
+  private readonly readStates = new Map<string, FileReadState>();
 
   constructor(private readonly d: AgentServiceDeps) {}
 
@@ -274,7 +306,14 @@ export class AgentService {
       video: videoAvailable,
       deck: true,
     });
-    for (const t of this.d.extraTools?.() ?? []) tools.register(t);
+    // MCP 工具数量和 schema 都不可控，一律 deferred，按需加载
+    for (const t of this.d.extraTools?.() ?? []) tools.register({ ...t, loading: 'deferred' });
+    const profile = selectProfile(model, provider.config.protocol);
+    const skillSource = this.d.skills.source(projectRoot);
+    const skills = skillSource.list();
+    tools.register(createTodoWriteTool<ToolServices>());
+    if (skills.length) tools.register(createSkillTool<ToolServices>(skillSource));
+    if (tools.list().some((t) => t.loading === 'deferred')) tools.register(createToolSearchTool(tools, () => profile));
 
     const services: ToolServices = {
       assets: {
@@ -298,19 +337,20 @@ export class AgentService {
       },
     };
 
+    let readState = this.readStates.get(conv.id);
+    if (!readState) this.readStates.set(conv.id, (readState = new FileReadState()));
+
     const memory = projectRoot ? await this.loadProjectMemory(projectRoot) : '';
     const system = buildSystemPrompt({
-      mode: conv.mode,
-      date: new Date().toISOString().slice(0, 10),
       platform: process.platform,
       projectRoot,
       projectName: project?.name,
       projectMemory: memory,
       shell: projectRoot ? shellInfo : null,
       sandboxLevel: projectRoot ? project?.sandbox : undefined,
+      globalInstructions: settings.globalInstructions,
       custom: conv.systemPrompt,
-      capabilities: { imageGen: imageAvailable, videoGen: videoAvailable, ppt: true, web: true, search: searchAvailable },
-      extraGuides: [DECK_AUTHORING_GUIDE],
+      profile,
     });
 
     const permissionContext = () => {
@@ -331,66 +371,154 @@ export class AgentService {
     const history = store.listMessages(conv.id);
     const isFirstExchange = history.filter((m) => m.role === 'user').length === 1;
 
-    const result = await runAgent<ToolServices>(
-      {
-        provider,
-        tools,
-        permissions: this.checker,
-        permissionContext,
-        requestApproval: (request, signal) =>
-          new Promise<ApprovalResponse>((resolve, reject) => {
-            const suggested = suggestPattern(request.action, projectRoot);
-            const req = { ...request, suggestedPattern: suggested };
-            this.approvals.set(request.id, { request: req, resolve, reject });
-            signal.addEventListener('abort', () => {
-              this.approvals.delete(request.id);
-              reject(new Error('cancelled'));
-            });
-            if (settings.notifications) this.d.notify('需要你的批准', request.action.summary);
-          }),
-        toolContext: (call, signal, progress): ToolContext<ToolServices> => ({
-          cwd,
-          projectRoot,
+    // 本轮环境快照写进用户消息的 meta.context，由 reminders 渲染（ADR 0002 §4）
+    const turnUser = lastUserMessage(history);
+    if (turnUser) {
+      const firstUser = history.find((m) => m.role === 'user' && !m.content.some((b) => b.type === 'tool_result'));
+      const isFirst = firstUser?.id === turnUser.id;
+      const enabled = new Set(profile.enabledTools(tools.list().map((t) => t.name)));
+      const deferred = tools
+        .list()
+        .filter((t) => t.loading === 'deferred' && enabled.has(t.name))
+        .map((t): [string, string] => [t.name, toolSummary(t as Tool<unknown, unknown>)])
+        .sort((a, b) => (a[0] < b[0] ? -1 : 1));
+      const git = isFirst && projectRoot ? (turnUser.meta?.context?.git ?? (await gitSnapshot(projectRoot))) : undefined;
+      const context: TurnContext = {
+        date: localDate(),
+        mode: conv.mode,
+        ...(git ? { git } : {}),
+        ...(deferred.length ? { deferredTools: deferred } : {}),
+        ...(skills.length ? { skills: skills.map((s): [string, string] => [s.name, s.description]) } : {}),
+      };
+      if (JSON.stringify(turnUser.meta?.context) !== JSON.stringify(context)) {
+        turnUser.meta = { ...turnUser.meta, context };
+        store.updateMessage(turnUser);
+      }
+    }
+
+    const makeDeps = (rs: FileReadState, emitEvent: (e: AgentEvent) => void, registry: ToolRegistry<ToolServices>): AgentDeps<ToolServices> => ({
+      provider,
+      tools: registry,
+      permissions: this.checker,
+      permissionContext,
+      requestApproval: (request, signal) =>
+        new Promise<ApprovalResponse>((resolve, reject) => {
+          const suggested = suggestPattern(request.action, projectRoot);
+          // 子代理的审批也挂在父运行上：UI 只认识父运行，运行结束时统一清理
+          const req = { ...request, runId, suggestedPattern: suggested };
+          this.approvals.set(request.id, { request: req, resolve, reject });
+          signal.addEventListener('abort', () => {
+            this.approvals.delete(request.id);
+            reject(new Error('cancelled'));
+          });
+          if (settings.notifications) this.d.notify('需要你的批准', request.action.summary);
+        }),
+      toolContext: (call, signal, progress): ToolContext<ToolServices> => ({
+        cwd,
+        projectRoot,
+        conversationId: conv.id,
+        runId,
+        callId: call.id,
+        fs,
+        exec,
+        signal,
+        progress,
+        readState: rs,
+        services,
+      }),
+      describeContext: () => ({
+        cwd,
+        projectRoot,
+        resolvePath: (p) => (/^([a-zA-Z]:[\\/]|[\\/])/.test(p) ? p : join(cwd, p)),
+      }),
+      resolveMedia: (msgs) => this.d.assets.resolveMessages(msgs),
+      saveImageOutput: async (mimeType, b64) =>
+        (await this.d.assets.save(Buffer.from(b64, 'base64'), { mimeType, conversationId: conv.id })).id,
+      audit: (action, decision, call) =>
+        store.addAudit({
+          ts: Date.now(),
           conversationId: conv.id,
           runId,
-          callId: call.id,
-          fs,
-          exec,
-          signal,
-          progress,
-          services,
+          tool: action.tool,
+          kind: action.kind,
+          summary: action.summary,
+          verdict: decision.verdict,
+          reason: decision.reason,
+          detail: { callId: call.id, command: action.command, paths: action.paths, hosts: action.hosts },
         }),
-        describeContext: () => ({
-          cwd,
-          projectRoot,
-          resolvePath: (p) => (/^([a-zA-Z]:[\\/]|[\\/])/.test(p) ? p : join(cwd, p)),
-        }),
-        resolveMedia: (msgs) => this.d.assets.resolveMessages(msgs),
-        saveImageOutput: async (mimeType, b64) =>
-          (await this.d.assets.save(Buffer.from(b64, 'base64'), { mimeType, conversationId: conv.id })).id,
-        audit: (action, decision, call) =>
-          store.addAudit({
-            ts: Date.now(),
-            conversationId: conv.id,
-            runId,
-            tool: action.tool,
-            kind: action.kind,
-            summary: action.summary,
-            verdict: decision.verdict,
-            reason: decision.reason,
-            detail: { callId: call.id, command: action.command, paths: action.paths, hosts: action.hosts },
-          }),
-        auditOutcome: (id, outcome) => store.setAuditOutcome(id, outcome),
-        emit: (e) => {
+      auditOutcome: (id, outcome) => store.setAuditOutcome(id, outcome),
+      emit: emitEvent,
+    });
+
+    // 子代理：独立上下文、独立读取状态，只把最终结论交回主代理（ADR 0002 §7）
+    const runSubagent: SubagentRunner<ToolServices> = async (input, tctx) => {
+      const general = input.subagent_type === 'general';
+      const sub = new ToolRegistry<ToolServices>();
+      for (const t of tools.list()) {
+        if (t.name === 'task' || t.name === 'todo_write') continue;
+        if (!general && !t.readOnly) continue;
+        sub.register(t);
+      }
+      const subSystem = `${system}\n\n## 子代理\n你是主代理派出的子代理，${general ? '可以读写文件和执行命令' : '只能读取和搜索，不能修改任何东西'}。独立完成下面的任务，不要向用户提问。完成后用简洁的文字汇报结论（相关文件路径与行号、关键发现、未解决的问题），这段汇报是你唯一会被看到的输出。`;
+      const subUser: CanonicalMessage = {
+        id: newId('msg'),
+        role: 'user',
+        content: [{ type: 'text', text: input.prompt }],
+        createdAt: Date.now(),
+        meta: { context: { date: localDate(), mode: conv.mode } },
+      };
+      let steps = 0;
+      const r = await runAgent<ToolServices>(
+        makeDeps(
+          new FileReadState(),
+          (e) => {
+            if (e.type === 'approval_request') emit({ ...e, runId, request: { ...e.request, runId } });
+            else if (e.type === 'approval_resolved') emit({ ...e, runId });
+            else if (e.type === 'message_end' && e.message.role === 'assistant') {
+              for (const b of e.message.content) {
+                if (b.type !== 'tool_call') continue;
+                steps++;
+                tctx.progress(`${input.description} · 第 ${steps} 步：${describeCall(sub, b.name, b.input)}`);
+              }
+            }
+          },
+          sub,
+        ),
+        {
+          conversationId: conv.id,
+          model,
+          system: subSystem,
+          profile,
+          history: [subUser],
+          maxSteps: 40,
+          maxTokens,
+          toolsEnabled: true,
+          signal: tctx.signal,
+        },
+      );
+      const last = [...r.messages].reverse().find((m) => m.role === 'assistant' && messageText(m).trim());
+      const text = last ? messageText(last).trim() : '';
+      if (r.reason === 'cancelled') throw Object.assign(new Error('cancelled'), { name: 'AbortError' });
+      if (!text) return textResult(`子代理没有给出结论（${r.error ?? r.reason}）。`, true);
+      return textResult(r.reason === 'done' ? text : `${text}\n\n（子代理未正常结束：${r.error ?? r.reason}）`);
+    };
+    if (projectRoot && info.capabilities.tools) tools.register(createTaskTool(runSubagent));
+
+    const result = await runAgent<ToolServices>(
+      makeDeps(
+        readState,
+        (e) => {
           if (e.type === 'message_end') store.appendMessage(conv.id, e.message);
           emit(e);
         },
-      },
+        tools,
+      ),
       {
         runId,
         conversationId: conv.id,
         model,
         system,
+        profile,
         history,
         maxTokens,
         thinking: thinkingOn ? { enabled: true, budgetTokens: 10000 } : undefined,

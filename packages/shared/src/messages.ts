@@ -2,6 +2,8 @@
  * 统一内部消息格式。三家协议只在 @huaye/providers 中出现，其余代码只认这里的类型。
  */
 
+import type { PermissionMode } from './permissions';
+
 /** 媒体来源。发给 provider 前，agent-core 会把 asset 解析成 base64。 */
 export type MediaSource =
   | { kind: 'asset'; assetId: string }
@@ -96,7 +98,25 @@ export interface CanonicalMessage {
     error?: string;
     /** 编辑重发产生的分支：同一 parent 下的兄弟版本 */
     parentId?: string | null;
+    /** 用户消息发出时的环境快照；请求时与上一条用户消息对比，变化部分渲染为 system-reminder（ADR 0002 §4） */
+    context?: TurnContext;
   };
+}
+
+/**
+ * 一轮对话开始时的动态环境。只存事实，不存渲染后的文本：
+ * 提醒文本由 agent-core 按当前 HarnessProfile 渲染（工具对外名称随模型而变）。
+ */
+export interface TurnContext {
+  /** YYYY-MM-DD */
+  date: string;
+  mode: PermissionMode;
+  /** 会话开始时的 git 状态快照（只在首条消息记录） */
+  git?: string;
+  /** 已安装但未加载的工具：[内部 ID, 一句话说明] */
+  deferredTools?: Array<[string, string]>;
+  /** 可用技能：[名称, 说明] */
+  skills?: Array<[string, string]>;
 }
 
 /** 取出消息中的纯文本（用于标题、搜索、导出）。 */

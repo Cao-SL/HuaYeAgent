@@ -16,7 +16,9 @@ import { runAgent, type AgentDeps } from './loop';
 import { defineTool, textResult, ToolRegistry, toToolSpec } from './tool';
 import { compactIfNeeded, estimateTokens, findCutIndex } from './context';
 import { buildSystemPrompt } from './prompt';
+import { ANTHROPIC_STYLE } from './profile';
 import { cleanTitle, fallbackTitle } from './title';
+import { FileReadState } from './read-state';
 
 type Script = (req: ChatRequest, call: number) => StreamEvent[];
 
@@ -92,6 +94,7 @@ function makeDeps(
       exec: null,
       signal,
       progress,
+      readState: new FileReadState(),
       services: {},
     }),
     describeContext: () => ({ cwd: '/', projectRoot: null, resolvePath: (p) => p }),
@@ -161,7 +164,7 @@ describe('runAgent', () => {
     const results = r.messages[1]!.content as Array<{ isError?: boolean; content: Array<{ text: string }> }>;
     expect(results.every((x) => x.isError)).toBe(true);
     expect(results[0]!.content[0]!.text).toContain('参数校验失败');
-    expect(results[1]!.content[0]!.text).toContain('未知工具');
+    expect(results[1]!.content[0]!.text).toContain('没有名为 nope 的工具');
     expect(results[2]!.content[0]!.text).toContain('不是合法 JSON');
   });
 
@@ -290,12 +293,14 @@ describe('misc', () => {
     expect(spec.inputSchema.$schema).toBeUndefined();
   });
 
-  it('system prompt varies by mode and project', () => {
-    const s = buildSystemPrompt({ mode: 'plan', date: '2026-12-01', platform: 'win32', projectRoot: 'D:/p', projectName: 'p', projectMemory: '使用 pnpm' });
-    expect(s).toContain('只读计划模式');
+  it('system prompt is static: no date or mode, project memory last', () => {
+    const s = buildSystemPrompt({ platform: 'win32', projectRoot: 'D:/p', projectName: 'p', projectMemory: '使用 pnpm', profile: ANTHROPIC_STYLE });
+    expect(s).not.toContain('2026');
+    expect(s).not.toContain('计划模式');
     expect(s).toContain('D:/p');
-    expect(s).toContain('使用 pnpm');
-    expect(buildSystemPrompt({ mode: 'ask', date: 'd', platform: 'linux' })).toContain('没有打开项目');
+    expect(s).toContain('TodoWrite');
+    expect(s.trim().endsWith('使用 pnpm')).toBe(true);
+    expect(buildSystemPrompt({ platform: 'linux' })).toContain('没有打开项目');
   });
 
   it('title helpers', () => {

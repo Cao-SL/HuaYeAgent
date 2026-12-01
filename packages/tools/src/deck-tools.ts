@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   applyDeckPatch,
+  DECK_AUTHORING_GUIDE,
   DECK_TOOL_NAME,
   DECK_TOOL_SCHEMA,
   layoutDeck,
@@ -35,6 +36,10 @@ export const createDeckTool = defineTool<Record<string, unknown>, ToolServices>(
   inputSchema: looseObject,
   jsonSchema: DECK_TOOL_SCHEMA.inputSchema,
   kind: 'generate',
+  loading: 'deferred',
+  summary: '制作演示文稿（PPT），可在应用内预览并导出 .pptx',
+  // 制作指南较长，只在模型加载 PPT 工具时随结果返回
+  guide: DECK_AUTHORING_GUIDE,
   describe: (i) => ({
     tool: DECK_TOOL_NAME,
     kind: 'generate',
@@ -63,6 +68,8 @@ export const updateSlideTool = defineTool<Record<string, unknown>, ToolServices>
     },
   },
   kind: 'generate',
+  loading: 'deferred',
+  summary: '修改已生成演示文稿中的某一页',
   describe: (i) => ({
     tool: SLIDE_PATCH_TOOL_NAME,
     kind: 'generate',

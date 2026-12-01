@@ -10,6 +10,7 @@ import type {
   ToolKind,
   ToolSpec,
 } from '@huaye/shared';
+import type { FileReadState } from './read-state';
 
 export interface ToolDescribeContext {
   cwd: string;
@@ -28,6 +29,8 @@ export interface ToolContext<S = unknown> {
   exec: SandboxExecutor | null;
   signal: AbortSignal;
   progress(text: string): void;
+  /** 本会话的文件读取状态：read 写入，edit / write 校验（ADR 0002 §3） */
+  readState: FileReadState;
   /** 宿主注入的业务服务（媒体、PPT、资产等），由 @huaye/tools 定义具体类型 */
   services: S;
 }
@@ -51,6 +54,15 @@ export interface Tool<I = unknown, S = unknown> {
   readOnly?: boolean;
   /** 单次执行超时（毫秒），默认 120s */
   timeoutMs?: number;
+  /**
+   * deferred：不常驻 tools 列表，只在提醒里列出名字，模型用 tool_search 加载后才可调用（ADR 0002 §5）。
+   * 用于不常用、schema 又大的工具（媒体、PPT、MCP），避免挤占上下文和干扰工具选择。
+   */
+  loading?: 'eager' | 'deferred';
+  /** 一句话说明，用于 deferred 工具列表；缺省取 description 第一句 */
+  summary?: string;
+  /** 较长的使用指南：不放常驻 system，随 tool_search 加载时一并返回 */
+  guide?: string;
   describe(input: I, ctx: ToolDescribeContext): ActionDescriptor;
   execute(input: I, ctx: ToolContext<S>): Promise<ToolOutput>;
 }
