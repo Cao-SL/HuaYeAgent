@@ -30,7 +30,7 @@
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
     "clsx": "^2.1.1",
-    "electron": "^38",
+    "electron": "38.8.6",
     "electron-builder": "^26",
     "electron-vite": "^4",
     "lucide-react": "^1.84.0",

@@ -14,8 +14,6 @@ extraResources:
     to: icon.png
 asar: true
 npmRebuild: false
-# node-pty 为可选依赖：存在时终端使用真实 PTY，否则退回管道模式
-includeSubNodeModules: false
 
 mac:
   category: public.app-category.developer-tools
