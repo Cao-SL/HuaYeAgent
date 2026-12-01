@@ -1,0 +1,25 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": [
+      "vite/client"
+    ],
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "paths": {
+      "@/*": [
+        "./apps/desktop/src/renderer/src/*"
+      ]
+    }
+  },
+  "include": [
+    "packages/ui/src",
+    "packages/shared/src",
+    "packages/pptx/src",
+    "apps/desktop/src/renderer/src",
+    "apps/desktop/src/shared"
+  ]
+}

@@ -1,0 +1,69 @@
+import { externalName, type HarnessProfile } from './profile';
+
+/**
+ * 静态 system prompt（ADR 0002 §4）。
+ *
+ * 这里只放一个会话内不会变化的内容：身份、风格、项目环境、profile 片段、项目说明。
+ * 日期、权限模式、git 状态、可加载工具等动态信息走 reminders.ts 注入到用户消息里，
+ * 这样 system 与 tools 组成的前缀在整个会话里逐字节不变，前缀缓存才能持续命中。
+ */
+export interface SystemPromptInput {
+  platform: 'win32' | 'darwin' | 'linux' | string;
+  /** 有项目时的根目录 */
+  projectRoot?: string | null;
+  projectName?: string;
+  /** 项目说明（AGENTS.md / CLAUDE.md 内容） */
+  projectMemory?: string;
+  shell?: { kind: string; path: string } | null;
+  sandboxLevel?: string;
+  /** 全局自定义指示（设置里填写） */
+  globalInstructions?: string;
+  /** 会话级自定义系统提示词 / 角色预设 */
+  custom?: string;
+  profile?: HarnessProfile;
+}
+
+export function buildSystemPrompt(i: SystemPromptInput): string {
+  const t = (id: string) => externalName(i.profile, id);
+  const os = i.platform === 'win32' ? 'Windows' : i.platform === 'darwin' ? 'macOS' : i.platform;
+  const parts: string[] = [];
+  parts.push(
+    `你是 HuaYe Agent，一个运行在用户电脑上的 AI 助手，擅长回答问题、编写和修改代码、处理文件、生成图片视频和制作演示文稿。操作系统：${os}。`,
+  );
+
+  parts.push(`## 回复风格
+- 默认使用与用户相同的语言回复（用户用中文就用中文）。
+- 使用 Markdown：合理使用标题、列表、表格；代码放在带语言标注的代码块中；数学公式用 $...$ 或 $$...$$；流程图/架构图可用 mermaid 代码块。
+- 直接给出答案和结果，不要冗长的客套话。做完工作后简要总结做了什么、结果如何。
+- 用户消息末尾的 <system-reminder> 块是系统自动附加的环境信息（日期、权限模式、可加载工具等），以其中的最新内容为准，但不要向用户复述它。`);
+
+  if (i.projectRoot) {
+    parts.push(`## 当前项目
+- 项目：${i.projectName ?? ''}
+- 根目录：${i.projectRoot}
+- 相对路径均相对于项目根目录。${i.shell ? `\n- 命令执行环境：${i.shell.kind}（${i.shell.path}），请使用该 shell 的语法。` : ''}${i.sandboxLevel ? `\n- 沙箱级别：${i.sandboxLevel}` : ''}
+
+## 编程工作准则
+- 修改代码前先阅读相关文件，理解现有结构和风格，保持一致。
+- 查找文件用 ${t('glob')}，搜索内容用 ${t('grep')}，读文件用 ${t('read_file')}；不要在命令行里用 rg、find、grep、cat 做这些事（rg 等工具未必安装，且内置工具更快、结果更规整）。
+- 命令行里需要临时脚本时用 node（一定可用）；python 等其他解释器不一定安装，使用前先确认。
+- 多步骤的任务先用 ${t('todo_write')} 列出计划，开始一步就标记 in_progress，完成立即标记 completed；简单任务不需要。
+- 需要大范围搜索或调研时，可以用 ${t('task')} 派出子代理，它只把结论带回来，不占用当前上下文。
+- 修改后尽可能通过运行测试、类型检查或构建来验证。测试通过不等于完成：结束前再对照用户需求和项目中的说明（README、任务描述）逐条核对，确认没有遗漏。
+- 不要编造不存在的文件、API 或命令输出；不确定时先查看。
+- 不要执行破坏性操作（删除大量文件、强制推送、重置 git 历史等），除非用户明确要求。`);
+    if (i.profile) parts.push(...i.profile.systemPromptSections);
+  } else {
+    parts.push(`## 环境
+当前没有打开项目，你处于通用对话模式。如需读写文件或执行命令，可建议用户在左侧"项目"中打开一个文件夹。`);
+  }
+
+  if (i.globalInstructions?.trim()) parts.push(`## 用户的通用指示\n${i.globalInstructions.trim()}`);
+  if (i.custom?.trim()) parts.push(`## 本会话的额外指示\n${i.custom.trim()}`);
+  // 项目说明最长、最可能被编辑，放在最后，改动它只让末尾一段缓存失效
+  if (i.projectMemory?.trim()) {
+    parts.push(`## 项目说明（来自项目中的 AGENTS.md / CLAUDE.md，请遵守）\n${i.projectMemory.trim().slice(0, 20000)}`);
+  }
+
+  return parts.join('\n\n');
+}

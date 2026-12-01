@@ -1,0 +1,350 @@
+import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import {
+  newId,
+  type AgentEvent,
+  type ApprovalResponse,
+  type CanonicalMessage,
+  type ChatRequest,
+  type Decision,
+  type GuardedFs,
+  type ModelProvider,
+  type PermissionChecker,
+  type StreamEvent,
+} from '@huaye/shared';
+import { runAgent, type AgentDeps } from './loop';
+import { defineTool, textResult, ToolRegistry, toToolSpec } from './tool';
+import { compactIfNeeded, estimateTokens, findCutIndex } from './context';
+import { buildSystemPrompt } from './prompt';
+import { ANTHROPIC_STYLE } from './profile';
+import { cleanTitle, fallbackTitle } from './title';
+import { FileReadState } from './read-state';
+
+type Script = (req: ChatRequest, call: number) => StreamEvent[];
+
+function fakeProvider(script: Script): ModelProvider & { requests: ChatRequest[] } {
+  const requests: ChatRequest[] = [];
+  return {
+    requests,
+    config: { id: 'fake', name: 'fake', protocol: 'mock', apiKey: '', enabled: true },
+    listModels: async () => [],
+    async *stream(req, signal) {
+      requests.push(structuredClone(req));
+      for (const ev of script(req, requests.length - 1)) {
+        if (signal.aborted) {
+          yield { type: 'error', error: { kind: 'cancelled', message: 'cancelled', retryable: false } };
+          return;
+        }
+        await Promise.resolve();
+        yield ev;
+      }
+    },
+  };
+}
+
+const user = (text: string): CanonicalMessage => ({
+  id: newId('msg'),
+  role: 'user',
+  content: [{ type: 'text', text }],
+  createdAt: Date.now(),
+});
+
+const echo = defineTool({
+  name: 'echo',
+  title: '回显',
+  description: 'echo back',
+  inputSchema: z.object({ text: z.string() }),
+  kind: 'read',
+  readOnly: true,
+  describe: (i) => ({ tool: 'echo', kind: 'read', summary: `echo ${i.text}` }),
+  execute: async (i) => textResult(`echo:${i.text}`),
+});
+
+const writer = defineTool({
+  name: 'write',
+  title: '写入',
+  description: 'write',
+  inputSchema: z.object({ path: z.string() }),
+  kind: 'write',
+  describe: (i) => ({ tool: 'write', kind: 'write', summary: `写 ${i.path}`, paths: [i.path] }),
+  execute: async () => textResult('written'),
+});
+
+function makeDeps(
+  provider: ModelProvider,
+  verdict: (kind: string) => Decision['verdict'],
+  approval?: (signal: AbortSignal) => Promise<ApprovalResponse>,
+) {
+  const events: AgentEvent[] = [];
+  const tools = new ToolRegistry().register(echo).register(writer);
+  const permissions: PermissionChecker = { check: (a) => ({ verdict: verdict(a.kind), reason: 'test' }) };
+  const deps: AgentDeps<unknown> = {
+    provider,
+    tools,
+    permissions,
+    permissionContext: () => ({ mode: 'ask', projectRoot: null, rules: [] }),
+    requestApproval: (req, signal) => (approval ? approval(signal) : Promise.resolve({ requestId: req.id, choice: 'allow_once' })),
+    toolContext: (call, signal, progress) => ({
+      cwd: '/',
+      projectRoot: null,
+      conversationId: 'c',
+      runId: 'r',
+      callId: call.id,
+      fs: {} as GuardedFs,
+      exec: null,
+      signal,
+      progress,
+      readState: new FileReadState(),
+      services: {},
+    }),
+    describeContext: () => ({ cwd: '/', projectRoot: null, resolvePath: (p) => p }),
+    emit: (e) => events.push(e),
+  };
+  return { deps, events };
+}
+
+const toolCall = (id: string, name: string, args: string): StreamEvent[] => [
+  { type: 'tool_call_start', id, name },
+  { type: 'tool_call_delta', id, argsJson: args.slice(0, 3) },
+  { type: 'tool_call_delta', id, argsJson: args.slice(3) },
+  { type: 'tool_call_end', id },
+];
+
+describe('runAgent', () => {
+  it('plain text conversation', async () => {
+    const p = fakeProvider(() => [
+      { type: 'text_delta', text: '你' },
+      { type: 'text_delta', text: '好' },
+      { type: 'usage', usage: { inputTokens: 3, outputTokens: 2 } },
+      { type: 'done', stopReason: 'end' },
+    ]);
+    const { deps, events } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('hi')], signal: new AbortController().signal });
+    expect(r.reason).toBe('done');
+    expect(r.messages).toHaveLength(1);
+    expect(r.messages[0]!.content).toEqual([{ type: 'text', text: '你好' }]);
+    expect(r.usage).toMatchObject({ inputTokens: 3, outputTokens: 2 });
+    expect(events.map((e) => e.type)).toEqual(['run_start', 'message_start', 'text_delta', 'text_delta', 'usage', 'message_end', 'run_end']);
+  });
+
+  it('executes tool calls and loops until done', async () => {
+    const p = fakeProvider((_req, n) =>
+      n === 0
+        ? [{ type: 'text_delta', text: '我来查' }, ...toolCall('t1', 'echo', '{"text":"abc"}'), { type: 'done', stopReason: 'tool_use' }]
+        : [{ type: 'text_delta', text: '完成' }, { type: 'done', stopReason: 'end' }],
+    );
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], signal: new AbortController().signal });
+    expect(r.reason).toBe('done');
+    expect(r.messages.map((m) => m.role)).toEqual(['assistant', 'tool', 'assistant']);
+    const tr = r.messages[1]!.content[0]!;
+    expect(tr).toMatchObject({ type: 'tool_result', callId: 't1', content: [{ type: 'text', text: 'echo:abc' }] });
+    // 第二次请求包含工具结果
+    expect(p.requests[1]!.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'tool']);
+    expect(p.requests[0]!.tools?.map((t) => t.name)).toEqual(['echo', 'write']);
+  });
+
+  it('treats tool calls as tool_use even when provider says end', async () => {
+    const p = fakeProvider((_r, n) =>
+      n === 0 ? [...toolCall('t1', 'echo', '{"text":"x"}'), { type: 'done', stopReason: 'end' }] : [{ type: 'done', stopReason: 'end' }],
+    );
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], signal: new AbortController().signal });
+    expect(r.messages[1]!.role).toBe('tool');
+  });
+
+  it('reports validation errors and unknown tools back to the model', async () => {
+    const p = fakeProvider((_r, n) =>
+      n === 0
+        ? [...toolCall('a', 'echo', '{"text":1}'), ...toolCall('b', 'nope', '{}'), ...toolCall('c', 'echo', '{bad'), { type: 'done', stopReason: 'tool_use' }]
+        : [{ type: 'done', stopReason: 'end' }],
+    );
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], signal: new AbortController().signal });
+    const results = r.messages[1]!.content as Array<{ isError?: boolean; content: Array<{ text: string }> }>;
+    expect(results.every((x) => x.isError)).toBe(true);
+    expect(results[0]!.content[0]!.text).toContain('参数校验失败');
+    expect(results[1]!.content[0]!.text).toContain('没有名为 nope 的工具');
+    expect(results[2]!.content[0]!.text).toContain('不是合法 JSON');
+  });
+
+  it('asks for approval and handles denial with feedback', async () => {
+    const p = fakeProvider((_r, n) =>
+      n === 0 ? [...toolCall('w', 'write', '{"path":"a.txt"}'), { type: 'done', stopReason: 'tool_use' }] : [{ type: 'done', stopReason: 'end' }],
+    );
+    const { deps, events } = makeDeps(
+      p,
+      (k) => (k === 'write' ? 'ask' : 'allow'),
+      async () => ({ requestId: 'x', choice: 'deny', feedback: '不要改这个文件' }),
+    );
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], signal: new AbortController().signal });
+    expect(events.some((e) => e.type === 'approval_request')).toBe(true);
+    const res = r.messages[1]!.content[0] as { isError?: boolean; content: Array<{ text: string }> };
+    expect(res.isError).toBe(true);
+    expect(res.content[0]!.text).toContain('不要改这个文件');
+  });
+
+  it('denied by policy never executes', async () => {
+    const exec = vi.spyOn(writer, 'execute');
+    const p = fakeProvider((_r, n) =>
+      n === 0 ? [...toolCall('w', 'write', '{"path":"a"}'), { type: 'done', stopReason: 'tool_use' }] : [{ type: 'done', stopReason: 'end' }],
+    );
+    const { deps } = makeDeps(p, () => 'deny');
+    await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], signal: new AbortController().signal });
+    expect(exec).not.toHaveBeenCalled();
+    exec.mockRestore();
+  });
+
+  it('cancellation while awaiting approval fills pending tool results', async () => {
+    const ctrl = new AbortController();
+    const p = fakeProvider(() => [...toolCall('w', 'write', '{"path":"a"}'), { type: 'done', stopReason: 'tool_use' }]);
+    const { deps, events } = makeDeps(
+      p,
+      () => 'ask',
+      (signal) =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('aborted')));
+          setTimeout(() => ctrl.abort(), 5);
+        }),
+    );
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], signal: ctrl.signal });
+    expect(r.reason).toBe('cancelled');
+    expect(r.messages.map((m) => m.role)).toEqual(['assistant', 'tool']);
+    expect(events[events.length - 1]).toMatchObject({ type: 'run_end', reason: 'cancelled' });
+  });
+
+  it('provider error ends run with error message saved', async () => {
+    const p = fakeProvider(() => [
+      { type: 'text_delta', text: 'partial' },
+      { type: 'error', error: { kind: 'server', message: '服务器错误', retryable: true } },
+    ]);
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], signal: new AbortController().signal });
+    expect(r.reason).toBe('error');
+    expect(r.error).toBe('服务器错误');
+    expect(r.messages[0]!.meta?.error).toBe('服务器错误');
+  });
+
+  it('stops at max steps', async () => {
+    const p = fakeProvider((_r, n) => [...toolCall(`t${n}`, 'echo', '{"text":"x"}'), { type: 'done', stopReason: 'tool_use' }]);
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], maxSteps: 3, signal: new AbortController().signal });
+    expect(r.reason).toBe('max_steps');
+    expect(p.requests).toHaveLength(3);
+  });
+
+  it('nudges once when the reply is thinking-only, without saving the nudge', async () => {
+    const p = fakeProvider((_r, n) =>
+      n === 0
+        ? [{ type: 'thinking_delta', text: '想一想' }, { type: 'done', stopReason: 'end' }]
+        : [{ type: 'text_delta', text: '完成' }, { type: 'done', stopReason: 'end' }],
+    );
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], signal: new AbortController().signal });
+    expect(r.reason).toBe('done');
+    expect(p.requests).toHaveLength(2);
+    const last = p.requests[1]!.messages.at(-1)!;
+    expect(last.role).toBe('user');
+    expect(JSON.stringify(last.content)).toContain('system-reminder');
+    // 催促不进入会话记录
+    expect(r.messages.every((m) => m.role === 'assistant')).toBe(true);
+  });
+
+  it('continues after a max_tokens truncation', async () => {
+    const p = fakeProvider((_r, n) =>
+      n === 0
+        ? [{ type: 'text_delta', text: '写到一半' }, { type: 'done', stopReason: 'max_tokens' }]
+        : [{ type: 'text_delta', text: '写完了' }, { type: 'done', stopReason: 'end' }],
+    );
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], signal: new AbortController().signal });
+    expect(r.reason).toBe('done');
+    expect(p.requests).toHaveLength(2);
+    expect(JSON.stringify(p.requests[1]!.messages.at(-1)!.content)).toContain('截断');
+  });
+
+  it('gives up with an error after repeated empty replies', async () => {
+    const p = fakeProvider(() => [{ type: 'done', stopReason: 'end' }]);
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], signal: new AbortController().signal });
+    expect(r.reason).toBe('error');
+    expect(p.requests).toHaveLength(3);
+  });
+
+  it('keeps thinking signature and tool call signature', async () => {
+    const p = fakeProvider((_r, n) =>
+      n === 0
+        ? [
+            { type: 'thinking_delta', text: '想' },
+            { type: 'thinking_signature', signature: 'sig1' },
+            { type: 'tool_call_start', id: 'g', name: 'echo', signature: 'gsig' },
+            { type: 'tool_call_delta', id: 'g', argsJson: '{"text":"y"}' },
+            { type: 'done', stopReason: 'tool_use' },
+          ]
+        : [{ type: 'done', stopReason: 'end' }],
+    );
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], signal: new AbortController().signal });
+    expect(r.messages[0]!.content[0]).toEqual({ type: 'thinking', text: '想', signature: 'sig1' });
+    expect(r.messages[0]!.content[1]).toMatchObject({ type: 'tool_call', signature: 'gsig' });
+  });
+});
+
+describe('context', () => {
+  it('estimates CJK and latin tokens', () => {
+    expect(estimateTokens('你好世界')).toBe(4);
+    expect(estimateTokens('abcdefgh')).toBe(2);
+  });
+
+  it('findCutIndex never splits tool pairs', () => {
+    const msgs: CanonicalMessage[] = [
+      user('a'),
+      { id: '1', role: 'assistant', createdAt: 0, content: [{ type: 'tool_call', id: 'x', name: 'echo', input: {} }] },
+      { id: '2', role: 'tool', createdAt: 0, content: [{ type: 'tool_result', callId: 'x', name: 'echo', content: [] }] },
+      user('b'),
+      { id: '3', role: 'assistant', createdAt: 0, content: [{ type: 'text', text: 'ok' }] },
+    ];
+    expect(findCutIndex(msgs, 2)).toBe(3);
+  });
+
+  it('compacts long history with summary', async () => {
+    const long = 'x'.repeat(4000);
+    const history = [user(long), { ...user('ok'), role: 'assistant' as const }, user(long), { ...user('ok'), role: 'assistant' as const }, user('最新问题')];
+    const p = fakeProvider(() => [{ type: 'text_delta', text: '摘要内容' }, { type: 'done', stopReason: 'end' }]);
+    const r = await compactIfNeeded({ messages: history, provider: p, model: 'm', contextWindow: 1000, keepRecent: 1, signal: new AbortController().signal });
+    expect(r.compacted).toBe(true);
+    expect(r.messages[0]!.content[0]).toMatchObject({ type: 'text' });
+    expect(JSON.stringify(r.messages[0])).toContain('摘要内容');
+    expect(r.messages[r.messages.length - 1]!.content[0]).toEqual({ type: 'text', text: '最新问题' });
+    // 再次调用复用摘要，不再请求
+    const again = await compactIfNeeded({ messages: history, provider: p, model: 'm', contextWindow: 100000, previous: r.state, signal: new AbortController().signal });
+    expect(again.compacted).toBe(false);
+    expect(JSON.stringify(again.messages[0])).toContain('摘要内容');
+    expect(p.requests).toHaveLength(1);
+  });
+});
+
+describe('misc', () => {
+  it('toToolSpec produces JSON schema without $schema', () => {
+    const spec = toToolSpec(echo as never);
+    expect(spec.inputSchema).toMatchObject({ type: 'object', properties: { text: { type: 'string' } } });
+    expect(spec.inputSchema.$schema).toBeUndefined();
+  });
+
+  it('system prompt is static: no date or mode, project memory last', () => {
+    const s = buildSystemPrompt({ platform: 'win32', projectRoot: 'D:/p', projectName: 'p', projectMemory: '使用 pnpm', profile: ANTHROPIC_STYLE });
+    expect(s).not.toContain('2026');
+    expect(s).not.toContain('计划模式');
+    expect(s).toContain('D:/p');
+    expect(s).toContain('TodoWrite');
+    expect(s.trim().endsWith('使用 pnpm')).toBe(true);
+    expect(buildSystemPrompt({ platform: 'linux' })).toContain('没有打开项目');
+  });
+
+  it('title helpers', () => {
+    expect(cleanTitle('标题：「如何学习 Rust」。')).toBe('如何学习 Rust');
+    expect(cleanTitle('## **演示回复**')).toBe('演示回复');
+    expect(fallbackTitle('  ')).toBe('新对话');
+    expect(fallbackTitle('a'.repeat(30))).toHaveLength(21);
+  });
+});

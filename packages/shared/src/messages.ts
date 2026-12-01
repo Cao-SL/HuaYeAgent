@@ -1,0 +1,128 @@
+/**
+ * 统一内部消息格式。三家协议只在 @huaye/providers 中出现，其余代码只认这里的类型。
+ */
+
+import type { PermissionMode } from './permissions';
+
+/** 媒体来源。发给 provider 前，agent-core 会把 asset 解析成 base64。 */
+export type MediaSource =
+  | { kind: 'asset'; assetId: string }
+  | { kind: 'url'; url: string }
+  | { kind: 'base64'; data: string };
+
+export interface TextBlock {
+  type: 'text';
+  text: string;
+}
+export interface ImageBlock {
+  type: 'image';
+  source: MediaSource;
+  mimeType: string;
+}
+export interface FileBlock {
+  type: 'file';
+  source: MediaSource;
+  mimeType: string;
+  name: string;
+}
+export interface ThinkingBlock {
+  type: 'thinking';
+  text: string;
+  /** Anthropic thinking 签名 / Gemini thoughtSignature，必须原样回传给同一家 provider。 */
+  signature?: string;
+  /** Anthropic redacted_thinking 的加密数据。 */
+  redacted?: string;
+}
+export interface ToolCallBlock {
+  type: 'tool_call';
+  id: string;
+  name: string;
+  input: unknown;
+  /** Gemini functionCall 上的 thoughtSignature。 */
+  signature?: string;
+}
+export interface ToolResultBlock {
+  type: 'tool_result';
+  callId: string;
+  /** 工具名，Gemini functionResponse 需要。 */
+  name: string;
+  content: Array<TextBlock | ImageBlock>;
+  isError?: boolean;
+  /** 只给 UI 展示、不发给模型的产物（生成的图片/视频、PPT 等） */
+  display?: Array<MediaOutputBlock | DeckBlock>;
+}
+export interface MediaOutputBlock {
+  type: 'media_output';
+  kind: 'image' | 'video';
+  assetId: string;
+  mimeType: string;
+  prompt?: string;
+}
+export interface DeckBlock {
+  type: 'deck';
+  deckId: string;
+  title: string;
+}
+
+export type ContentBlock =
+  | TextBlock
+  | ImageBlock
+  | FileBlock
+  | ThinkingBlock
+  | ToolCallBlock
+  | ToolResultBlock
+  | MediaOutputBlock
+  | DeckBlock;
+
+export type Role = 'user' | 'assistant' | 'tool';
+
+export interface Usage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+}
+
+export type StopReason = 'end' | 'tool_use' | 'max_tokens' | 'stop' | 'refusal' | 'error' | 'cancelled';
+
+export interface CanonicalMessage {
+  id: string;
+  role: Role;
+  content: ContentBlock[];
+  createdAt: number;
+  meta?: {
+    model?: string;
+    providerId?: string;
+    usage?: Usage;
+    stopReason?: StopReason;
+    error?: string;
+    /** 编辑重发产生的分支：同一 parent 下的兄弟版本 */
+    parentId?: string | null;
+    /** 用户消息发出时的环境快照；请求时与上一条用户消息对比，变化部分渲染为 system-reminder（ADR 0002 §4） */
+    context?: TurnContext;
+  };
+}
+
+/**
+ * 一轮对话开始时的动态环境。只存事实，不存渲染后的文本：
+ * 提醒文本由 agent-core 按当前 HarnessProfile 渲染（工具对外名称随模型而变）。
+ */
+export interface TurnContext {
+  /** YYYY-MM-DD */
+  date: string;
+  mode: PermissionMode;
+  /** 会话开始时的 git 状态快照（只在首条消息记录） */
+  git?: string;
+  /** 已安装但未加载的工具：[内部 ID, 一句话说明] */
+  deferredTools?: Array<[string, string]>;
+  /** 可用技能：[名称, 说明] */
+  skills?: Array<[string, string]>;
+}
+
+/** 取出消息中的纯文本（用于标题、搜索、导出）。 */
+export function messageText(msg: Pick<CanonicalMessage, 'content'>): string {
+  return msg.content
+    .filter((b): b is TextBlock => b.type === 'text')
+    .map((b) => b.text)
+    .join('');
+}

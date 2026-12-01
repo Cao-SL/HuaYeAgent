@@ -1,0 +1,21 @@
+{
+  "name": "@huaye/pptx",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./export": "./src/export.ts",
+    "./react": "./src/react/index.tsx"
+  },
+  "dependencies": {
+    "pptxgenjs": "^4.0.1",
+    "react": "^19",
+    "@huaye/shared": "workspace:*",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "jszip": "^3.10.1",
+    "react-dom": "^19"
+  }
+}

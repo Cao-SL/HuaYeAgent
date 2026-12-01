@@ -1,0 +1,8 @@
+{
+  "id": "refactor-extract-module",
+  "title": "跨文件重构：抽取重复函数",
+  "prompt": "src/orders.js、src/invoices.js、src/reports.js 里各自复制了一份 formatMoney。请把它抽取到新文件 src/money.js（具名导出 formatMoney），三个文件改为从 './money.js' 导入，删除各自的重复实现。行为保持不变（以 orders.js 里的实现为准），现有测试必须继续通过。",
+  "timeoutSec": 300,
+  "maxSteps": 30,
+  "tags": ["refactor"]
+}

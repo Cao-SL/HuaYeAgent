@@ -8,109 +8,114 @@
 
 | 里程碑 | 目标 | 可演示结果 | 状态 |
 | --- | --- | --- | --- |
-| M0 工程基建 | monorepo、Electron 壳、质量门禁、设计系统 | 带三栏布局与亮暗主题的空壳应用能启动，`pnpm verify` 全绿 | TODO |
-| M1 模型 + 对话 | 三协议接入、富文本对话 | 配置 key 后与任一模型流式聊天，Markdown/公式/代码正常 | TODO |
-| M2 Agent 核心 | 工具循环、文件工具、权限 | 在项目里让 Agent 读改文件，按模式弹出审批 | TODO |
-| M3 编程工作台 | 项目/文件/沙箱/终端/Git/回滚 | 完整的"AI 改代码 → 看 Diff → 运行 → 回滚"闭环 | TODO |
-| M4 多媒体 | 图片、视频生成与展示 | 对话中生成图片和视频并内联播放 | TODO |
-| M5 PPT | Deck 生成、预览、导出 | 一句话生成 PPT，应用内预览，导出 .pptx 可在 PowerPoint 打开 | TODO |
-| M6 扩展与发布 | MCP、搜索、i18n、打包更新 | 可安装的 v1.0 安装包 | TODO |
+| M0 工程基建 | monorepo、Electron 壳、质量门禁、设计系统 | 带三栏布局与亮暗主题的空壳应用能启动，`pnpm verify` 全绿 | DONE |
+| M1 模型 + 对话 | 三协议接入、富文本对话 | 配置 key 后与任一模型流式聊天，Markdown/公式/代码正常 | DONE |
+| M2 Agent 核心 | 工具循环、文件工具、权限 | 在项目里让 Agent 读改文件，按模式弹出审批 | DONE |
+| M3 编程工作台 | 项目/文件/沙箱/终端/Git/回滚 | 完整的"AI 改代码 → 看 Diff → 运行 → 回滚"闭环 | DONE |
+| M4 多媒体 | 图片、视频生成与展示 | 对话中生成图片和视频并内联播放 | DONE |
+| M5 PPT | Deck 生成、预览、导出 | 一句话生成 PPT，应用内预览，导出 .pptx 可在 PowerPoint 打开 | DONE |
+| M6 扩展与发布 | MCP、搜索、i18n、打包更新 | 可安装的 v1.0 安装包 | DONE |
 
 ## M0 工程基建
 
 | ID | 任务 | 需求 | 依赖 | 规模 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| M0-01 | pnpm monorepo 骨架：workspace、TS 项目引用、tsconfig 基线、空包 | — | — | S | TODO |
-| M0-02 | ESLint + Prettier + 包边界规则；husky + lint-staged + commitlint | — | M0-01 | S | TODO |
-| M0-03 | Vitest 配置与覆盖率；`pnpm verify` 聚合脚本（typecheck+lint+test） | — | M0-01 | S | TODO |
-| M0-04 | apps/desktop：electron-vite + React + Tailwind + shadcn/ui，安全基线（contextIsolation/sandbox/CSP） | F6.1 | M0-01 | M | TODO |
-| M0-05 | typed IPC 框架（契约 + zod 校验 + preload 客户端 + 事件流通道） | — | M0-04 | M | TODO |
-| M0-06 | storage：better-sqlite3 + drizzle、迁移机制、Windows 原生模块编译验证 | — | M0-01 | M | TODO |
-| M0-07 | 日志（主进程文件日志）、数据目录约定、开发用种子数据 | F6.4 | M0-04 | S | TODO |
-| M0-08 | Playwright Electron 冒烟 E2E；GitHub Actions CI 配置 | — | M0-03, M0-04 | S | TODO |
-| M0-09 | 设计系统：CSS token（亮/暗/跟随系统）、字体打包、packages/ui 基础组件封装、组件预览页 | F6.7 | M0-04 | M | TODO |
-| M0-10 | 窗口外观：无边框自定义标题栏、Mica/vibrancy、三栏布局骨架、窗口与面板状态记忆 | F6.7 | M0-09 | M | TODO |
+| M0-01 | pnpm monorepo 骨架：workspace、TS 项目引用、tsconfig 基线、空包 | — | — | S | DONE |
+| M0-02 | ESLint + Prettier + 包边界规则；husky + lint-staged + commitlint | — | M0-01 | S | DONE |
+| M0-03 | Vitest 配置与覆盖率；`pnpm verify` 聚合脚本（typecheck+lint+test） | — | M0-01 | S | DONE |
+| M0-04 | apps/desktop：electron-vite + React + Tailwind + shadcn/ui，安全基线（contextIsolation/sandbox/CSP） | F6.1 | M0-01 | M | DONE |
+| M0-05 | typed IPC 框架（契约 + zod 校验 + preload 客户端 + 事件流通道） | — | M0-04 | M | DONE |
+| M0-06 | storage：better-sqlite3 + drizzle、迁移机制、Windows 原生模块编译验证 | — | M0-01 | M | DONE |
+| M0-07 | 日志（主进程文件日志）、数据目录约定、开发用种子数据 | F6.4 | M0-04 | S | DONE |
+| M0-08 | Playwright Electron 冒烟 E2E；GitHub Actions CI 配置 | — | M0-03, M0-04 | S | DONE |
+| M0-09 | 设计系统：CSS token（亮/暗/跟随系统）、字体打包、packages/ui 基础组件封装、组件预览页 | F6.7 | M0-04 | M | DONE |
+| M0-10 | 窗口外观：无边框自定义标题栏、Mica/vibrancy、三栏布局骨架、窗口与面板状态记忆 | F6.7 | M0-09 | M | DONE |
 
 ## M1 模型接入 + 基础对话
 
 | ID | 任务 | 需求 | 依赖 | 规模 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| M1-01 | shared：CanonicalMessage / StreamEvent / ModelInfo 类型与 zod schema | F1 | M0-01 | S | TODO |
-| M1-02 | providers：OpenAI 适配器（流式、工具调用、视觉）+ fixture 回放测试 | F1.1 F1.5 | M1-01 | M | TODO |
-| M1-03 | providers：Anthropic 适配器（thinking 签名回传、cache_control） | F1.2 F1.5 | M1-01 | M | TODO |
-| M1-04 | providers：Gemini 适配器（schema 裁剪、内联图片） | F1.3 F1.5 | M1-01 | M | TODO |
-| M1-05 | 重试/退避/错误归一化；模型能力注册表；`test:live` 冒烟脚本 | F1.5 F1.6 | M1-02 | S | TODO |
-| M1-06 | 服务商与模型设置 UI；safeStorage 密钥存储；连接测试与模型列表拉取 | F1.4 F1.7 F1.9 | M0-05, M0-06 | M | TODO |
-| M1-07 | 会话与消息仓储；会话侧边栏（新建/重命名/删除/搜索/置顶） | F2.1 | M0-06 | M | TODO |
-| M1-08 | 对话主视图：输入框、流式渲染、停止、重试、虚拟列表 | F2.4 | M1-07, M1-05 | M | TODO |
-| M1-09 | Markdown 渲染器：GFM、Shiki、KaTeX、Mermaid、复制代码、流式补全 | F2.2 F2.3 F2.4 | M0-04 | M | TODO |
-| M1-10 | 附件：图片/文件粘贴拖拽、asset 存储、`huaye-asset://` 协议、多模态发送 | F2.5 | M1-08 | M | TODO |
-| M1-11 | 思考过程折叠、自动标题、系统提示词预设、用量统计 | F2.7 F2.8 F1.8 | M1-08 | M | TODO |
-| M1-12 | 编辑重发与回复分支切换 | F2.6 | M1-08 | M | TODO |
-| M1-13 | 首次启动向导：Key 前缀识别协议、后台测连接与拉模型、示例提示卡片 | F6.5 | M1-06 | M | TODO |
-| M1-14 | 命令面板（Ctrl+K）、全局快捷键、快捷键速查；输入框 `/` 命令与 `↑` 编辑 | F6.6 | M1-08 | M | TODO |
+| M1-01 | shared：CanonicalMessage / StreamEvent / ModelInfo 类型与 zod schema | F1 | M0-01 | S | DONE |
+| M1-02 | providers：OpenAI 适配器（流式、工具调用、视觉）+ fixture 回放测试 | F1.1 F1.5 | M1-01 | M | DONE |
+| M1-03 | providers：Anthropic 适配器（thinking 签名回传、cache_control） | F1.2 F1.5 | M1-01 | M | DONE |
+| M1-04 | providers：Gemini 适配器（schema 裁剪、内联图片） | F1.3 F1.5 | M1-01 | M | DONE |
+| M1-05 | 重试/退避/错误归一化；模型能力注册表；`test:live` 冒烟脚本 | F1.5 F1.6 | M1-02 | S | DONE |
+| M1-06 | 服务商与模型设置 UI；safeStorage 密钥存储；连接测试与模型列表拉取 | F1.4 F1.7 F1.9 | M0-05, M0-06 | M | DONE |
+| M1-07 | 会话与消息仓储；会话侧边栏（新建/重命名/删除/搜索/置顶） | F2.1 | M0-06 | M | DONE |
+| M1-08 | 对话主视图：输入框、流式渲染、停止、重试、虚拟列表 | F2.4 | M1-07, M1-05 | M | DONE |
+| M1-09 | Markdown 渲染器：GFM、Shiki、KaTeX、Mermaid、复制代码、流式补全 | F2.2 F2.3 F2.4 | M0-04 | M | DONE |
+| M1-10 | 附件：图片/文件粘贴拖拽、asset 存储、`huaye-asset://` 协议、多模态发送 | F2.5 | M1-08 | M | DONE |
+| M1-11 | 思考过程折叠、自动标题、系统提示词预设、用量统计 | F2.7 F2.8 F1.8 | M1-08 | M | DONE |
+| M1-12 | 编辑重发与回复分支切换 | F2.6 | M1-08 | M | DONE |
+| M1-13 | 首次启动向导：Key 前缀识别协议、后台测连接与拉模型、示例提示卡片 | F6.5 | M1-06 | M | DONE |
+| M1-14 | 命令面板（Ctrl+K）、全局快捷键、快捷键速查；输入框 `/` 命令与 `↑` 编辑 | F6.6 | M1-08 | M | DONE |
 
 ## M2 Agent 核心 + 权限
 
 | ID | 任务 | 需求 | 依赖 | 规模 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| M2-01 | agent-core：Tool 接口、注册表、AgentEvent、循环（步数上限、取消、并发只读） | F3.3 | M1-05 | M | TODO |
-| M2-02 | GuardedFs：realpath 越界检测、符号链接防逃逸 | F3.5 | M0-01 | S | TODO |
-| M2-03 | fs 工具：read / write / edit（精确替换）/ glob / grep / list | F3.3 | M2-01, M2-02 | M | TODO |
-| M2-04 | permissions：四模式默认表、规则语法与匹配、硬性黑名单、shell 命令拆分判定 | F3.4 | M0-01 | M | TODO |
-| M2-05 | 审批队列 + UI 审批卡片（一次/本会话/总是/拒绝+理由）；规则持久化 | F3.4 | M2-04, M1-08 | M | TODO |
-| M2-06 | 审计日志落库与查看页 | F3.4 | M2-04 | S | TODO |
-| M2-07 | 工具调用在对话中的展示（参数、结果折叠、文件 Diff 卡片） | F3.6 | M2-03, M1-09 | M | TODO |
-| M2-08 | 上下文管理：token 估算、自动压缩、AGENTS.md 项目记忆注入 | F3.11 | M2-01 | M | TODO |
-| M2-09 | 计划模式（只读 → 输出计划 → 用户批准 → 切换执行模式） | F3.10 | M2-05 | S | TODO |
+| M2-01 | agent-core：Tool 接口、注册表、AgentEvent、循环（步数上限、取消、并发只读） | F3.3 | M1-05 | M | DONE |
+| M2-02 | GuardedFs：realpath 越界检测、符号链接防逃逸 | F3.5 | M0-01 | S | DONE |
+| M2-03 | fs 工具：read / write / edit（精确替换）/ glob / grep / list；按 ADR 0002 §3 护栏：`FileReadState` 先读后改、读后外部修改检测、可操作的错误信息 | F3.3 ADR0002 | M2-01, M2-02 | M | DONE |
+| M2-04 | permissions：四模式默认表、规则语法与匹配、硬性黑名单、shell 命令拆分判定 | F3.4 | M0-01 | M | DONE |
+| M2-05 | 审批队列 + UI 审批卡片（一次/本会话/总是/拒绝+理由）；规则持久化 | F3.4 | M2-04, M1-08 | M | DONE |
+| M2-06 | 审计日志落库与查看页 | F3.4 | M2-04 | S | DONE |
+| M2-07 | 工具调用在对话中的展示（参数、结果折叠、文件 Diff 卡片） | F3.6 | M2-03, M1-09 | M | DONE |
+| M2-08 | 上下文管理：token 估算、自动压缩、AGENTS.md 项目记忆注入；按 ADR 0002 §4 组装：静态前缀（无日期/模式）+ 提醒注入通道 + 缓存断点 | F3.11 ADR0002 | M2-01, M1-03 | M | DONE |
+| M2-09 | 计划模式（只读 → 输出计划 → 用户批准 → 切换执行模式） | F3.10 | M2-05 | S | DONE |
+| M2-10 | HarnessProfile：`anthropic-style` / `codex-style`、工具对外名称映射与描述覆盖、按模型匹配 | ADR0002 | M2-01 | M | DONE |
+| M2-11 | TodoWrite 工具 + 消息下方任务列表 UI（单一 in_progress） | ADR0002 | M2-07 | M | DONE |
+| M2-12 | 评测集（10～20 个 fixture 任务 + 自动判定）+ 与 Claude Code 的 A/B 跑分脚本（真实 API，CI 不跑） | ADR0002 | M2-03, M2-08, M2-10 | M | DONE |
 
 ## M3 编程工作台
 
 | ID | 任务 | 需求 | 依赖 | 规模 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| M3-01 | 项目管理：添加/移除项目、项目设置（模式/沙箱/模型）、项目内会话 | F3.1 | M1-07 | M | TODO |
-| M3-02 | 文件树（监听变更）+ Monaco 预览编辑 + 新建/重命名/删除（走回收站） | F3.2 | M3-01 | M | TODO |
-| M3-03 | sandbox：host-restricted 执行器（cwd 锁定、环境清洗、超时、输出截断） | F3.5 | M0-01 | M | TODO |
-| M3-04 | sandbox：Docker 执行器（检测、镜像、挂载、网络开关、资源限额） | F3.5 | M3-03 | M | TODO |
-| M3-05 | shell 工具接入沙箱与权限；流式输出展示；后台进程管理 | F3.3 | M3-03, M2-04 | M | TODO |
-| M3-06 | 检查点：每轮写操作前快照、按轮回滚、Diff 对比 | F3.7 F3.6 | M2-03 | M | TODO |
-| M3-07 | 集成终端（node-pty + xterm.js） | F3.8 | M3-01 | M | TODO |
-| M3-08 | Git 面板：状态、Diff、暂存、提交、分支切换 | F3.9 | M3-02 | M | TODO |
-| M3-09 | web_fetch 工具（HTML→Markdown，受网络权限控制） | F3.15 | M2-04 | S | TODO |
+| M3-01 | 项目管理：添加/移除项目、项目设置（模式/沙箱/模型）、项目内会话 | F3.1 | M1-07 | M | DONE |
+| M3-02 | 文件树（监听变更）+ Monaco 预览编辑 + 新建/重命名/删除（走回收站） | F3.2 | M3-01 | M | DONE |
+| M3-03 | sandbox：host-restricted 执行器（cwd 锁定、环境清洗、超时、输出截断） | F3.5 | M0-01 | M | DONE |
+| M3-04 | sandbox：Docker 执行器（检测、镜像、挂载、网络开关、资源限额） | F3.5 | M3-03 | M | DONE |
+| M3-05 | shell 工具接入沙箱与权限；流式输出展示；后台进程管理（后台运行 + 结束时向循环注入通知，ADR 0002 §3） | F3.3 ADR0002 | M3-03, M2-04 | M | DONE |
+| M3-06 | 检查点：每轮写操作前快照、按轮回滚、Diff 对比 | F3.7 F3.6 | M2-03 | M | DONE |
+| M3-07 | 集成终端（node-pty + xterm.js） | F3.8 | M3-01 | M | DONE |
+| M3-08 | Git 面板：状态、Diff、暂存、提交、分支切换 | F3.9 | M3-02 | M | DONE |
+| M3-09 | web_fetch 工具（HTML→Markdown，受网络权限控制） | F3.15 | M2-04 | S | DONE |
+| M3-10 | codex-style 的 `apply_patch` 工具（参考 Codex CLI 实现，保留 Apache-2.0 声明），经 GuardedFs 写入 | ADR0002 | M2-10, M2-03 | M | DONE |
 
 ## M4 图片与视频
 
 | ID | 任务 | 需求 | 依赖 | 规模 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| M4-01 | media：ImageGenerator 接口 + OpenAI / Gemini 实现 | F4.1 | M1-05 | M | TODO |
-| M4-02 | media：VideoGenerator 异步任务（提交/轮询/下载/取消）+ Veo / Sora 实现 | F4.2 | M4-01 | M | TODO |
-| M4-03 | generate_image / generate_video 工具；进度事件 | F4.1 F4.2 | M4-01, M2-01 | S | TODO |
-| M4-04 | 对话内图片灯箱、视频播放器、下载另存 | F4.3 | M1-10 | S | TODO |
-| M4-05 | 媒体库页面 | F4.4 | M4-04 | S | TODO |
-| M4-06 | Artifacts：HTML/SVG 在 sandbox iframe 中预览 | F2.9 | M1-09 | M | TODO |
+| M4-01 | media：ImageGenerator 接口 + OpenAI / Gemini 实现 | F4.1 | M1-05 | M | DONE |
+| M4-02 | media：VideoGenerator 异步任务（提交/轮询/下载/取消）+ Veo / Sora 实现 | F4.2 | M4-01 | M | DONE |
+| M4-03 | generate_image / generate_video 工具；进度事件 | F4.1 F4.2 | M4-01, M2-01 | S | DONE |
+| M4-04 | 对话内图片灯箱、视频播放器、下载另存 | F4.3 | M1-10 | S | DONE |
+| M4-05 | 媒体库页面 | F4.4 | M4-04 | S | DONE |
+| M4-06 | Artifacts：HTML/SVG 在 sandbox iframe 中预览 | F2.9 | M1-09 | M | DONE |
 
 ## M5 PPT 生成与预览
 
 | ID | 任务 | 需求 | 依赖 | 规模 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| M5-01 | Deck DSL（zod）与 8 种基础版式定义；主题模型 | F5.1 F5.4 | M0-01 | M | TODO |
-| M5-02 | 布局引擎：版式 → 元素坐标；文本溢出处理（缩字号/分页提示） | F5.1 | M5-01 | M | TODO |
-| M5-03 | HTML 渲染器 + 预览界面（缩略图栏、大图、演示模式） | F5.2 | M5-02 | M | TODO |
-| M5-04 | pptxgenjs 导出（文本、图片、原生图表、表格、备注） | F5.3 | M5-02 | M | TODO |
-| M5-05 | create_deck / update_slide 工具 + 生成提示词；与媒体生成联动配图 | F5.1 F5.5 | M5-01, M2-01 | M | TODO |
-| M5-06 | 内置 3 套主题；导出前校验；可选 LibreOffice 保真预览/导出 PDF | F5.4 F5.6 | M5-04 | M | TODO |
+| M5-01 | Deck DSL（zod）与 8 种基础版式定义；主题模型 | F5.1 F5.4 | M0-01 | M | DONE |
+| M5-02 | 布局引擎：版式 → 元素坐标；文本溢出处理（缩字号/分页提示） | F5.1 | M5-01 | M | DONE |
+| M5-03 | HTML 渲染器 + 预览界面（缩略图栏、大图、演示模式） | F5.2 | M5-02 | M | DONE |
+| M5-04 | pptxgenjs 导出（文本、图片、原生图表、表格、备注） | F5.3 | M5-02 | M | DONE |
+| M5-05 | create_deck / update_slide 工具 + 生成提示词；与媒体生成联动配图 | F5.1 F5.5 | M5-01, M2-01 | M | DONE |
+| M5-06 | 内置 3 套主题；导出前校验；可选 LibreOffice 保真预览/导出 PDF | F5.4 F5.6 | M5-04 | M | DONE |
 
 ## M6 扩展与发布
 
 | ID | 任务 | 需求 | 依赖 | 规模 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| M6-01 | MCP 客户端（stdio / HTTP），工具纳入权限体系 | F3.12 | M2-04 | M | TODO |
-| M6-02 | 网页搜索工具（可配置搜索服务） | F3.15 | M3-09 | S | TODO |
-| M6-03 | i18n（中/英） | F6.2 | M1-08 | M | TODO |
-| M6-04 | electron-builder 打包（NSIS/dmg）+ 自动更新 | F6.3 | M0-04 | M | TODO |
-| M6-05 | 自定义指令 / Skills | F3.14 | M2-01 | M | TODO |
-| M6-06 | 子 Agent | F3.13 | M2-01 | M | TODO |
-| M6-07 | 会话导出 | F2.10 | M1-07 | S | TODO |
+| M6-01 | MCP 客户端（stdio / HTTP），工具纳入权限体系 | F3.12 | M2-04 | M | DONE |
+| M6-02 | 网页搜索工具（可配置搜索服务） | F3.15 | M3-09 | S | DONE |
+| M6-03 | i18n（中/英） | F6.2 | M1-08 | M | DONE |
+| M6-04 | electron-builder 打包（NSIS/dmg）+ 自动更新 | F6.3 | M0-04 | M | DONE |
+| M6-05 | 自定义指令 / Skills | F3.14 | M2-01 | M | DONE |
+| M6-06 | 子 Agent | F3.13 | M2-01 | M | DONE |
+| M6-07 | 会话导出 | F2.10 | M1-07 | S | DONE |
+| M6-08 | 工具与指南按需加载：deferred 工具 + `tool_search`；PPT/媒体指南移出常驻 system（与 M6-05 一起设计） | ADR0002 | M2-10, M6-05 | M | DONE |
 
 ## 关键路径
 

@@ -1,0 +1,216 @@
+import type { ModelCapabilities, ModelInfo, Protocol } from '@huaye/shared';
+import { normalizeModelId } from './util';
+
+/**
+ * 内置模型表。数值来源：各家公开文档（截至 2026 年末）。
+ * 标注 "保守值" 的条目是官方参数不确定时取的稳妥下限，宁可少用上下文也不要超限报错。
+ */
+export interface BuiltinModel {
+  protocol: Protocol;
+  id: string;
+  displayName: string;
+  contextWindow: number;
+  maxOutputTokens: number;
+  capabilities: ModelCapabilities;
+  pricing?: { input: number; output: number };
+  /**
+   * Anthropic 思考参数风格：
+   * - budget：`{type:'enabled', budget_tokens}`（4.5 及更早）
+   * - adaptive：`{type:'adaptive'}`（4.6+；Opus 4.7+/5.x/Fable 对 budget_tokens 直接返回 400）
+   */
+  thinkingStyle?: 'budget' | 'adaptive';
+  /** OpenAI 推理模型：用 max_completion_tokens、不接受 temperature。 */
+  reasoning?: boolean;
+}
+
+const V = { vision: true, tools: true, thinking: true } as const;
+const VT = { vision: true, tools: true, thinking: false } as const;
+
+function claude(
+  id: string,
+  displayName: string,
+  contextWindow: number,
+  maxOutputTokens: number,
+  thinkingStyle: 'budget' | 'adaptive',
+  pricing?: { input: number; output: number },
+): BuiltinModel {
+  return { protocol: 'anthropic', id, displayName, contextWindow, maxOutputTokens, capabilities: { ...V }, thinkingStyle, pricing };
+}
+
+const M1 = 1_000_000;
+const K200 = 200_000;
+const K128 = 128_000;
+
+export const BUILTIN_MODELS: readonly BuiltinModel[] = [
+  // ── Anthropic ──
+  claude('claude-fable-5-2', 'Claude Fable 5.2', M1, K128, 'adaptive', { input: 8, output: 40 }),
+  claude('claude-fable-5-1', 'Claude Fable 5.1', M1, K128, 'adaptive', { input: 10, output: 50 }),
+  claude('claude-fable-5', 'Claude Fable 5', M1, K128, 'adaptive', { input: 10, output: 50 }),
+  claude('claude-opus-5-5', 'Claude Opus 5.5', M1, K128, 'adaptive', { input: 4, output: 20 }),
+  claude('claude-opus-5', 'Claude Opus 5', M1, K128, 'adaptive', { input: 5, output: 25 }),
+  claude('claude-sonnet-5-5', 'Claude Sonnet 5.5', M1, K128, 'adaptive', { input: 2, output: 10 }),
+  claude('claude-sonnet-5', 'Claude Sonnet 5', M1, K128, 'adaptive', { input: 2, output: 10 }),
+  claude('claude-haiku-5-5', 'Claude Haiku 5.5', M1, K128, 'adaptive', { input: 0.1, output: 0.5 }),
+  claude('claude-opus-4-8', 'Claude Opus 4.8', M1, K128, 'adaptive', { input: 5, output: 25 }),
+  claude('claude-opus-4-7', 'Claude Opus 4.7', M1, K128, 'adaptive', { input: 5, output: 25 }),
+  claude('claude-opus-4-6', 'Claude Opus 4.6', M1, K128, 'adaptive', { input: 5, output: 25 }),
+  claude('claude-sonnet-4-6', 'Claude Sonnet 4.6', M1, K128, 'adaptive', { input: 3, output: 15 }),
+  claude('claude-opus-4-5', 'Claude Opus 4.5', K200, 64_000, 'budget', { input: 5, output: 25 }),
+  claude('claude-sonnet-4-5', 'Claude Sonnet 4.5', K200, 64_000, 'budget', { input: 3, output: 15 }),
+  claude('claude-haiku-4-5', 'Claude Haiku 4.5', K200, 64_000, 'budget', { input: 1, output: 5 }),
+  claude('claude-opus-4-1', 'Claude Opus 4.1', K200, 32_000, 'budget', { input: 15, output: 75 }),
+  claude('claude-opus-4', 'Claude Opus 4', K200, 32_000, 'budget', { input: 15, output: 75 }),
+  claude('claude-sonnet-4', 'Claude Sonnet 4', K200, 64_000, 'budget', { input: 3, output: 15 }),
+
+  // ── OpenAI ──
+  { protocol: 'openai', id: 'gpt-5', displayName: 'GPT-5', contextWindow: 400_000, maxOutputTokens: K128, capabilities: { ...V }, reasoning: true, pricing: { input: 1.25, output: 10 } },
+  { protocol: 'openai', id: 'gpt-5-mini', displayName: 'GPT-5 mini', contextWindow: 400_000, maxOutputTokens: K128, capabilities: { ...V }, reasoning: true, pricing: { input: 0.25, output: 2 } },
+  { protocol: 'openai', id: 'gpt-5-nano', displayName: 'GPT-5 nano', contextWindow: 400_000, maxOutputTokens: K128, capabilities: { ...V }, reasoning: true, pricing: { input: 0.05, output: 0.4 } },
+  // gpt-5.x 后续版本未逐一收录：按前缀继承 gpt-5 的保守值
+  { protocol: 'openai', id: 'gpt-5-chat-latest', displayName: 'GPT-5 Chat', contextWindow: K128, maxOutputTokens: 16_384, capabilities: { ...VT }, reasoning: false },
+  { protocol: 'openai', id: 'gpt-4.1', displayName: 'GPT-4.1', contextWindow: 1_047_576, maxOutputTokens: 32_768, capabilities: { ...VT }, pricing: { input: 2, output: 8 } },
+  { protocol: 'openai', id: 'gpt-4.1-mini', displayName: 'GPT-4.1 mini', contextWindow: 1_047_576, maxOutputTokens: 32_768, capabilities: { ...VT }, pricing: { input: 0.4, output: 1.6 } },
+  { protocol: 'openai', id: 'gpt-4.1-nano', displayName: 'GPT-4.1 nano', contextWindow: 1_047_576, maxOutputTokens: 32_768, capabilities: { ...VT }, pricing: { input: 0.1, output: 0.4 } },
+  { protocol: 'openai', id: 'gpt-4o', displayName: 'GPT-4o', contextWindow: K128, maxOutputTokens: 16_384, capabilities: { ...VT }, pricing: { input: 2.5, output: 10 } },
+  { protocol: 'openai', id: 'gpt-4o-mini', displayName: 'GPT-4o mini', contextWindow: K128, maxOutputTokens: 16_384, capabilities: { ...VT }, pricing: { input: 0.15, output: 0.6 } },
+  { protocol: 'openai', id: 'o3', displayName: 'o3', contextWindow: K200, maxOutputTokens: 100_000, capabilities: { ...V }, reasoning: true, pricing: { input: 2, output: 8 } },
+  { protocol: 'openai', id: 'o3-mini', displayName: 'o3-mini', contextWindow: K200, maxOutputTokens: 100_000, capabilities: { vision: false, tools: true, thinking: true }, reasoning: true },
+  { protocol: 'openai', id: 'o4-mini', displayName: 'o4-mini', contextWindow: K200, maxOutputTokens: 100_000, capabilities: { ...V }, reasoning: true, pricing: { input: 1.1, output: 4.4 } },
+
+  // ── Gemini ──
+  { protocol: 'gemini', id: 'gemini-2.5-pro', displayName: 'Gemini 2.5 Pro', contextWindow: 1_048_576, maxOutputTokens: 65_536, capabilities: { ...V }, pricing: { input: 1.25, output: 10 } },
+  { protocol: 'gemini', id: 'gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', contextWindow: 1_048_576, maxOutputTokens: 65_536, capabilities: { ...V }, pricing: { input: 0.3, output: 2.5 } },
+  { protocol: 'gemini', id: 'gemini-2.5-flash-lite', displayName: 'Gemini 2.5 Flash-Lite', contextWindow: 1_048_576, maxOutputTokens: 65_536, capabilities: { ...V }, pricing: { input: 0.1, output: 0.4 } },
+  // 图片模型不支持函数调用与思考
+  { protocol: 'gemini', id: 'gemini-2.5-flash-image', displayName: 'Gemini 2.5 Flash Image', contextWindow: 32_768, maxOutputTokens: 32_768, capabilities: { vision: true, tools: false, thinking: false, imageOutput: true } },
+  // Gemini 3 系列：上下文/输出按公开预览参数，正式版若有变化以 listModels 返回为准（保守值）
+  { protocol: 'gemini', id: 'gemini-3-pro-preview', displayName: 'Gemini 3 Pro', contextWindow: 1_048_576, maxOutputTokens: 65_536, capabilities: { ...V }, pricing: { input: 2, output: 12 } },
+  { protocol: 'gemini', id: 'gemini-3-flash-preview', displayName: 'Gemini 3 Flash', contextWindow: 1_048_576, maxOutputTokens: 65_536, capabilities: { ...V } },
+  { protocol: 'gemini', id: 'gemini-3-pro-image-preview', displayName: 'Gemini 3 Pro Image', contextWindow: 65_536, maxOutputTokens: 32_768, capabilities: { vision: true, tools: false, thinking: true, imageOutput: true } },
+
+  // ── Mock ──
+  { protocol: 'mock', id: 'mock-fast', displayName: 'Mock Fast', contextWindow: K128, maxOutputTokens: 8_192, capabilities: { ...VT } },
+  { protocol: 'mock', id: 'mock-thinking', displayName: 'Mock Thinking', contextWindow: K200, maxOutputTokens: 32_000, capabilities: { ...V } },
+];
+
+const DEFAULT_CAPS: ModelCapabilities = { vision: false, tools: true, thinking: false };
+
+/** 未知模型按命名规律推断；返回 null 表示该协议下也认不出。 */
+function inferFamily(protocol: Protocol, id: string): Omit<BuiltinModel, 'protocol' | 'id' | 'displayName'> | null {
+  if (protocol === 'anthropic' || id.startsWith('claude')) {
+    const m = /^claude-(?:opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?:\b|-|$)/.exec(id);
+    if (m) {
+      const major = Number(m[1]);
+      const minor = m[2] ? Number(m[2]) : 0;
+      const modern = major >= 5 || (major === 4 && minor >= 6);
+      return modern
+        ? { contextWindow: M1, maxOutputTokens: K128, capabilities: { ...V }, thinkingStyle: 'adaptive' }
+        : { contextWindow: K200, maxOutputTokens: 32_000, capabilities: { ...V }, thinkingStyle: 'budget' };
+    }
+    if (id.startsWith('claude-3')) {
+      return { contextWindow: K200, maxOutputTokens: 8_192, capabilities: { ...VT }, thinkingStyle: 'budget' };
+    }
+    if (protocol === 'anthropic') {
+      // 未知的 Anthropic 兼容模型：假定是较新的模型
+      return { contextWindow: K200, maxOutputTokens: 32_000, capabilities: { ...V }, thinkingStyle: 'adaptive' };
+    }
+  }
+  if (protocol === 'gemini' || id.startsWith('gemini')) {
+    const m = /^gemini-(\d+(?:\.\d+)?)/.exec(id);
+    const version = m?.[1] ? Number(m[1]) : 0;
+    const imageOutput = /image/.test(id);
+    if (version >= 2.5) {
+      return imageOutput
+        ? { contextWindow: 32_768, maxOutputTokens: 32_768, capabilities: { vision: true, tools: false, thinking: version >= 3, imageOutput: true } }
+        : { contextWindow: 1_048_576, maxOutputTokens: 65_536, capabilities: { ...V } };
+    }
+    if (m) return { contextWindow: 1_048_576, maxOutputTokens: 8_192, capabilities: { ...VT, imageOutput } };
+    if (protocol === 'gemini') return { contextWindow: K128, maxOutputTokens: 8_192, capabilities: { ...VT } };
+  }
+  if (protocol === 'openai') {
+    if (/^o\d/.test(id)) return { contextWindow: K200, maxOutputTokens: 100_000, capabilities: { ...V }, reasoning: true };
+    if (/^gpt-5/.test(id)) {
+      return /-chat/.test(id)
+        ? { contextWindow: K128, maxOutputTokens: 16_384, capabilities: { ...VT }, reasoning: false }
+        : { contextWindow: 400_000, maxOutputTokens: K128, capabilities: { ...V }, reasoning: true };
+    }
+    if (/^gpt-4\.1/.test(id)) return { contextWindow: 1_047_576, maxOutputTokens: 32_768, capabilities: { ...VT } };
+    if (/^gpt-4o/.test(id)) return { contextWindow: K128, maxOutputTokens: 16_384, capabilities: { ...VT } };
+    if (/^gpt-4/.test(id)) return { contextWindow: K128, maxOutputTokens: 4_096, capabilities: { ...VT } };
+    if (/^gpt-3\.5/.test(id)) return { contextWindow: 16_385, maxOutputTokens: 4_096, capabilities: { ...DEFAULT_CAPS } };
+    // 常见 OpenAI 兼容第三方
+    if (/deepseek-(reasoner|r1)/.test(id)) return { contextWindow: K128, maxOutputTokens: 32_768, capabilities: { vision: false, tools: true, thinking: true } };
+    if (/deepseek/.test(id)) return { contextWindow: K128, maxOutputTokens: 8_192, capabilities: { ...DEFAULT_CAPS } };
+    if (/qwen|qwq/.test(id)) return { contextWindow: 131_072, maxOutputTokens: 8_192, capabilities: { vision: /vl|omni/.test(id), tools: true, thinking: /qwq|thinking|qwen3/.test(id) } };
+  }
+  return null;
+}
+
+/** 精确匹配 → 内置表最长前缀 → 命名规律推断；不返回兜底值，供内部区分"认得/不认得"。 */
+export function findModelSpec(protocol: Protocol, modelId: string): BuiltinModel | undefined {
+  const id = normalizeModelId(modelId);
+  const sameProtocol = BUILTIN_MODELS.filter((m) => m.protocol === protocol);
+  const exact = sameProtocol.find((m) => m.id === id);
+  if (exact) return { ...exact, id: modelId };
+  let best: BuiltinModel | undefined;
+  for (const m of sameProtocol) {
+    // 前缀之后必须是分隔符（避免 gpt-4 误匹配 gpt-40），且不能是又一级短版本号
+    // （claude-opus-4-9 不应继承 claude-opus-4；而 -20250514 这类日期后缀可以）
+    const rest = id.slice(m.id.length);
+    if (!id.startsWith(m.id) || !/^[-.@:_]|^$/.test(rest) || /^-\d{1,2}(?!\d)/.test(rest)) continue;
+    if (!best || m.id.length > best.id.length) best = m;
+  }
+  if (best) return { ...best, id: modelId, displayName: modelId };
+  const fam = inferFamily(protocol, id);
+  if (fam) return { protocol, id: modelId, displayName: modelId, ...fam };
+  return undefined;
+}
+
+/** 内部使用：总能拿到一份完整规格（含兜底）。 */
+export function resolveModelSpec(protocol: Protocol, modelId: string): BuiltinModel {
+  return (
+    findModelSpec(protocol, modelId) ?? {
+      protocol,
+      id: modelId,
+      displayName: modelId,
+      contextWindow: K128,
+      maxOutputTokens: 8_192,
+      capabilities: { ...DEFAULT_CAPS },
+    }
+  );
+}
+
+/** 查询模型信息：未知模型按前缀推断，最后兜底为 128K 上下文 / 8K 输出 / 仅工具能力。 */
+export function getModelInfo(protocol: Protocol, modelId: string, providerId = ''): ModelInfo {
+  const spec = resolveModelSpec(protocol, modelId);
+  const info: ModelInfo = {
+    id: modelId,
+    providerId,
+    displayName: spec.displayName,
+    contextWindow: spec.contextWindow,
+    maxOutputTokens: spec.maxOutputTokens,
+    capabilities: { ...spec.capabilities },
+  };
+  if (spec.pricing) info.pricing = { ...spec.pricing };
+  return info;
+}
+
+/** 把服务端模型列表返回的字段（可能只有一部分）合并到注册表推断结果上，服务端数据优先。 */
+export function mergeModelInfo(
+  protocol: Protocol,
+  providerId: string,
+  remote: { id: string; displayName?: string; contextWindow?: number; maxOutputTokens?: number; capabilities?: Partial<ModelCapabilities> },
+): ModelInfo {
+  const base = getModelInfo(protocol, remote.id, providerId);
+  if (remote.displayName) base.displayName = remote.displayName;
+  if (remote.contextWindow && remote.contextWindow > 0) base.contextWindow = remote.contextWindow;
+  if (remote.maxOutputTokens && remote.maxOutputTokens > 0) base.maxOutputTokens = remote.maxOutputTokens;
+  if (remote.capabilities) base.capabilities = { ...base.capabilities, ...stripUndefined(remote.capabilities) };
+  return base;
+}
+
+function stripUndefined<T extends object>(o: T): Partial<T> {
+  const out: Partial<T> = {};
+  for (const [k, v] of Object.entries(o)) if (v !== undefined) (out as Record<string, unknown>)[k] = v;
+  return out;
+}

@@ -1,0 +1,184 @@
+import { DatabaseSync } from 'node:sqlite';
+
+/**
+ * 迁移按顺序追加，永不修改已发布的条目。user_version 记录已应用的数量。
+ */
+const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE providers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    protocol TEXT NOT NULL,
+    base_url TEXT,
+    openai_api TEXT,
+    extra_headers TEXT,
+    api_key_enc TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    sort INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE models (
+    provider_id TEXT NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    context_window INTEGER NOT NULL,
+    max_output_tokens INTEGER NOT NULL,
+    capabilities TEXT NOT NULL,
+    pricing TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    sort INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (provider_id, id)
+  );
+  CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL UNIQUE,
+    mode TEXT NOT NULL DEFAULT 'auto',
+    sandbox TEXT NOT NULL DEFAULT 'host-restricted',
+    network INTEGER NOT NULL DEFAULT 1,
+    provider_id TEXT,
+    model TEXT,
+    created_at INTEGER NOT NULL,
+    last_opened_at INTEGER NOT NULL
+  );
+  CREATE TABLE conversations (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    provider_id TEXT,
+    model TEXT,
+    mode TEXT NOT NULL DEFAULT 'ask',
+    system_prompt TEXT,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_conv_updated ON conversations(updated_at DESC);
+  CREATE TABLE messages (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    meta TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_msg_conv ON messages(conversation_id, seq);
+  CREATE TABLE assets (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    path TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    name TEXT,
+    conversation_id TEXT,
+    prompt TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_assets_conv ON assets(conversation_id);
+  CREATE TABLE decks (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT,
+    title TEXT NOT NULL,
+    deck TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE permission_rules (
+    id TEXT PRIMARY KEY,
+    effect TEXT NOT NULL,
+    pattern TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    scope_id TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    conversation_id TEXT,
+    run_id TEXT,
+    tool TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    outcome TEXT,
+    detail TEXT
+  );
+  CREATE INDEX idx_audit_ts ON audit_log(ts DESC);
+  CREATE TABLE checkpoints (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    message_id TEXT,
+    project_root TEXT NOT NULL,
+    files TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_ckpt_conv ON checkpoints(conversation_id, created_at);
+  `,
+  `
+  CREATE TABLE mcp_servers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    transport TEXT NOT NULL,
+    command TEXT,
+    args TEXT,
+    env TEXT,
+    url TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL
+  );
+  `,
+  // 操作摘要 / 判定原因的结构化引用（LocalizedText JSON），界面按语言渲染；旧记录为 NULL，退回中文原文
+  `
+  ALTER TABLE audit_log ADD COLUMN summary_ref TEXT;
+  ALTER TABLE audit_log ADD COLUMN reason_ref TEXT;
+  `,
+];
+
+export type Db = DatabaseSync;
+
+export function openDatabase(file: string): Db {
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
+  migrate(db);
+  return db;
+}
+
+export function migrate(db: Db): void {
+  const row = db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;
+  const current = row?.user_version ?? 0;
+  for (let i = current; i < MIGRATIONS.length; i++) {
+    db.exec('BEGIN');
+    try {
+      db.exec(MIGRATIONS[i]!);
+      db.exec(`PRAGMA user_version = ${i + 1}`);
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+}
+
+export function schemaVersion(): number {
+  return MIGRATIONS.length;
+}
+
+export function transaction<T>(db: Db, fn: () => T): T {
+  db.exec('BEGIN');
+  try {
+    const r = fn();
+    db.exec('COMMIT');
+    return r;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}

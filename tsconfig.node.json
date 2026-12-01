@@ -1,0 +1,33 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": [
+      "node"
+    ],
+    "lib": [
+      "ES2023"
+    ]
+  },
+  "include": [
+    "packages/shared/src",
+    "packages/providers/src",
+    "packages/agent-core/src",
+    "packages/permissions/src",
+    "packages/sandbox/src",
+    "packages/tools/src",
+    "packages/media/src",
+    "packages/pptx/src",
+    "packages/storage/src",
+    "apps/desktop/src/main",
+    "apps/desktop/electron.vite.config.ts",
+    "vitest.config.ts",
+    "e2e",
+    "apps/desktop/src/preload",
+    "apps/desktop/src/shared",
+    "evals/run.ts",
+    "evals/src"
+  ],
+  "exclude": [
+    "packages/pptx/src/react"
+  ]
+}

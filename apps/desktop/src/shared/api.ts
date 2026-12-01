@@ -1,0 +1,311 @@
+/**
+ * 主进程 ↔ 渲染进程的 IPC 契约。
+ * 渲染进程通过 window.huaye 调用（preload 生成代理），主进程在 ipc.ts 中按同样结构注册实现。
+ * 方法名会被拍平成 `命名空间.方法` 作为 channel。
+ */
+import type {
+  AgentEvent,
+  AppSettings,
+  ApprovalResponse,
+  Asset,
+  AuditEntry,
+  CanonicalMessage,
+  CheckpointRecord,
+  ConversationRecord,
+  DeckRecord,
+  McpServerRecord,
+  ModelRecord,
+  PermissionMode,
+  PermissionRule,
+  ProjectRecord,
+  ProviderError,
+  ProviderRecord,
+  Protocol,
+  UsageSummary,
+} from '@huaye/shared';
+
+export interface ProviderInput {
+  id?: string;
+  name: string;
+  protocol: Protocol;
+  baseURL?: string;
+  openaiApi?: 'chat' | 'responses';
+  extraHeaders?: Record<string, string>;
+  enabled?: boolean;
+  apiKey?: string;
+}
+
+export type TestResult = { ok: true; models: number } | { ok: false; error: ProviderError };
+
+export interface Attachment {
+  name: string;
+  mimeType: string;
+  /** base64 */
+  data: string;
+}
+
+export interface SendInput {
+  conversationId: string;
+  text: string;
+  attachments?: Attachment[];
+  /** 本次覆盖会话的模型 / 模式 */
+  providerId?: string;
+  model?: string;
+  mode?: PermissionMode;
+  thinking?: boolean;
+}
+
+export interface FileNode {
+  name: string;
+  /** 相对项目根，/ 分隔 */
+  path: string;
+  type: 'file' | 'dir';
+  size?: number;
+}
+
+export interface GitStatus {
+  isRepo: boolean;
+  branch?: string;
+  ahead?: number;
+  behind?: number;
+  files: Array<{ path: string; index: string; worktree: string }>;
+}
+
+export interface CheckpointInfo extends CheckpointRecord {
+  /** 相对项目根的文件列表 */
+  relFiles: string[];
+}
+
+export interface McpStatus {
+  id: string;
+  state: 'disconnected' | 'connecting' | 'connected' | 'error';
+  error?: string;
+  tools: string[];
+}
+
+export interface WindowState {
+  maximized: boolean;
+  focused: boolean;
+}
+
+export interface MediaModelOption {
+  id: string;
+  displayName: string;
+  kind: 'image' | 'video';
+  supportsReference: boolean;
+  providerId: string;
+  providerName: string;
+}
+
+export interface RunState {
+  conversationId: string;
+  runId: string;
+}
+
+/** 自动更新状态机：后台下载完成后停在 ready，等用户点「重启并更新」 */
+export type UpdateStatus =
+  | { state: 'disabled'; reason: string }
+  | { state: 'idle' }
+  | { state: 'checking' }
+  | { state: 'latest'; checkedAt: number }
+  | { state: 'downloading'; version: string; percent: number }
+  | { state: 'ready'; version: string }
+  | { state: 'error'; message: string };
+
+export interface HuayeApi {
+  system: {
+    info(): Promise<{ platform: string; version: string; dataDir: string; dockerAvailable: boolean; shell: string }>;
+    openExternal(url: string): Promise<void>;
+    showItemInFolder(path: string): Promise<void>;
+    minimize(): Promise<void>;
+    toggleMaximize(): Promise<void>;
+    close(): Promise<void>;
+    setTitleBarTheme(theme: 'light' | 'dark'): Promise<void>;
+    notify(title: string, body: string): Promise<void>;
+  };
+  settings: {
+    get(): Promise<AppSettings>;
+    update(patch: Partial<AppSettings>): Promise<AppSettings>;
+    setSecret(key: string, value: string | null): Promise<void>;
+    getKv<T>(key: string): Promise<T | null>;
+    setKv(key: string, value: unknown): Promise<void>;
+  };
+  providers: {
+    list(): Promise<ProviderRecord[]>;
+    upsert(input: ProviderInput): Promise<ProviderRecord>;
+    delete(id: string): Promise<void>;
+    /** 测试连接并刷新模型列表 */
+    test(id: string): Promise<TestResult>;
+    /** 未保存时测试（向导用） */
+    testDraft(input: ProviderInput): Promise<TestResult>;
+    guessProtocol(key: string): Promise<Protocol | null>;
+    models(providerId?: string): Promise<ModelRecord[]>;
+    setModelEnabled(providerId: string, modelId: string, enabled: boolean): Promise<void>;
+    addModel(providerId: string, modelId: string): Promise<ModelRecord>;
+    deleteModel(providerId: string, modelId: string): Promise<void>;
+  };
+  conversations: {
+    list(opts?: { projectId?: string | null; query?: string }): Promise<ConversationRecord[]>;
+    get(id: string): Promise<ConversationRecord | null>;
+    create(input?: Partial<ConversationRecord>): Promise<ConversationRecord>;
+    update(id: string, patch: Partial<ConversationRecord>): Promise<ConversationRecord>;
+    /** 返回撤销令牌 */
+    delete(id: string): Promise<string>;
+    undoDelete(token: string): Promise<ConversationRecord | null>;
+    messages(id: string): Promise<CanonicalMessage[]>;
+    exportMarkdown(id: string): Promise<boolean>;
+    usage(id?: string): Promise<UsageSummary[]>;
+    /** 当前线上的分叉点：anchor（分叉处前一条消息 ID，开头为 "^"）→ 版本数与当前版本 */
+    branches(id: string): Promise<Record<string, BranchInfo>>;
+  };
+  chat: {
+    send(input: SendInput): Promise<RunState>;
+    stop(conversationId: string): Promise<void>;
+    /** 从某条 assistant 消息处重新生成（不传则最后一条） */
+    regenerate(conversationId: string, fromMessageId?: string): Promise<RunState | null>;
+    /** 编辑某条用户消息并重新发送 */
+    editAndResend(conversationId: string, messageId: string, text: string): Promise<RunState | null>;
+    /** 切换回复分支，返回切换后的消息；运行中或无效时返回 null */
+    switchBranch(conversationId: string, anchor: string, index: number): Promise<CanonicalMessage[] | null>;
+    respondApproval(resp: ApprovalResponse): Promise<void>;
+    activeRuns(): Promise<RunState[]>;
+  };
+  projects: {
+    list(): Promise<ProjectRecord[]>;
+    /** 不传路径则弹出选择文件夹对话框 */
+    add(path?: string): Promise<ProjectRecord | null>;
+    update(id: string, patch: Partial<ProjectRecord>): Promise<ProjectRecord>;
+    remove(id: string): Promise<void>;
+  };
+  files: {
+    list(projectId: string, dir: string): Promise<FileNode[]>;
+    read(projectId: string, path: string): Promise<{ content: string; binary: boolean; size: number }>;
+    write(projectId: string, path: string, content: string): Promise<void>;
+    create(projectId: string, path: string, type: 'file' | 'dir'): Promise<void>;
+    rename(projectId: string, from: string, to: string): Promise<void>;
+    delete(projectId: string, path: string): Promise<void>;
+    reveal(projectId: string, path: string): Promise<void>;
+    search(projectId: string, query: string): Promise<string[]>;
+  };
+  assets: {
+    import(att: Attachment, conversationId?: string): Promise<Asset>;
+    get(id: string): Promise<Asset | null>;
+    list(opts?: { kind?: Asset['kind'][]; conversationId?: string }): Promise<Asset[]>;
+    saveAs(id: string): Promise<boolean>;
+    delete(id: string): Promise<void>;
+  };
+  decks: {
+    get(id: string): Promise<DeckRecord | null>;
+    list(conversationId?: string): Promise<DeckRecord[]>;
+    save(id: string, deck: unknown): Promise<DeckRecord>;
+    exportPptx(id: string): Promise<boolean>;
+  };
+  permissions: {
+    rules(): Promise<PermissionRule[]>;
+    addRule(rule: Omit<PermissionRule, 'id' | 'createdAt'>): Promise<PermissionRule>;
+    deleteRule(id: string): Promise<void>;
+    audit(opts?: { limit?: number; conversationId?: string }): Promise<AuditEntry[]>;
+  };
+  checkpoints: {
+    list(conversationId: string): Promise<CheckpointInfo[]>;
+    /** 回滚到该检查点之前的状态（撤销此检查点及其后的所有改动） */
+    revert(checkpointId: string): Promise<{ restored: number }>;
+    diff(checkpointId: string, path: string): Promise<{ before: string; after: string }>;
+  };
+  git: {
+    status(projectId: string): Promise<GitStatus>;
+    diff(projectId: string, path: string, staged?: boolean): Promise<{ before: string; after: string }>;
+    stage(projectId: string, paths: string[]): Promise<void>;
+    unstage(projectId: string, paths: string[]): Promise<void>;
+    commit(projectId: string, message: string): Promise<void>;
+    branches(projectId: string): Promise<{ current: string; all: string[] }>;
+    checkout(projectId: string, branch: string): Promise<void>;
+    init(projectId: string): Promise<void>;
+  };
+  terminal: {
+    create(projectId: string | null): Promise<string>;
+    write(id: string, data: string): Promise<void>;
+    resize(id: string, cols: number, rows: number): Promise<void>;
+    kill(id: string): Promise<void>;
+  };
+  media: {
+    /** 已配置服务中可用的图片 / 视频模型 */
+    options(kind: 'image' | 'video'): Promise<MediaModelOption[]>;
+  };
+  mcp: {
+    list(): Promise<McpServerRecord[]>;
+    upsert(s: Omit<McpServerRecord, 'id' | 'createdAt'> & { id?: string }): Promise<McpServerRecord>;
+    delete(id: string): Promise<void>;
+    status(): Promise<McpStatus[]>;
+    reconnect(id: string): Promise<void>;
+  };
+  skills: {
+    /** 用户级技能与（传入项目时）项目级技能 */
+    list(projectId?: string): Promise<SkillSummary[]>;
+    /** 在系统文件管理器中打开用户技能目录（不存在则创建） */
+    openDir(): Promise<void>;
+  };
+  updates: {
+    /** 立即检查（有新版本会在后台下载），返回检查后的状态 */
+    check(): Promise<UpdateStatus>;
+    status(): Promise<UpdateStatus>;
+    /** 仅在 ready 时生效：退出并安装 */
+    install(): Promise<void>;
+  };
+}
+
+export interface BranchInfo {
+  count: number;
+  active: number;
+}
+
+export interface SkillSummary {
+  name: string;
+  description: string;
+  dir: string;
+  scope: 'user' | 'project';
+}
+
+/** 主进程主动推送的事件 */
+export interface HuayeEvents {
+  'agent:event': AgentEvent & { conversationId: string };
+  'conversation:updated': ConversationRecord;
+  'files:changed': { projectId: string; paths: string[] };
+  'terminal:data': { id: string; data: string };
+  'terminal:exit': { id: string; code: number | null };
+  'window:state': WindowState;
+  'mcp:status': McpStatus[];
+  'app:command': { command: string };
+  'updates:status': UpdateStatus;
+}
+
+export type EventName = keyof HuayeEvents;
+
+export interface HuayeBridge {
+  invoke(channel: string, ...args: unknown[]): Promise<unknown>;
+  on<E extends EventName>(event: E, cb: (payload: HuayeEvents[E]) => void): () => void;
+  platform: string;
+  /** 窗口是否启用了系统材质（Mica / vibrancy），决定根背景是否透明 */
+  material: boolean;
+}
+
+/** API 命名空间与方法名，用于在 preload 中生成代理、在 main 中校验注册完整性 */
+export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
+  system: ['info', 'openExternal', 'showItemInFolder', 'minimize', 'toggleMaximize', 'close', 'setTitleBarTheme', 'notify'],
+  settings: ['get', 'update', 'setSecret', 'getKv', 'setKv'],
+  providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelEnabled', 'addModel', 'deleteModel'],
+  conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'usage', 'branches'],
+  chat: ['send', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
+  projects: ['list', 'add', 'update', 'remove'],
+  files: ['list', 'read', 'write', 'create', 'rename', 'delete', 'reveal', 'search'],
+  assets: ['import', 'get', 'list', 'saveAs', 'delete'],
+  decks: ['get', 'list', 'save', 'exportPptx'],
+  permissions: ['rules', 'addRule', 'deleteRule', 'audit'],
+  checkpoints: ['list', 'revert', 'diff'],
+  git: ['status', 'diff', 'stage', 'unstage', 'commit', 'branches', 'checkout', 'init'],
+  terminal: ['create', 'write', 'resize', 'kill'],
+  media: ['options'],
+  mcp: ['list', 'upsert', 'delete', 'status', 'reconnect'],
+  skills: ['list', 'openDir'],
+  updates: ['check', 'status', 'install'],
+};

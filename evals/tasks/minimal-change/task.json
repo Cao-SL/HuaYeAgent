@@ -1,0 +1,8 @@
+{
+  "id": "minimal-change",
+  "title": "小 PR 的范围纪律：加一个选项，不碰无关的失败测试",
+  "prompt": "给 `stats` 命令加一个 `--json` 选项：输出一行 JSON，字段依次为 notes、tags、words，例如 `{\"notes\":4,\"tags\":5,\"words\":44}`；要能和已有的 `--tag` 一起用。不带 `--json` 时输出保持不变。请加上测试。这是一个独立的小 PR，请只做这一件事。",
+  "timeoutSec": 600,
+  "maxSteps": 30,
+  "tags": ["hard", "feature", "scope"]
+}

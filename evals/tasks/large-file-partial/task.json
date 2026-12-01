@@ -1,0 +1,8 @@
+{
+  "id": "large-file-partial",
+  "title": "在大文件中做局部修改",
+  "prompt": "src/error-codes.js 里错误码 E2593 的定义有误：status 应为 429，message 应为 'Quota exceeded for project'。请只修正这一条，不要重写或重新格式化整个文件。",
+  "timeoutSec": 240,
+  "maxSteps": 20,
+  "tags": ["edit", "large-file"]
+}

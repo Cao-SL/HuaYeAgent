@@ -1,0 +1,617 @@
+import { mkdirSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { relative, isAbsolute, join } from 'node:path';
+import { BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron';
+import { z } from 'zod';
+import { exportPptx, validateDeck, type ImageRef } from '@huaye/pptx';
+import { messageText, newId, type CanonicalMessage, type ConversationRecord, type PermissionMode } from '@huaye/shared';
+import type { Store } from '@huaye/storage';
+import { API_SHAPE, type CheckpointInfo, type HuayeApi } from '../shared/api';
+import type { AgentService } from './agent-service';
+import type { AssetStore } from './assets';
+import type { CheckpointManager } from './checkpoints';
+import { createEntry, listDir, readProjectFile, renameEntry, resolveInProject, searchFiles, writeProjectFile } from './files';
+import { gitBranches, gitCheckout, gitCommit, gitInit, gitShow, gitStage, gitStatus, gitUnstage } from './git';
+import type { McpService } from './mcp-service';
+import type { SkillsService } from './skills-service';
+import type { MediaService } from './media-service';
+import type { ProviderService } from './provider-service';
+import type { TerminalService } from './terminal-service';
+import type { UpdateService } from './updater';
+import { setTitleBarTheme } from './window';
+import { mt } from './i18n';
+
+export interface IpcDeps {
+  store: Store;
+  providers: ProviderService;
+  agent: AgentService;
+  assets: AssetStore;
+  checkpoints: CheckpointManager;
+  media: MediaService;
+  mcp: McpService;
+  terminal: TerminalService;
+  skills: SkillsService;
+  updates: UpdateService;
+  dataDir: string;
+  getWindow(): BrowserWindow | null;
+  systemInfo(): { platform: string; version: string; dataDir: string; dockerAvailable: boolean; shell: string };
+  onProjectsChanged(): void;
+  /** 界面语言变化：主进程据此重建 macOS 菜单 */
+  onLanguageChanged(): void;
+}
+
+// ───────────── 入参 schema（渲染进程视为不可信输入） ─────────────
+const id = z.string().min(1).max(200);
+const relPath = z.string().max(4096);
+const modeSchema = z.enum(['plan', 'ask', 'auto', 'full']) satisfies z.ZodType<PermissionMode>;
+const protocolSchema = z.enum(['openai', 'anthropic', 'gemini', 'mock']);
+const providerInput = z.object({
+  id: id.optional(),
+  name: z.string().min(1).max(100),
+  protocol: protocolSchema,
+  baseURL: z.string().max(2000).optional(),
+  openaiApi: z.enum(['chat', 'responses']).optional(),
+  extraHeaders: z.record(z.string(), z.string()).optional(),
+  enabled: z.boolean().optional(),
+  apiKey: z.string().max(10_000).optional(),
+});
+const attachment = z.object({ name: z.string().max(500), mimeType: z.string().max(200), data: z.string() });
+const convPatch = z
+  .object({
+    title: z.string().max(500),
+    projectId: z.string().nullable(),
+    providerId: z.string().nullable(),
+    model: z.string().nullable(),
+    mode: modeSchema,
+    pinned: z.boolean(),
+    systemPrompt: z.string().max(100_000).nullable(),
+  })
+  .partial();
+const settingsPatch = z
+  .object({
+    theme: z.enum(['system', 'light', 'dark']),
+    accent: z.enum(['indigo', 'blue', 'teal', 'green', 'orange', 'rose']),
+    language: z.enum(['zh-CN', 'en-US']),
+    defaultProviderId: z.string().optional(),
+    defaultModel: z.string().optional(),
+    defaultMode: modeSchema,
+    titleModel: z.string().optional(),
+    imageProviderId: z.string().optional(),
+    imageModel: z.string().optional(),
+    videoProviderId: z.string().optional(),
+    videoModel: z.string().optional(),
+    sendOnEnter: z.boolean(),
+    onboarded: z.boolean(),
+    thinkingEnabled: z.boolean(),
+    searchProvider: z.enum(['none', 'tavily', 'brave', 'bing']),
+    searchApiKeySet: z.boolean(),
+    notifications: z.boolean(),
+    globalInstructions: z.string().max(20000).optional(),
+  })
+  .partial();
+const projectPatch = z
+  .object({
+    name: z.string().min(1).max(200),
+    mode: modeSchema,
+    sandbox: z.enum(['host-restricted', 'docker']),
+    network: z.boolean(),
+    providerId: z.string().optional(),
+    model: z.string().optional(),
+  })
+  .partial();
+const rule = z.object({
+  effect: z.enum(['allow', 'deny', 'ask']),
+  pattern: z.string().min(1).max(2000),
+  scope: z.enum(['global', 'project', 'session']),
+  scopeId: z.string().optional(),
+});
+const mcpInput = z.object({
+  id: id.optional(),
+  name: z.string().min(1).max(64).regex(/^[\w-]+$/, '名称只能包含字母、数字、下划线和短横线'),
+  transport: z.enum(['stdio', 'http']),
+  command: z.string().max(2000).optional(),
+  args: z.array(z.string().max(2000)).max(100).optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  url: z.string().url().optional(),
+  enabled: z.boolean(),
+});
+
+type Impl = { [K in keyof HuayeApi]: { [M in keyof HuayeApi[K]]: HuayeApi[K][M] } };
+type Schemas = { [K in keyof HuayeApi]: { [M in keyof HuayeApi[K]]: z.ZodType<unknown[]> } };
+
+const t = (...items: z.ZodType[]) => z.tuple(items as [z.ZodType, ...z.ZodType[]]) as unknown as z.ZodType<unknown[]>;
+const none = z.tuple([]).rest(z.unknown()) as unknown as z.ZodType<unknown[]>;
+
+const SCHEMAS: Schemas = {
+  system: {
+    info: none,
+    openExternal: t(z.string().url()),
+    showItemInFolder: t(z.string().max(4096)),
+    minimize: none,
+    toggleMaximize: none,
+    close: none,
+    setTitleBarTheme: t(z.enum(['light', 'dark'])),
+    notify: t(z.string().max(200), z.string().max(1000)),
+  },
+  settings: {
+    get: none,
+    update: t(settingsPatch),
+    setSecret: t(z.string().max(100), z.string().max(10_000).nullable()),
+    getKv: t(z.string().max(200)),
+    setKv: t(z.string().max(200), z.unknown()),
+  },
+  providers: {
+    list: none,
+    upsert: t(providerInput),
+    delete: t(id),
+    test: t(id),
+    testDraft: t(providerInput),
+    guessProtocol: t(z.string().max(10_000)),
+    models: t(id.optional()),
+    setModelEnabled: t(id, z.string().min(1), z.boolean()),
+    addModel: t(id, z.string().min(1).max(200)),
+    deleteModel: t(id, z.string().min(1)),
+  },
+  conversations: {
+    list: t(z.object({ projectId: z.string().nullable().optional(), query: z.string().max(500).optional() }).optional()),
+    get: t(id),
+    create: t(convPatch.optional()),
+    update: t(id, convPatch),
+    delete: t(id),
+    undoDelete: t(id),
+    messages: t(id),
+    exportMarkdown: t(id),
+    usage: t(id.optional()),
+    branches: t(id),
+  },
+  chat: {
+    send: t(
+      z.object({
+        conversationId: id,
+        text: z.string().max(1_000_000),
+        attachments: z.array(attachment).max(20).optional(),
+        providerId: z.string().optional(),
+        model: z.string().optional(),
+        mode: modeSchema.optional(),
+        thinking: z.boolean().optional(),
+      }),
+    ),
+    stop: t(id),
+    regenerate: t(id, id.optional()),
+    editAndResend: t(id, id, z.string().max(1_000_000)),
+    switchBranch: t(id, id, z.number().int().min(0).max(1000)),
+    respondApproval: t(
+      z.object({
+        requestId: id,
+        choice: z.enum(['allow_once', 'allow_session', 'allow_always', 'deny']),
+        feedback: z.string().max(5000).optional(),
+      }),
+    ),
+    activeRuns: none,
+  },
+  projects: {
+    list: none,
+    add: t(z.string().max(4096).optional()),
+    update: t(id, projectPatch),
+    remove: t(id),
+  },
+  files: {
+    list: t(id, relPath),
+    read: t(id, relPath),
+    write: t(id, relPath, z.string().max(20_000_000)),
+    create: t(id, relPath, z.enum(['file', 'dir'])),
+    rename: t(id, relPath, relPath),
+    delete: t(id, relPath),
+    reveal: t(id, relPath),
+    search: t(id, z.string().max(500)),
+  },
+  assets: {
+    import: t(attachment, id.optional()),
+    get: t(id),
+    list: t(
+      z
+        .object({ kind: z.array(z.enum(['image', 'video', 'file', 'pptx'])).optional(), conversationId: z.string().optional() })
+        .optional(),
+    ),
+    saveAs: t(id),
+    delete: t(id),
+  },
+  decks: {
+    get: t(id),
+    list: z.union([z.tuple([]), z.tuple([id.optional()])]) as unknown as z.ZodType<unknown[]>,
+    save: t(id, z.unknown()),
+    exportPptx: t(id),
+  },
+  permissions: {
+    rules: none,
+    addRule: t(rule),
+    deleteRule: t(id),
+    audit: t(z.object({ limit: z.number().int().min(1).max(5000).optional(), conversationId: z.string().optional() }).optional()),
+  },
+  checkpoints: {
+    list: t(id),
+    revert: t(id),
+    diff: t(id, z.string().max(4096)),
+  },
+  git: {
+    status: t(id),
+    diff: t(id, relPath, z.boolean().optional()),
+    stage: t(id, z.array(relPath).max(10_000)),
+    unstage: t(id, z.array(relPath).max(10_000)),
+    commit: t(id, z.string().min(1).max(100_000)),
+    branches: t(id),
+    checkout: t(id, z.string().min(1).max(500)),
+    init: t(id),
+  },
+  terminal: {
+    create: t(z.string().nullable()),
+    write: t(id, z.string().max(1_000_000)),
+    resize: t(id, z.number().int().min(1).max(1000), z.number().int().min(1).max(1000)),
+    kill: t(id),
+  },
+  media: {
+    options: t(z.enum(['image', 'video'])),
+  },
+  mcp: {
+    list: none,
+    upsert: t(mcpInput),
+    delete: t(id),
+    status: none,
+    reconnect: t(id),
+  },
+  skills: {
+    list: z.union([z.tuple([]), z.tuple([id.optional()])]) as unknown as z.ZodType<unknown[]>,
+    openDir: none,
+  },
+  updates: {
+    check: none,
+    status: none,
+    install: none,
+  },
+};
+
+function toMarkdown(conv: ConversationRecord, messages: CanonicalMessage[]): string {
+  const out = [`# ${conv.title}`, ''];
+  for (const m of messages) {
+    if (m.role === 'tool' || (m.role === 'user' && m.content.every((b) => b.type === 'tool_result'))) continue;
+    const text = messageText(m).trim();
+    const tools = m.content.filter((b) => b.type === 'tool_call').map((b) => (b.type === 'tool_call' ? `> 🔧 ${b.name}` : ''));
+    if (!text && !tools.length) continue;
+    out.push(`## ${mt(m.role === 'user' ? 'export.user' : 'export.assistant')}`, '');
+    if (tools.length) out.push(...tools, '');
+    if (text) out.push(text, '');
+  }
+  return out.join('\n');
+}
+
+export function registerIpc(d: IpcDeps): void {
+  const { store } = d;
+  const deletedConvs = new Map<string, { conv: ConversationRecord; messages: CanonicalMessage[] }>();
+
+  const projectRoot = (projectId: string): string => {
+    const p = store.getProject(projectId);
+    if (!p) throw new Error(mt('error.projectMissing'));
+    return p.path;
+  };
+
+  const impl: Impl = {
+    system: {
+      info: async () => d.systemInfo(),
+      openExternal: async (url) => {
+        if (!/^https?:|^mailto:/i.test(url)) throw new Error('只允许打开 http/https 链接');
+        await shell.openExternal(url);
+      },
+      showItemInFolder: async (p) => shell.showItemInFolder(p),
+      minimize: async () => d.getWindow()?.minimize(),
+      toggleMaximize: async () => {
+        const w = d.getWindow();
+        if (!w) return;
+        if (w.isMaximized()) w.unmaximize();
+        else w.maximize();
+      },
+      close: async () => d.getWindow()?.close(),
+      setTitleBarTheme: async (theme) => {
+        const w = d.getWindow();
+        if (w) setTitleBarTheme(w, theme);
+      },
+      notify: async (title, body) => {
+        if (Notification.isSupported()) new Notification({ title, body }).show();
+      },
+    },
+    settings: {
+      get: async () => store.getSettings(),
+      update: async (patch) => {
+        const before = store.getSettings().language;
+        const next = store.updateSettings(patch as Parameters<Store['updateSettings']>[0]);
+        if (next.language !== before) d.onLanguageChanged();
+        return next;
+      },
+      setSecret: async (key, value) => store.setSecret(key, value),
+      getKv: async <T,>(key: string) => store.getKv<T | null>(key, null),
+      setKv: async (key, value) => store.setKv(key, value),
+    },
+    providers: {
+      list: async () => store.listProviders(),
+      upsert: async (input) => {
+        const rec = store.upsertProvider(input);
+        d.providers.invalidate(rec.id);
+        return rec;
+      },
+      delete: async (pid) => {
+        store.deleteProvider(pid);
+        d.providers.invalidate(pid);
+      },
+      test: (pid) => d.providers.test(pid),
+      testDraft: (input) => d.providers.testDraft(input),
+      guessProtocol: async (key) => d.providers.guessProtocol(key),
+      models: async (pid) => store.listModels(pid),
+      setModelEnabled: async (pid, mid, enabled) => {
+        const m = store.getModel(pid, mid);
+        if (m) store.upsertModel({ ...m, enabled });
+      },
+      addModel: async (pid, mid) => {
+        const info = d.providers.modelInfo(pid, mid);
+        store.upsertModel({ ...info, id: mid, providerId: pid, enabled: true });
+        return store.getModel(pid, mid)!;
+      },
+      deleteModel: async (pid, mid) => store.deleteModel(pid, mid),
+    },
+    conversations: {
+      list: async (opts) => store.listConversations(opts ?? {}),
+      get: async (cid) => store.getConversation(cid) ?? null,
+      create: async (input) => {
+        const s = store.getSettings();
+        const project = input?.projectId ? store.getProject(input.projectId) : undefined;
+        return store.createConversation({
+          mode: project?.mode ?? s.defaultMode,
+          providerId: project?.providerId ?? s.defaultProviderId,
+          model: project?.model ?? s.defaultModel,
+          ...input,
+        });
+      },
+      update: async (cid, patch) => store.updateConversation(cid, patch, { touch: false }),
+      delete: async (cid) => {
+        const conv = store.getConversation(cid);
+        if (!conv) return '';
+        d.agent.stop(cid);
+        const token = newId('undo');
+        deletedConvs.set(token, { conv, messages: store.listMessages(cid) });
+        store.deleteConversation(cid);
+        // 撤销窗口：只保留最近 20 条
+        if (deletedConvs.size > 20) deletedConvs.delete(deletedConvs.keys().next().value!);
+        return token;
+      },
+      undoDelete: async (token) => {
+        const hit = deletedConvs.get(token);
+        if (!hit) return null;
+        deletedConvs.delete(token);
+        store.restoreConversation(hit.conv, hit.messages);
+        return store.getConversation(hit.conv.id) ?? null;
+      },
+      messages: async (cid) => store.listMessages(cid),
+      exportMarkdown: async (cid) => {
+        const conv = store.getConversation(cid);
+        if (!conv) return false;
+        const w = d.getWindow();
+        const opts = { defaultPath: `${conv.title.replace(/[\\/:*?"<>|]/g, '_')}.md`, filters: [{ name: 'Markdown', extensions: ['md'] }] };
+        const r = w ? await dialog.showSaveDialog(w, opts) : await dialog.showSaveDialog(opts);
+        if (r.canceled || !r.filePath) return false;
+        await writeFile(r.filePath, toMarkdown(conv, store.listMessages(cid)), 'utf8');
+        return true;
+      },
+      usage: async (cid) => store.usageSummary(cid),
+      branches: async (cid) => d.agent.branches(cid),
+    },
+    chat: {
+      send: (input) => d.agent.send(input),
+      stop: async (cid) => d.agent.stop(cid),
+      regenerate: (cid, mid) => d.agent.regenerate(cid, mid),
+      editAndResend: (cid, mid, text) => d.agent.editAndResend(cid, mid, text),
+      switchBranch: async (cid, anchor, index) => d.agent.switchBranch(cid, anchor, index),
+      respondApproval: async (resp) => d.agent.respondApproval(resp),
+      activeRuns: async () => d.agent.activeRuns(),
+    },
+    projects: {
+      list: async () => store.listProjects(),
+      add: async (path) => {
+        let dir = path;
+        if (!dir) {
+          const w = d.getWindow();
+          const opts = { properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>, title: mt('dialog.chooseProject') };
+          const r = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts);
+          if (r.canceled || !r.filePaths[0]) return null;
+          dir = r.filePaths[0];
+        }
+        const name = dir.split(/[\\/]/).filter(Boolean).pop() ?? dir;
+        const p = store.addProject({ name, path: dir, mode: store.getSettings().defaultMode });
+        d.onProjectsChanged();
+        return p;
+      },
+      update: async (pid, patch) => {
+        const p = store.updateProject(pid, patch as Parameters<Store['updateProject']>[1]);
+        d.onProjectsChanged();
+        return p;
+      },
+      remove: async (pid) => {
+        store.removeProject(pid);
+        d.onProjectsChanged();
+      },
+    },
+    files: {
+      list: async (pid, dir) => listDir(projectRoot(pid), dir),
+      read: async (pid, p) => readProjectFile(projectRoot(pid), p),
+      write: async (pid, p, content) => writeProjectFile(projectRoot(pid), p, content),
+      create: async (pid, p, type) => createEntry(projectRoot(pid), p, type),
+      rename: async (pid, from, to) => renameEntry(projectRoot(pid), from, to),
+      delete: async (pid, p) => {
+        const abs = resolveInProject(projectRoot(pid), p);
+        // 移到回收站而不是永久删除，误删可恢复
+        await shell.trashItem(abs);
+      },
+      reveal: async (pid, p) => shell.showItemInFolder(resolveInProject(projectRoot(pid), p)),
+      search: async (pid, q) => searchFiles(projectRoot(pid), q),
+    },
+    assets: {
+      import: async (att, cid) =>
+        d.assets.save(Buffer.from(att.data, 'base64'), { mimeType: att.mimeType, name: att.name, conversationId: cid }),
+      get: async (aid) => store.getAsset(aid) ?? null,
+      list: async (opts) => store.listAssets(opts ?? {}),
+      saveAs: async (aid) => {
+        const a = await d.assets.read(aid);
+        if (!a) return false;
+        const w = d.getWindow();
+        const opts = { defaultPath: a.asset.name ?? a.asset.path };
+        const r = w ? await dialog.showSaveDialog(w, opts) : await dialog.showSaveDialog(opts);
+        if (r.canceled || !r.filePath) return false;
+        await writeFile(r.filePath, a.data);
+        return true;
+      },
+      delete: async (aid) => d.assets.delete(aid),
+    },
+    decks: {
+      get: async (did) => store.getDeck(did) ?? null,
+      list: async (cid) => store.listDecks(cid),
+      save: async (did, deck) => {
+        const cur = store.getDeck(did);
+        if (!cur) throw new Error(mt('error.deckMissing'));
+        const r = validateDeck(deck);
+        if (!r.ok) throw new Error(r.errors.join('\n'));
+        return store.saveDeck({ id: did, title: r.deck.title, deck: r.deck });
+      },
+      exportPptx: async (did) => {
+        const rec = store.getDeck(did);
+        if (!rec) return false;
+        const r = validateDeck(rec.deck);
+        if (!r.ok) throw new Error(mt('error.deckInvalid'));
+        const w = d.getWindow();
+        const opts = { defaultPath: `${rec.title.replace(/[\\/:*?"<>|]/g, '_')}.pptx`, filters: [{ name: 'PowerPoint', extensions: ['pptx'] }] };
+        const sr = w ? await dialog.showSaveDialog(w, opts) : await dialog.showSaveDialog(opts);
+        if (sr.canceled || !sr.filePath) return false;
+        const bytes = await exportPptx(r.deck, {
+          author: 'HuaYe Agent',
+          resolveImage: async (ref: ImageRef) => {
+            if ('assetId' in ref) {
+              const a = await d.assets.read(ref.assetId);
+              return a ? { data: Buffer.from(a.data).toString('base64'), mimeType: a.asset.mimeType } : null;
+            }
+            if ('url' in ref) {
+              try {
+                const { net } = await import('electron');
+                const res = await net.fetch(ref.url);
+                if (!res.ok) return null;
+                const buf = Buffer.from(await res.arrayBuffer());
+                return { data: buf.toString('base64'), mimeType: res.headers.get('content-type') ?? 'image/png' };
+              } catch {
+                return null;
+              }
+            }
+            return null;
+          },
+        });
+        await writeFile(sr.filePath, bytes);
+        shell.showItemInFolder(sr.filePath);
+        return true;
+      },
+    },
+    permissions: {
+      rules: async () => store.listRules(),
+      addRule: async (r) => store.addRule(r),
+      deleteRule: async (rid) => store.deleteRule(rid),
+      audit: async (opts) => store.listAudit(opts ?? {}),
+    },
+    checkpoints: {
+      list: async (cid): Promise<CheckpointInfo[]> =>
+        store
+          .listCheckpoints(cid)
+          .filter((c) => c.files.length > 0)
+          .map((c) => ({ ...c, relFiles: c.files.map((f) => relative(c.projectRoot, f.path).replace(/\\/g, '/')) })),
+      revert: (cpid) => d.checkpoints.revert(cpid),
+      diff: (cpid, p) => d.checkpoints.diff(cpid, p),
+    },
+    git: {
+      status: async (pid) => gitStatus(projectRoot(pid)),
+      diff: async (pid, p, staged) => {
+        const root = projectRoot(pid);
+        const before = await gitShow(root, 'HEAD', p).catch(() => '');
+        let after: string;
+        if (staged) after = await gitShow(root, '', p).catch(() => '');
+        else after = (await readProjectFile(root, p).catch(() => ({ content: '' }))).content;
+        return { before, after };
+      },
+      stage: async (pid, paths) => gitStage(projectRoot(pid), paths),
+      unstage: async (pid, paths) => gitUnstage(projectRoot(pid), paths),
+      commit: async (pid, msg) => gitCommit(projectRoot(pid), msg),
+      branches: async (pid) => gitBranches(projectRoot(pid)),
+      checkout: async (pid, b) => gitCheckout(projectRoot(pid), b),
+      init: async (pid) => gitInit(projectRoot(pid)),
+    },
+    terminal: {
+      create: async (pid) => {
+        const cwd = pid ? projectRoot(pid) : join(d.dataDir, 'workspace');
+        return d.terminal.create(cwd);
+      },
+      write: async (tid, data) => d.terminal.write(tid, data),
+      resize: async (tid, cols, rows) => d.terminal.resize(tid, cols, rows),
+      kill: async (tid) => d.terminal.kill(tid),
+    },
+    media: {
+      options: async (kind) => d.media.listOptions(kind),
+    },
+    mcp: {
+      list: async () => store.listMcpServers(),
+      upsert: async (s) => {
+        const rec = store.upsertMcpServer(s);
+        void d.mcp.reconnect(rec.id);
+        return rec;
+      },
+      delete: async (mid) => {
+        await d.mcp.disconnect(mid);
+        store.deleteMcpServer(mid);
+      },
+      status: async () => d.mcp.status(),
+      reconnect: (mid) => d.mcp.reconnect(mid),
+    },
+    skills: {
+      list: async (pid) => d.skills.list(pid ? (store.getProject(pid)?.path ?? null) : null),
+      openDir: async () => {
+        mkdirSync(d.skills.userDir(), { recursive: true });
+        await shell.openPath(d.skills.userDir());
+      },
+    },
+    updates: {
+      check: () => d.updates.check(),
+      status: async () => d.updates.getStatus(),
+      install: () => d.updates.install(),
+    },
+  };
+
+  const handlers = new Map<string, { schema: z.ZodType<unknown[]>; fn: (...args: unknown[]) => unknown }>();
+  for (const ns of Object.keys(API_SHAPE) as Array<keyof HuayeApi>) {
+    for (const m of API_SHAPE[ns] as string[]) {
+      const fn = (impl[ns] as Record<string, (...a: unknown[]) => unknown>)[m];
+      const schema = (SCHEMAS[ns] as Record<string, z.ZodType<unknown[]>>)[m];
+      if (!fn || !schema) throw new Error(`IPC 未实现：${ns}.${m}`);
+      handlers.set(`${ns}.${m}`, { schema, fn });
+    }
+  }
+
+  ipcMain.handle('huaye:invoke', async (event, channel: unknown, ...args: unknown[]) => {
+    // 只接受来自本应用窗口的调用
+    const w = d.getWindow();
+    if (!w || event.sender !== w.webContents) throw new Error('forbidden');
+    const h = typeof channel === 'string' ? handlers.get(channel) : undefined;
+    if (!h) throw new Error(`未知调用：${String(channel)}`);
+    // 去掉末尾 undefined，便于可选参数通过 tuple 校验
+    while (args.length && args[args.length - 1] === undefined) args.pop();
+    const parsed = h.schema.safeParse(args);
+    if (!parsed.success) {
+      throw new Error(`参数无效（${channel}）：${parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`);
+    }
+    return h.fn(...parsed.data);
+  });
+}
+
+export function isInside(root: string, p: string): boolean {
+  const rel = relative(root, p);
+  return !!rel && !rel.startsWith('..') && !isAbsolute(rel);
+}

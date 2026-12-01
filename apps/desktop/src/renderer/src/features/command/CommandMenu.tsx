@@ -1,0 +1,157 @@
+import { useMemo, type ReactElement } from 'react';
+import {
+  Cpu,
+  FolderOpen,
+  FolderTree,
+  GitBranch,
+  Keyboard,
+  MessageSquare,
+  MessageSquarePlus,
+  Moon,
+  PanelLeft,
+  PanelRight,
+  Plug,
+  Presentation,
+  Settings,
+  ShieldCheck,
+  Sun,
+  SunMoon,
+  TerminalSquare,
+  ImagePlus,
+  Languages,
+} from 'lucide-react';
+import { CommandPalette, type CommandActionGroup } from '@huaye/ui';
+import { MODES } from '../../lib/modes';
+import { displayTitle } from '../../lib/format';
+import { api } from '../../lib/api';
+import { useActiveConversation, useApp } from '../../stores/app';
+import { runCommand, focusComposer } from './use-shortcuts';
+import { LANGUAGES, useT } from '../../i18n';
+
+const ICON = { className: 'size-4', strokeWidth: 1.75 } as const;
+
+export function CommandMenu(): ReactElement {
+  const open = useApp((s) => s.commandOpen);
+  const conversations = useApp((s) => s.conversations);
+  const projects = useApp((s) => s.projects);
+  const conv = useActiveConversation();
+  const language = useApp((s) => s.settings.language);
+  const t = useT();
+
+  const groups = useMemo<CommandActionGroup[]>(() => {
+    const app = useApp.getState;
+    const result: CommandActionGroup[] = [
+      {
+        heading: t('command.group.common'),
+        items: [
+          { id: 'new', label: t('common.newChat'), icon: <MessageSquarePlus {...ICON} />, shortcut: 'Mod+N', keywords: ['new', 'xinduihua'], onSelect: () => runCommand('new') },
+          { id: 'open', label: t('command.openFolder'), icon: <FolderOpen {...ICON} />, shortcut: 'Mod+O', keywords: ['project', 'folder', 'xiangmu'], onSelect: () => runCommand('open-folder') },
+          {
+            id: 'ppt',
+            label: t('composer.cmd.ppt'),
+            icon: <Presentation {...ICON} />,
+            keywords: ['ppt', 'slides', 'deck'],
+            onSelect: () => {
+              app().newConversation();
+              setTimeout(() => window.dispatchEvent(new CustomEvent('huaye:compose', { detail: t('composer.cmd.ppt.template') })), 50);
+            },
+          },
+          {
+            id: 'image',
+            label: t('composer.cmd.image'),
+            icon: <ImagePlus {...ICON} />,
+            keywords: ['image', 'tupian', 'draw'],
+            onSelect: () => {
+              app().newConversation();
+              setTimeout(() => window.dispatchEvent(new CustomEvent('huaye:compose', { detail: t('composer.cmd.image.template') })), 50);
+            },
+          },
+        ],
+      },
+      {
+        heading: t('command.group.view'),
+        items: [
+          { id: 'sidebar', label: t('command.toggleSidebar'), icon: <PanelLeft {...ICON} />, shortcut: 'Mod+B', onSelect: () => runCommand('toggle-sidebar') },
+          { id: 'panel', label: t('command.togglePanel'), icon: <PanelRight {...ICON} />, shortcut: 'Mod+J', onSelect: () => runCommand('toggle-panel') },
+          { id: 'files', label: t('panel.files'), icon: <FolderTree {...ICON} />, keywords: ['files', 'explorer'], onSelect: () => app().openPanel('files') },
+          { id: 'changes', label: t('panel.changes'), icon: <GitBranch {...ICON} />, keywords: ['diff', 'changes', 'checkpoint'], onSelect: () => app().openPanel('changes') },
+          { id: 'terminal', label: t('panel.terminal'), icon: <TerminalSquare {...ICON} />, shortcut: 'Mod+`', keywords: ['terminal', 'shell'], onSelect: () => app().openPanel('terminal') },
+          { id: 'theme-light', label: t('command.themeLight'), icon: <Sun {...ICON} />, keywords: ['theme', 'light'], onSelect: () => void app().updateSettings({ theme: 'light' }) },
+          { id: 'theme-dark', label: t('command.themeDark'), icon: <Moon {...ICON} />, keywords: ['theme', 'dark'], onSelect: () => void app().updateSettings({ theme: 'dark' }) },
+          { id: 'theme-system', label: t('command.themeSystem'), icon: <SunMoon {...ICON} />, keywords: ['theme', 'system'], onSelect: () => void app().updateSettings({ theme: 'system' }) },
+          // 语言名用各自的母语书写，切错语言后也能认出回去的入口；关键词同时覆盖中英文
+          ...LANGUAGES.map((l) => ({
+            id: `language-${l.id}`,
+            label: t('command.language', { name: l.label }) + (language === l.id ? t('command.current') : ''),
+            icon: <Languages {...ICON} />,
+            keywords: ['language', 'yuyan', '语言', 'english', 'chinese', '中文', l.label],
+            onSelect: () => void app().setLanguage(l.id),
+          })),
+        ],
+      },
+    ];
+
+    if (conv) {
+      result.push({
+        heading: t('command.group.mode'),
+        items: MODES.map((m) => ({
+          id: `mode-${m.id}`,
+          label: t('command.mode', { mode: t(m.label) }) + (conv.mode === m.id ? t('command.current') : ''),
+          description: t(m.description),
+          icon: <ShieldCheck {...ICON} />,
+          keywords: ['mode', 'permission', m.id],
+          onSelect: () => void api.conversations.update(conv.id, { mode: m.id }).then((c) => app().upsertConversation(c)),
+        })),
+      });
+    }
+
+    result.push({
+      heading: t('common.settings'),
+      items: [
+        { id: 'settings', label: t('common.settings'), icon: <Settings {...ICON} />, shortcut: 'Mod+,', onSelect: () => app().openSettings('general') },
+        { id: 'models', label: t('settings.tab.models'), icon: <Cpu {...ICON} />, keywords: ['model', 'api key', 'provider'], onSelect: () => app().openSettings('models') },
+        { id: 'mcp', label: t('command.mcp'), icon: <Plug {...ICON} />, keywords: ['mcp', 'plugin'], onSelect: () => app().openSettings('mcp') },
+        { id: 'shortcuts', label: t('shortcuts.title'), icon: <Keyboard {...ICON} />, shortcut: 'Mod+/', onSelect: () => runCommand('shortcuts') },
+      ],
+    });
+
+    if (projects.length) {
+      result.push({
+        heading: t('sidebar.projects'),
+        items: projects.slice(0, 8).map((p) => ({
+          id: `project-${p.id}`,
+          label: p.name,
+          description: p.path,
+          icon: <FolderOpen {...ICON} />,
+          onSelect: () => {
+            app().newConversation(p.id);
+            requestAnimationFrame(focusComposer);
+          },
+        })),
+      });
+    }
+
+    if (conversations.length) {
+      result.push({
+        heading: t('command.group.recent'),
+        items: conversations.slice(0, 30).map((c) => ({
+          id: `conv-${c.id}`,
+          label: displayTitle(c.title),
+          icon: <MessageSquare {...ICON} />,
+          onSelect: () => app().selectConversation(c.id),
+        })),
+      });
+    }
+    return result;
+  }, [conv, conversations, projects, language, t]);
+
+  return (
+    <CommandPalette
+      open={open}
+      onOpenChange={(o) => useApp.getState().setCommandOpen(o)}
+      placeholder={t('command.placeholder')}
+      emptyText={t('command.empty')}
+      groups={groups}
+    />
+  );
+}

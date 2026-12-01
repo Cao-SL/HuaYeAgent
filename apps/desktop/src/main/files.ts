@@ -1,0 +1,166 @@
+import { watch, type FSWatcher } from 'node:fs';
+import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import type { FileNode } from '../shared/api';
+
+export const IGNORED_DIRS = new Set([
+  'node_modules',
+  '.git',
+  '.svn',
+  '.hg',
+  'dist',
+  'out',
+  'build',
+  '.next',
+  '.nuxt',
+  '.turbo',
+  '.cache',
+  'coverage',
+  '__pycache__',
+  '.venv',
+  'venv',
+  'target',
+  '.idea',
+  '.DS_Store',
+]);
+
+/** 解析项目内的相对路径，越界时抛错 */
+export function resolveInProject(root: string, rel: string): string {
+  const abs = isAbsolute(rel) ? resolve(rel) : resolve(root, rel);
+  const r = relative(resolve(root), abs);
+  if (r.startsWith('..') || isAbsolute(r)) throw new Error(`路径不在项目内：${rel}`);
+  return abs;
+}
+
+export function toRel(root: string, abs: string): string {
+  return relative(root, abs).split(sep).join('/');
+}
+
+export async function listDir(root: string, dir: string): Promise<FileNode[]> {
+  const abs = resolveInProject(root, dir || '.');
+  const entries = await readdir(abs, { withFileTypes: true });
+  const nodes: FileNode[] = [];
+  for (const e of entries) {
+    if (e.isDirectory() && IGNORED_DIRS.has(e.name)) continue;
+    if (e.name === '.DS_Store' || e.name === 'Thumbs.db') continue;
+    const type = e.isDirectory() ? 'dir' : 'file';
+    nodes.push({ name: e.name, path: toRel(root, join(abs, e.name)), type });
+  }
+  return nodes.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, 'zh-CN') : a.type === 'dir' ? -1 : 1));
+}
+
+function looksBinary(buf: Buffer): boolean {
+  const n = Math.min(buf.length, 8000);
+  for (let i = 0; i < n; i++) if (buf[i] === 0) return true;
+  return false;
+}
+
+export async function readProjectFile(
+  root: string,
+  rel: string,
+): Promise<{ content: string; binary: boolean; size: number }> {
+  const abs = resolveInProject(root, rel);
+  const s = await stat(abs);
+  if (s.size > 5 * 1024 * 1024) return { content: '', binary: true, size: s.size };
+  const buf = await readFile(abs);
+  if (looksBinary(buf)) return { content: '', binary: true, size: s.size };
+  return { content: buf.toString('utf8'), binary: false, size: s.size };
+}
+
+export async function writeProjectFile(root: string, rel: string, content: string): Promise<void> {
+  const abs = resolveInProject(root, rel);
+  await mkdir(dirname(abs), { recursive: true });
+  await writeFile(abs, content, 'utf8');
+}
+
+export async function createEntry(root: string, rel: string, type: 'file' | 'dir'): Promise<void> {
+  const abs = resolveInProject(root, rel);
+  if (type === 'dir') await mkdir(abs, { recursive: true });
+  else {
+    await mkdir(dirname(abs), { recursive: true });
+    await writeFile(abs, '', { flag: 'wx' });
+  }
+}
+
+export async function renameEntry(root: string, from: string, to: string): Promise<void> {
+  const a = resolveInProject(root, from);
+  const b = resolveInProject(root, to);
+  await mkdir(dirname(b), { recursive: true });
+  await rename(a, b);
+}
+
+/** 文件名模糊搜索（子序列匹配，按匹配紧凑度排序） */
+export async function searchFiles(root: string, query: string, limit = 50): Promise<string[]> {
+  const q = query.toLowerCase().replace(/\\/g, '/');
+  const results: Array<{ path: string; score: number }> = [];
+  let visited = 0;
+  const walk = async (dir: string): Promise<void> => {
+    if (visited > 20000) return;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      visited++;
+      if (e.isDirectory()) {
+        if (!IGNORED_DIRS.has(e.name)) await walk(join(dir, e.name));
+        continue;
+      }
+      const rel = toRel(root, join(dir, e.name));
+      const score = fuzzyScore(rel.toLowerCase(), q);
+      if (score >= 0) results.push({ path: rel, score });
+    }
+  };
+  await walk(root);
+  return results
+    .sort((a, b) => a.score - b.score || a.path.length - b.path.length)
+    .slice(0, limit)
+    .map((r) => r.path);
+}
+
+export function fuzzyScore(text: string, q: string): number {
+  if (!q) return 0;
+  const direct = text.indexOf(q);
+  if (direct >= 0) return direct - (text.endsWith(q) ? 1000 : 0) - (text.lastIndexOf('/') < direct ? 500 : 0);
+  let ti = 0;
+  let gaps = 0;
+  for (const ch of q) {
+    const idx = text.indexOf(ch, ti);
+    if (idx < 0) return -1;
+    gaps += idx - ti;
+    ti = idx + 1;
+  }
+  return 1000 + gaps;
+}
+
+/** 监听项目目录变化，节流后回调（忽略 node_modules/.git 等） */
+export function watchProject(root: string, onChange: (paths: string[]) => void): () => void {
+  let pending = new Set<string>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let watcher: FSWatcher | null = null;
+  try {
+    watcher = watch(root, { recursive: true }, (_ev, filename) => {
+      if (!filename) return;
+      const rel = filename.toString().split(sep).join('/');
+      const first = rel.split('/')[0] ?? '';
+      if (IGNORED_DIRS.has(first) || rel.includes('/node_modules/') || rel.includes('/.git/')) return;
+      pending.add(rel);
+      if (!timer)
+        timer = setTimeout(() => {
+          const paths = [...pending];
+          pending = new Set();
+          timer = null;
+          onChange(paths);
+        }, 300);
+    });
+    watcher.on('error', () => undefined);
+  } catch {
+    // 某些文件系统不支持递归监听，忽略：界面仍可手动刷新
+  }
+  return () => {
+    watcher?.close();
+    if (timer) clearTimeout(timer);
+  };
+}

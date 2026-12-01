@@ -1,0 +1,24 @@
+{
+  "name": "@huaye/tools",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run --root ../.. packages/tools/"
+  },
+  "dependencies": {
+    "turndown": "^7.2.5",
+    "@huaye/shared": "workspace:*",
+    "@huaye/pptx": "workspace:*",
+    "@huaye/media": "workspace:*",
+    "zod": "^4",
+    "@huaye/agent-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/turndown": "^5.0.6",
+    "@huaye/sandbox": "workspace:*"
+  }
+}

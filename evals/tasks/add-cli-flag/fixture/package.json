@@ -1,0 +1,9 @@
+{
+  "name": "wc-lite",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "wc-lite": "src/cli.js"
+  }
+}

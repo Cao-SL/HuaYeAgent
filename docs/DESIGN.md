@@ -38,10 +38,20 @@
 - 最小窗口 960×600；窗口尺寸、面板宽度、折叠状态自动记忆。
 - 对话流居中且限制行宽，长文阅读舒适；右侧面板打开时对话区自适应收窄。
 - Windows 11 使用 Mica 背景材质（侧栏半透明），macOS 使用 vibrancy；不支持时退化为纯色。
+- **双平台标题栏**：macOS 使用原生红绿灯（hiddenInset，位于左上，侧栏顶部预留 78px）；Windows 使用 titleBarOverlay 原生最小化/最大化/关闭按钮（位于右上，预留 140px）。标题栏区域可拖拽，其中的按钮设为 no-drag。
 
 ## 3. 视觉系统
 
 ### 3.1 风格方向
+
+**整体参考 macOS 原生应用（如“备忘录”“访达”、Xcode 的新版界面）**，在 Windows 上保持同一套 Mac 风格视觉，只有窗口控制按钮遵循各自平台习惯：
+
+- 半透明侧栏（vibrancy / Mica）+ 实色内容区；侧栏选中项为圆角高亮块（不是整行色条）。
+- 控件采用 Mac 形态：分段控件（Segmented Control）、紧凑的弹出菜单、圆角 Toggle；设置页采用“偏好设置”样式——顶部图标工具栏切换分组，内容区为分组卡片（inset grouped list）。
+- 细腻的 1px 半透明描边 + 极轻阴影，浮层使用毛玻璃（backdrop-blur）。
+- 字体优先系统字体（macOS 为 SF Pro / 苹方，Windows 为 Segoe UI Variable / 微软雅黑），字号偏小而精致（界面 13px）。
+- 快捷键在 macOS 显示 ⌘ ⌥ ⇧ 符号，Windows 显示 Ctrl / Alt / Shift。
+
 
 **干净、柔和、有呼吸感。** 大量留白、低对比的分隔（用背景层级区分区域，少用边框线）、克制的品牌色（只用于主按钮、选中态、焦点环、链接）。
 
@@ -72,11 +82,11 @@
 
 | 用途 | 字体栈 |
 | --- | --- |
-| 界面 | `"Inter", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif` |
-| 代码 | `"JetBrains Mono", "Cascadia Code", Consolas, monospace` |
+| 界面 | `-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Inter", system-ui, sans-serif` |
+| 代码 | `"SF Mono", "JetBrains Mono", Menlo, "Cascadia Code", Consolas, monospace` |
 
 字号阶梯（px）：12 辅助 · 13 侧栏/标签 · 14 界面正文 · **15 对话正文（行高 1.7）** · 17 小标题 · 20 标题 · 28 空状态大标题。
-字重只用 400 / 500 / 600。Inter 与 JetBrains Mono 随应用打包，不依赖网络。
+字重只用 400 / 500 / 600。界面使用系统字体以获得原生质感；JetBrains Mono 可选打包，缺失时回退 Cascadia Code / Menlo。
 
 ### 3.4 间距、圆角、阴影
 

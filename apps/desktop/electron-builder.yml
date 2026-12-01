@@ -1,0 +1,87 @@
+# 主进程 / preload / 渲染进程的 JS 依赖都已由 electron-vite 打包进 out/。
+# 唯一例外是原生模块 node-pty：它是 package.json 里唯一的 dependencies，由 electron-builder 收集进 node_modules，
+# 运行时由 terminal-service 通过 require 加载
+appId: com.huaye.agent
+productName: HuaYe Agent
+copyright: Copyright © 2026 HuaYe
+directories:
+  buildResources: resources
+  output: release/${version}
+files:
+  - out/**/*
+  - package.json
+  - '!**/*.map'
+  - '!**/*.pdb'
+  # node-pty 的源码、编译脚本与其它平台的预编译产物运行时用不到
+  - '!node_modules/node-pty/{src,deps,scripts,typings,third_party}/**'
+  - '!node_modules/node-pty/binding.gyp'
+  - '!node_modules/node-pty/lib/**/*.test.js'
+  - '!node_modules/node-pty/prebuilds/!(${platform}-${arch})/**'
+  # node-addon-api 只在源码编译时提供头文件
+  - '!node_modules/node-addon-api/**'
+extraResources:
+  - from: resources/icon.png
+    to: icon.png
+asar: true
+# .node 与 conpty / winpty 的辅助 exe、dll 必须在 asar 外才能被系统加载；
+# node-pty 的 JS 也一并解包，因为它用 __dirname 拼路径去启动 worker 与子进程
+asarUnpack:
+  - node_modules/node-pty/**
+# node-pty 1.1+ 是 N-API 模块并自带 win32 / darwin 预编译产物，与 Electron ABI 无关，无需针对 Electron 重编译。
+# Linux 没有预编译产物，打 Linux 包前需在构建机上执行 pnpm install 让其本地编译（node-gyp）
+npmRebuild: false
+# 修正 node-pty spawn-helper 的可执行位（见脚本注释）
+afterPack: scripts/after-pack.cjs
+
+# 自动更新源（electron-updater 读取打包时生成的 resources/app-update.yml）。
+# 注意：下面的 URL 是占位地址（.invalid 是保留顶级域名，永远解析不到，不会把请求发给任何第三方），
+# 尚未部署更新服务器，检查更新会以「检查更新失败」状态结束而不会影响使用。
+# 正式发布时替换为真实地址，或在 CI 中用 `electron-builder -c.publish.url=<地址>` 覆盖；
+# 服务器目录下需放置 electron-builder 产出的 latest*.yml 与安装包。运行时也可用环境变量 HUAYE_UPDATE_URL 临时指定。
+publish:
+  provider: generic
+  url: https://updates.huaye.invalid/${os}/${arch}
+
+mac:
+  category: public.app-category.developer-tools
+  icon: resources/icon.png
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: resources/entitlements.mac.plist
+  entitlementsInherit: resources/entitlements.mac.plist
+  # 签名：CI 设置 CSC_LINK / CSC_KEY_PASSWORD（Developer ID Application 证书）后自动签名；
+  # 公证：同时设置 APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID（或 APPLE_API_KEY 一组）后自动公证。
+  # 都没有时 release 工作流传入 -c.mac.identity=- 做 ad-hoc 签名，Apple Silicon 上才能启动内测包。见 docs/RELEASE.md
+  darkModeSupport: true
+  extendInfo:
+    NSDocumentsFolderUsageDescription: HuaYe Agent 需要访问你打开的项目文件夹
+    NSDesktopFolderUsageDescription: HuaYe Agent 需要访问你打开的项目文件夹
+    NSDownloadsFolderUsageDescription: HuaYe Agent 需要访问你打开的项目文件夹
+dmg:
+  title: ${productName} ${version}
+  window:
+    width: 540
+    height: 380
+
+win:
+  icon: resources/icon.png
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+  artifactName: ${productName}-${version}-${arch}-setup.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: HuaYe Agent
+
+linux:
+  icon: resources/icon.png
+  category: Development
+  target: [AppImage]

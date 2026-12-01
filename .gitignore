@@ -43,3 +43,7 @@ Thumbs.db
 
 # Claude Code local settings
 .claude/settings.local.json
+
+.claude/worktrees/
+# Eval results (contain model transcripts)
+evals/results/

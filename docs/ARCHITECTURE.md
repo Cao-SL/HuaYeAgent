@@ -1,6 +1,6 @@
 # HuaYe Agent 架构设计
 
-> 状态：v0.1 · 2026-12-01 · 技术选型理由见 [adr/0001-tech-stack.md](adr/0001-tech-stack.md)
+> 状态：v0.1 · 2026-12-01 · 技术选型理由见 [adr/0001-tech-stack.md](adr/0001-tech-stack.md) · Agent harness 设计见 [adr/0002-self-built-harness.md](adr/0002-self-built-harness.md)
 
 ## 1. 总览
 
@@ -153,6 +153,7 @@ interface ToolContext {
 - 支持并发只读工具调用；写/执行类串行。
 - 循环上限（默认 50 步）、单次工具超时、用户随时中断（AbortSignal 贯穿）。
 - 上下文压缩：接近窗口 80% 时，把早期轮次摘要为一条 system 消息，保留最近 N 轮原文。
+- 工具对外名称与描述按模型 profile 区分（`anthropic-style` / `codex-style`），工具护栏规格、上下文组装与缓存策略、按需加载、评测集见 [ADR 0002](adr/0002-self-built-harness.md)。
 
 ### 3.4 权限引擎（packages/permissions）
 

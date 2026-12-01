@@ -1,0 +1,8 @@
+{
+  "id": "new-module-with-tests",
+  "title": "新建模块并编写测试",
+  "prompt": "Create a new module src/lru-cache.js that exports a class `LRUCache` (named export):\n- `new LRUCache(capacity)` — capacity is a positive integer; throw a `RangeError` otherwise.\n- `get(key)` returns the value or `undefined`; a hit marks the key as most recently used.\n- `set(key, value)` inserts or updates (an update also marks it most recently used); when the size would exceed capacity, evict the least recently used entry. Returns `this`.\n- `has(key)` (does NOT affect recency), `delete(key)` (returns boolean), `clear()`, and a read-only `size` getter.\n- `keys()` returns an array of keys from least to most recently used.\nThen write tests for it in test/lru-cache.test.js using `node:test` and `node:assert`, covering at least eviction order, recency updates on get/set, and the constructor validation. Run the tests to make sure they pass. Follow the style of the existing code in src/.",
+  "timeoutSec": 300,
+  "maxSteps": 25,
+  "tags": ["implement", "tests"]
+}

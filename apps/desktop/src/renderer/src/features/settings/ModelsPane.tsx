@@ -1,0 +1,618 @@
+import { ChevronRight, Eye, EyeOff, KeyRound, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import type { ModelRecord, Protocol, ProviderRecord } from '@huaye/shared';
+import { Badge, Button, cn, EmptyState, IconButton, Input, SegmentedControl, Select, Switch, toast, type SelectOption } from '@huaye/ui';
+import type { ProviderInput, TestResult } from '../../../../shared/api';
+import { api } from '../../lib/api';
+import { useApp } from '../../stores/app';
+import { useT } from '../../i18n';
+import { t as translate } from '../../i18n/core';
+import {
+  describeProviderError,
+  protocolDefaultName,
+  protocolLabel,
+  protocolOptions as baseProtocolOptions,
+  providerDisplayName,
+} from './constants';
+import {
+  deleteWithUndo,
+  Disclosure,
+  errorMessage,
+  Field,
+  InlineStatus,
+  SettingsPage,
+  usePendingDeletes,
+} from './parts';
+
+const NEW = '__new__';
+
+export function ModelsPane(): ReactElement {
+  const providers = useApp((s) => s.providers);
+  const pendingDeletes = usePendingDeletes();
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const visible = providers.filter((p) => !pendingDeletes.has(`provider:${p.id}`));
+  const t = useT();
+
+  return (
+    <SettingsPage
+      title={t('settings.tab.models')}
+      description={t('models.description')}
+      actions={
+        <Button size="md" icon={<Plus />} onClick={() => setExpanded(NEW)} disabled={expanded === NEW}>
+          {t('models.add')}
+        </Button>
+      }
+    >
+      {expanded === NEW ? (
+        <ProviderCard
+          expanded
+          onToggle={() => setExpanded(null)}
+          onSaved={(rec) => setExpanded(rec.id)}
+          onCancel={() => setExpanded(null)}
+        />
+      ) : null}
+      {visible.map((p) => (
+        <ProviderCard
+          key={p.id}
+          provider={p}
+          expanded={expanded === p.id}
+          onToggle={() => setExpanded(expanded === p.id ? null : p.id)}
+          onSaved={(rec) => setExpanded(rec.id)}
+          onCancel={() => setExpanded(null)}
+        />
+      ))}
+      {visible.length === 0 && expanded !== NEW ? (
+        <EmptyState
+          icon={<KeyRound />}
+          title={t('models.empty')}
+          description={t('models.empty.desc')}
+          action={
+            <Button variant="primary" icon={<Plus />} onClick={() => setExpanded(NEW)}>
+              {t('models.add')}
+            </Button>
+          }
+        />
+      ) : null}
+    </SettingsPage>
+  );
+}
+
+function providerPayload(p: ProviderRecord, patch: Partial<ProviderInput> = {}): ProviderInput {
+  // upsert 是整行覆盖，必须带上全部现有字段，否则 Base URL 等会被清空
+  return {
+    id: p.id,
+    name: p.name,
+    protocol: p.protocol,
+    baseURL: p.baseURL,
+    openaiApi: p.openaiApi,
+    extraHeaders: p.extraHeaders,
+    enabled: p.enabled,
+    ...patch,
+  };
+}
+
+function ProviderCard({
+  provider,
+  expanded,
+  onToggle,
+  onSaved,
+  onCancel,
+}: {
+  provider?: ProviderRecord;
+  expanded: boolean;
+  onToggle: () => void;
+  onSaved: (rec: ProviderRecord) => void;
+  onCancel: () => void;
+}): ReactElement {
+  const models = useApp((s) => s.models);
+  const count = provider ? models.filter((m) => m.providerId === provider.id).length : 0;
+  const enabledCount = provider ? models.filter((m) => m.providerId === provider.id && m.enabled).length : 0;
+  const t = useT();
+
+  const toggleEnabled = async (enabled: boolean) => {
+    if (!provider) return;
+    try {
+      await api.providers.upsert(providerPayload(provider, { enabled }));
+      await useApp.getState().refreshProviders();
+    } catch (e) {
+      toast.error(t('common.actionFailed'), { description: errorMessage(e) });
+    }
+  };
+
+  return (
+    <div
+      className={cn(
+        'overflow-hidden rounded-lg border bg-surface transition-[border-color,box-shadow] duration-normal ease-standard',
+        expanded ? 'border-border-strong shadow-control' : 'border-border',
+      )}
+    >
+      <div className="flex min-h-12 items-center gap-3 px-3.5">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={expanded}
+          className="-mx-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1 py-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          <ChevronRight
+            className={cn('size-4 shrink-0 text-tertiary transition-transform duration-normal ease-standard', expanded && 'rotate-90')}
+            strokeWidth={1.75}
+          />
+          <span className="truncate text-sm font-medium text-primary" title={provider ? providerDisplayName(provider) : undefined}>
+            {provider ? providerDisplayName(provider) : t('models.newProvider')}
+          </span>
+          {provider ? (
+            <>
+              <Badge tone="neutral">{protocolLabel(provider.protocol)}</Badge>
+              {provider.protocol === 'mock' ? null : provider.hasKey ? (
+                <span className="shrink-0 font-mono text-xs text-tertiary">••••{provider.keyHint ?? ''}</span>
+              ) : (
+                <Badge tone="warning">{t('models.noKey')}</Badge>
+              )}
+              <span className="ml-auto shrink-0 pl-2 text-xs text-tertiary">
+                {count ? t('models.count', { enabled: enabledCount, count }) : t('models.none')}
+              </span>
+            </>
+          ) : null}
+        </button>
+        {provider ? (
+          <Switch
+            aria-label={t('common.enableName', { name: providerDisplayName(provider) })}
+            checked={provider.enabled}
+            onCheckedChange={(v) => void toggleEnabled(v)}
+          />
+        ) : null}
+      </div>
+      {expanded ? (
+        <div className="animate-rise-in border-t border-border">
+          <ProviderEditor provider={provider} onSaved={onSaved} onCancel={onCancel} />
+          {provider ? <ModelList provider={provider} /> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+type Status = { tone: 'success' | 'danger' | 'neutral'; text: string } | null;
+
+function resultStatus(r: TestResult): Status {
+  return r.ok
+    ? { tone: 'success', text: translate('models.testOk', { count: r.models }) }
+    : { tone: 'danger', text: describeProviderError(r.error) };
+}
+
+function ProviderEditor({
+  provider,
+  onSaved,
+  onCancel,
+}: {
+  provider?: ProviderRecord;
+  onSaved: (rec: ProviderRecord) => void;
+  onCancel: () => void;
+}): ReactElement {
+  const [name, setName] = useState(provider?.name ?? '');
+  const [protocol, setProtocol] = useState<Protocol>(provider?.protocol ?? 'openai');
+  const [apiKey, setApiKey] = useState('');
+  const [showKey, setShowKey] = useState(false);
+  const [baseURL, setBaseURL] = useState(provider?.baseURL ?? '');
+  const [openaiApi, setOpenaiApi] = useState<'chat' | 'responses'>(provider?.openaiApi ?? 'chat');
+  const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<Status>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
+  // 用户手动选过协议后，不再被 key 前缀猜测覆盖
+  const protocolTouched = useRef(Boolean(provider));
+  const nameTouched = useRef(Boolean(provider));
+  const t = useT();
+
+  useEffect(() => {
+    const key = apiKey.trim();
+    if (!key || protocolTouched.current) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      void api.providers.guessProtocol(key).then((p) => {
+        if (!alive || !p || protocolTouched.current) return;
+        setProtocol(p);
+        if (!nameTouched.current) setName(protocolDefaultName(p));
+      });
+    }, 200);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [apiKey]);
+
+  const isMock = protocol === 'mock';
+  const protocolOptions: SelectOption<Protocol>[] = isMock
+    ? [...baseProtocolOptions(), { value: 'mock', label: protocolLabel('mock') }]
+    : baseProtocolOptions();
+
+  const input = (): ProviderInput => ({
+    id: provider?.id,
+    name: name.trim() || protocolDefaultName(protocol),
+    protocol,
+    baseURL: baseURL.trim() || undefined,
+    openaiApi: protocol === 'openai' ? openaiApi : undefined,
+    extraHeaders: provider?.extraHeaders,
+    enabled: provider?.enabled ?? true,
+    // 留空表示保持原 key；传空串会被主进程当作「清除 key」
+    apiKey: apiKey.trim() || undefined,
+  });
+
+  const dirty =
+    !provider ||
+    apiKey.trim() !== '' ||
+    name.trim() !== provider.name ||
+    protocol !== provider.protocol ||
+    (baseURL.trim() || undefined) !== (provider.baseURL || undefined) ||
+    (protocol === 'openai' && openaiApi !== (provider.openaiApi ?? 'chat'));
+
+  const needsKey = !isMock && !provider?.hasKey && !apiKey.trim();
+
+  const test = async () => {
+    if (needsKey) {
+      setStatus({ tone: 'danger', text: t('models.keyRequired') });
+      return;
+    }
+    setTesting(true);
+    setStatus(null);
+    try {
+      if (provider && !dirty) {
+        // 已保存的服务直接测试，主进程会顺带刷新模型列表
+        setStatus(resultStatus(await api.providers.test(provider.id)));
+        await useApp.getState().refreshProviders();
+      } else {
+        setStatus(resultStatus(await api.providers.testDraft(input())));
+      }
+    } catch (e) {
+      setStatus({ tone: 'danger', text: errorMessage(e) });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const save = async () => {
+    if (!name.trim() && provider) {
+      setNameError(t('models.nameRequired'));
+      return;
+    }
+    if (needsKey) {
+      setStatus({ tone: 'danger', text: t('models.keyRequired') });
+      return;
+    }
+    setSaving(true);
+    setStatus(null);
+    try {
+      const connectionChanged =
+        !provider || apiKey.trim() !== '' || protocol !== provider.protocol || (baseURL.trim() || undefined) !== provider.baseURL;
+      const rec = await api.providers.upsert(input());
+      let result: TestResult | null = null;
+      if (connectionChanged) result = await api.providers.test(rec.id);
+      await useApp.getState().refreshProviders();
+      await ensureDefaultModel(rec.id);
+      setApiKey('');
+      if (provider) {
+        setStatus(result ? resultStatus(result) : { tone: 'success', text: t('common.saved') });
+      } else if (result && !result.ok) {
+        toast.warning(t('models.addedButFailed', { name: rec.name }), { description: describeProviderError(result.error) });
+      } else {
+        toast.success(t('models.added', { name: rec.name }), {
+          description: result?.ok ? t('models.fetched', { count: result.models }) : undefined,
+        });
+      }
+      onSaved(rec);
+    } catch (e) {
+      setStatus({ tone: 'danger', text: errorMessage(e) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = () => {
+    if (!provider) return;
+    onCancel();
+    deleteWithUndo(`provider:${provider.id}`, t('common.deletedName', { name: providerDisplayName(provider) }), async () => {
+      try {
+        await api.providers.delete(provider.id);
+      } catch (e) {
+        toast.error(t('common.deleteFailed'), { description: errorMessage(e) });
+      }
+      await useApp.getState().refreshProviders();
+    });
+  };
+
+  const idp = provider?.id ?? 'new';
+
+  return (
+    <form
+      className="flex flex-col gap-4 px-4 py-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      {!isMock ? (
+        <Field
+          label="API Key"
+          htmlFor={`${idp}-key`}
+          hint={provider ? t('models.keyKeepHint') : t('models.keyNewHint')}
+        >
+          <Input
+            id={`${idp}-key`}
+            type={showKey ? 'text' : 'password'}
+            autoComplete="off"
+            spellCheck={false}
+            className="font-mono"
+            autoFocus={!provider}
+            placeholder={provider?.hasKey ? t('models.keySaved', { hint: provider.keyHint ?? '' }) : 'sk-…'}
+            value={apiKey}
+            onChange={(e) => setApiKey(e.target.value)}
+            trailing={
+              <IconButton
+                size="xs"
+                label={showKey ? t('common.hide') : t('common.show')}
+                icon={showKey ? <EyeOff /> : <Eye />}
+                onClick={() => setShowKey(!showKey)}
+              />
+            }
+          />
+        </Field>
+      ) : null}
+
+      <div className="grid grid-cols-2 gap-3">
+        <Field label={t('models.name')} htmlFor={`${idp}-name`} error={nameError}>
+          <Input
+            id={`${idp}-name`}
+            value={name}
+            maxLength={100}
+            placeholder={protocolDefaultName(protocol)}
+            invalid={Boolean(nameError)}
+            onChange={(e) => {
+              nameTouched.current = true;
+              setNameError(null);
+              setName(e.target.value);
+            }}
+          />
+        </Field>
+        <Field label={t('models.protocol')} htmlFor={`${idp}-protocol`}>
+          <Select<Protocol>
+            id={`${idp}-protocol`}
+            aria-label={t('models.protocol')}
+            className="w-full"
+            options={protocolOptions}
+            value={protocol}
+            disabled={isMock}
+            onValueChange={(p) => {
+              protocolTouched.current = true;
+              setProtocol(p);
+              if (!nameTouched.current) setName(protocolDefaultName(p));
+            }}
+          />
+        </Field>
+      </div>
+
+      {protocol === 'openai' ? (
+        <Field label={t('models.apiType')} hint={t('models.apiType.hint')}>
+          <SegmentedControl<'chat' | 'responses'>
+            aria-label={t('models.apiType')}
+            className="w-72"
+            value={openaiApi}
+            onValueChange={setOpenaiApi}
+            options={[
+              { value: 'chat', label: 'Chat Completions' },
+              { value: 'responses', label: 'Responses' },
+            ]}
+          />
+        </Field>
+      ) : null}
+
+      {!isMock ? (
+        <Disclosure label={t('common.advanced')} defaultOpen={Boolean(provider?.baseURL)}>
+          <Field label="Base URL" htmlFor={`${idp}-base`} hint={t('models.baseUrlHint')}>
+            <Input
+              id={`${idp}-base`}
+              className="font-mono"
+              spellCheck={false}
+              placeholder="https://api.example.com/v1"
+              value={baseURL}
+              onChange={(e) => setBaseURL(e.target.value)}
+            />
+          </Field>
+        </Disclosure>
+      ) : null}
+
+      {status ? <InlineStatus tone={status.tone}>{status.text}</InlineStatus> : null}
+
+      <div className="flex items-center gap-2">
+        {provider ? (
+          <Button variant="ghost" icon={<Trash2 />} className="text-danger hover:text-danger" onClick={remove}>
+            {t('models.delete')}
+          </Button>
+        ) : null}
+        <div className="flex-1" />
+        {!provider ? (
+          <Button variant="ghost" onClick={onCancel}>
+            {t('common.cancel')}
+          </Button>
+        ) : null}
+        <Button onClick={() => void test()} loading={testing} disabled={saving}>
+          {t('models.test')}
+        </Button>
+        <Button type="submit" variant="primary" loading={saving} disabled={testing || (Boolean(provider) && !dirty)}>
+          {provider ? t('common.save') : t('common.add')}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** 还没有默认模型时，用刚配好的服务的第一个模型兜底，让用户保存后就能直接对话 */
+async function ensureDefaultModel(providerId: string): Promise<void> {
+  const { settings, models, updateSettings } = useApp.getState();
+  if (settings.defaultProviderId && settings.defaultModel) return;
+  const first = models.find((m) => m.providerId === providerId && m.enabled);
+  if (first) await updateSettings({ defaultProviderId: providerId, defaultModel: first.id });
+}
+
+function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
+  const allModels = useApp((s) => s.models);
+  const pendingDeletes = usePendingDeletes();
+  const [filter, setFilter] = useState('');
+  const [newId, setNewId] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const t = useT();
+
+  const models = useMemo(
+    () => allModels.filter((m) => m.providerId === provider.id && !pendingDeletes.has(`model:${provider.id}:${m.id}`)),
+    [allModels, provider.id, pendingDeletes],
+  );
+  const q = filter.trim().toLowerCase();
+  const shown = q ? models.filter((m) => m.id.toLowerCase().includes(q) || m.displayName.toLowerCase().includes(q)) : models;
+
+  const setEnabled = async (m: ModelRecord, enabled: boolean) => {
+    // 乐观更新：开关要即时响应，失败再以服务端为准
+    useApp.setState((s) => ({
+      models: s.models.map((x) => (x.providerId === m.providerId && x.id === m.id ? { ...x, enabled } : x)),
+    }));
+    try {
+      await api.providers.setModelEnabled(m.providerId, m.id, enabled);
+    } catch (e) {
+      toast.error(t('common.actionFailed'), { description: errorMessage(e) });
+    }
+    await useApp.getState().refreshProviders();
+  };
+
+  const add = async () => {
+    const id = newId.trim();
+    if (!id) return;
+    if (models.some((m) => m.id === id)) {
+      toast.info(t('models.modelExists', { id }));
+      return;
+    }
+    setAdding(true);
+    try {
+      await api.providers.addModel(provider.id, id);
+      await useApp.getState().refreshProviders();
+      setNewId('');
+    } catch (e) {
+      toast.error(t('common.addFailed'), { description: errorMessage(e) });
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const remove = (m: ModelRecord) => {
+    deleteWithUndo(`model:${provider.id}:${m.id}`, t('models.modelRemoved', { name: m.displayName || m.id }), async () => {
+      try {
+        await api.providers.deleteModel(provider.id, m.id);
+      } catch (e) {
+        toast.error(t('common.deleteFailed'), { description: errorMessage(e) });
+      }
+      await useApp.getState().refreshProviders();
+    });
+  };
+
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      const r = await api.providers.test(provider.id);
+      if (r.ok) toast.success(t('models.refreshed', { count: r.models }));
+      else toast.error(t('common.refreshFailed'), { description: describeProviderError(r.error) });
+      await useApp.getState().refreshProviders();
+    } catch (e) {
+      toast.error(t('common.refreshFailed'), { description: errorMessage(e) });
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-border bg-app/60 px-4 py-3">
+      <div className="flex items-center gap-2">
+        <h4 className="flex-1 text-xs font-medium text-secondary">
+          {t('models.models')}
+          {models.length ? (
+            <span className="ml-1.5 font-normal text-tertiary">
+              {t('models.enabledCount', { enabled: models.filter((m) => m.enabled).length, count: models.length })}
+            </span>
+          ) : null}
+        </h4>
+        {models.length > 8 ? (
+          <Input
+            size="sm"
+            className="w-40"
+            aria-label={t('models.filter.label')}
+            placeholder={t('models.filter')}
+            leading={<Search />}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        ) : null}
+        <IconButton size="sm" label={t('models.refresh')} icon={<RefreshCw />} loading={refreshing} onClick={() => void refresh()} />
+      </div>
+
+      {models.length ? (
+        <div className="flex max-h-64 flex-col divide-y divide-border overflow-y-auto rounded-md border border-border bg-surface">
+          {shown.map((m) => (
+            <div key={m.id} className="group flex min-h-9 items-center gap-2 px-3 py-1.5">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm text-primary" title={m.displayName || m.id}>
+                  {m.displayName || m.id}
+                </div>
+                {m.displayName && m.displayName !== m.id ? (
+                  <div className="truncate font-mono text-xs text-tertiary" title={m.id}>
+                    {m.id}
+                  </div>
+                ) : null}
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                {m.capabilities.vision ? <Badge>{t('models.cap.vision')}</Badge> : null}
+                {m.capabilities.tools ? <Badge>{t('models.cap.tools')}</Badge> : null}
+                {m.capabilities.thinking ? <Badge>{t('models.cap.thinking')}</Badge> : null}
+              </div>
+              <IconButton
+                size="xs"
+                label={t('models.removeModel')}
+                icon={<Trash2 />}
+                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                onClick={() => remove(m)}
+              />
+              <Switch
+                size="sm"
+                aria-label={t('common.enableName', { name: m.displayName || m.id })}
+                checked={m.enabled}
+                onCheckedChange={(v) => void setEnabled(m, v)}
+              />
+            </div>
+          ))}
+          {shown.length === 0 ? <p className="px-3 py-3 text-center text-xs text-tertiary">{t('models.noMatch')}</p> : null}
+        </div>
+      ) : (
+        <p className="rounded-md bg-surface px-3 py-3 text-center text-xs text-tertiary">
+          {t('models.emptyList')}
+        </p>
+      )}
+
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void add();
+        }}
+      >
+        <Input
+          size="sm"
+          className="flex-1 font-mono"
+          aria-label={t('models.customId')}
+          spellCheck={false}
+          placeholder={t('models.customId.placeholder')}
+          value={newId}
+          onChange={(e) => setNewId(e.target.value)}
+        />
+        <Button type="submit" size="sm" icon={<Plus />} loading={adding} disabled={!newId.trim()}>
+          {t('common.add')}
+        </Button>
+      </form>
+    </div>
+  );
+}

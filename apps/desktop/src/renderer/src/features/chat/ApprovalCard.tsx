@@ -1,0 +1,128 @@
+import { useEffect, useState, type ReactElement } from 'react';
+import { ChevronDown, ShieldAlert } from 'lucide-react';
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Kbd,
+  cn,
+} from '@huaye/ui';
+import type { ApprovalChoice, ApprovalRequest } from '@huaye/shared';
+import { api } from '../../lib/api';
+import { useT } from '../../i18n';
+
+function isTyping(el: EventTarget | null): boolean {
+  const t = el as HTMLElement | null;
+  return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+}
+
+/** 内联审批卡片（DESIGN 4.3）：不弹模态框，Y / A / N 快捷键 */
+export function ApprovalCard({ request, primary }: { request: ApprovalRequest; primary: boolean }): ReactElement {
+  const [busy, setBusy] = useState(false);
+  const [denying, setDenying] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const { action } = request;
+  const t = useT();
+
+  const respond = (choice: ApprovalChoice, fb?: string) => {
+    if (busy) return;
+    setBusy(true);
+    void api.chat.respondApproval({ requestId: request.id, choice, feedback: fb });
+  };
+
+  useEffect(() => {
+    if (!primary) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'y') respond('allow_once');
+      else if (k === 'a') respond('allow_session');
+      else if (k === 'n') setDenying(true);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  return (
+    <div className="msg-in my-2 overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
+      <div className="flex">
+        <div className="w-1 shrink-0 bg-warning" />
+        <div className="min-w-0 flex-1 px-4 py-3">
+          <div className="flex items-center gap-2 text-sm font-medium text-primary">
+            <ShieldAlert className="size-4 text-warning" strokeWidth={1.75} />
+            {t('approval.title')}
+          </div>
+          <div className="mt-1.5 text-sm text-primary">{t.text(action.summaryRef, action.summary)}</div>
+          {action.command && (
+            <pre className="selectable mt-2 max-h-40 overflow-auto rounded-md bg-subtle px-3 py-2 font-mono text-xs whitespace-pre-wrap break-all text-primary">
+              {action.command}
+            </pre>
+          )}
+          {!action.command && action.paths && action.paths.length > 0 && (
+            <div className="selectable mt-2 space-y-0.5 font-mono text-xs text-secondary">
+              {action.paths.slice(0, 5).map((p) => (
+                <div key={p} className="truncate">
+                  {p}
+                </div>
+              ))}
+            </div>
+          )}
+          {action.hosts && action.hosts.length > 0 && (
+            <div className="mt-2 font-mono text-xs text-secondary">{action.hosts.join(', ')}</div>
+          )}
+          <div className="mt-1.5 text-xs text-tertiary">{t.text(request.reasonRef, request.reason)}</div>
+
+          {denying ? (
+            <div className="mt-3 flex items-center gap-2">
+              <input
+                autoFocus
+                value={feedback}
+                onChange={(e) => setFeedback(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') respond('deny', feedback.trim() || undefined);
+                  if (e.key === 'Escape') setDenying(false);
+                }}
+                placeholder={t('approval.feedbackPlaceholder')}
+                className="h-7 min-w-0 flex-1 rounded-md border border-border bg-surface px-2 text-sm outline-none focus:ring-2 focus:ring-accent"
+              />
+              <Button size="sm" variant="danger" loading={busy} onClick={() => respond('deny', feedback.trim() || undefined)}>
+                {t('approval.deny')}
+              </Button>
+            </div>
+          ) : (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="primary" loading={busy} onClick={() => respond('allow_once')}>
+                {t('approval.allow')} {primary && <Kbd size="sm" className="ml-1 opacity-70">Y</Kbd>}
+              </Button>
+              <div className="flex">
+                <Button size="sm" variant="secondary" disabled={busy} onClick={() => respond('allow_session')} className="rounded-r-none">
+                  {t('approval.allowSession')} {primary && <Kbd size="sm" className="ml-1">A</Kbd>}
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="sm" variant="secondary" disabled={busy} aria-label={t('approval.moreOptions')} className="rounded-l-none border-l border-border px-1.5">
+                      <ChevronDown className="size-3.5" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuItem onSelect={() => respond('allow_always')}>
+                      {t('approval.allowAlways')}
+                      {request.suggestedPattern && <span className="ml-2 font-mono text-xs text-tertiary">{request.suggestedPattern}</span>}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDenying(true)} className={cn('text-danger')}>
+                {t('approval.deny')} {primary && <Kbd size="sm" className="ml-1">N</Kbd>}
+              </Button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
