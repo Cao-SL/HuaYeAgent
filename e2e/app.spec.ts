@@ -111,6 +111,8 @@ test('重新生成保留旧回复，可在版本间切换', async () => {
   await win.getByRole('button', { name: '重新生成' }).click();
   await waitIdle();
   await expect(win.getByLabel('回复版本')).toContainText('2/2');
+  // 被替换的旧回复不能残留在列表里
+  await expect(win.getByRole('heading', { name: '演示回复' })).toHaveCount(1);
   await win.getByRole('button', { name: '上一个版本' }).click();
   await expect(win.getByLabel('回复版本')).toContainText('1/2');
   await expect(win.getByRole('heading', { name: '演示回复' })).toBeVisible();

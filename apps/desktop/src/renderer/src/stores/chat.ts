@@ -112,14 +112,16 @@ export const useChat = create<ChatState>((set, get) => ({
           runs: { ...s.runs, [cid]: { runId: e.runId, startedAt: Date.now(), live: null, progress: {}, approvals: [], running: {} } },
           lastEnd: { ...s.lastEnd, [cid]: undefined },
         });
-        // 发送 / 重新生成 / 编辑重发都会在服务端改写历史（追加用户消息或截断），运行开始时与服务端对齐
-        void api.conversations.messages(cid).then((fetched) => {
-          const cur = get().messages[cid] ?? [];
-          const known = new Set(fetched.map((m) => m.id));
-          const lastFetched = fetched.at(-1)?.createdAt ?? 0;
-          const extras = cur.filter((m) => !known.has(m.id) && m.createdAt >= lastFetched);
-          set({ messages: { ...get().messages, [cid]: [...fetched, ...extras] } });
-        });
+        {
+          // 发送 / 重新生成 / 编辑重发都会在服务端改写历史（追加用户消息或截断），运行开始时与服务端对齐。
+          // 只保留拉取期间经 message_end 新到的消息；运行开始前就在列表里、服务端却没有的，是被截断掉的旧尾部
+          const before = new Set((s.messages[cid] ?? []).map((m) => m.id));
+          void api.conversations.messages(cid).then((fetched) => {
+            const known = new Set(fetched.map((m) => m.id));
+            const extras = (get().messages[cid] ?? []).filter((m) => !known.has(m.id) && !before.has(m.id));
+            set({ messages: { ...get().messages, [cid]: [...fetched, ...extras] } });
+          });
+        }
         get().refreshBranches(cid);
         break;
       case 'message_start':
