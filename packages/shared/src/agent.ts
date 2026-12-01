@@ -1,0 +1,32 @@
+import type { CanonicalMessage, ToolCallBlock, ToolResultBlock, Usage } from './messages';
+import type { ApprovalChoice, ApprovalRequest, PermissionMode } from './permissions';
+
+/** Agent 运行时向外部（UI、落库、审计）发出的事件。 */
+export type AgentEvent =
+  | { type: 'run_start'; runId: string; conversationId: string }
+  | { type: 'message_start'; runId: string; messageId: string; model: string }
+  | { type: 'text_delta'; runId: string; messageId: string; text: string }
+  | { type: 'thinking_delta'; runId: string; messageId: string; text: string }
+  | { type: 'tool_call'; runId: string; messageId: string; call: ToolCallBlock }
+  | { type: 'approval_request'; runId: string; request: ApprovalRequest }
+  | { type: 'approval_resolved'; runId: string; requestId: string; choice: ApprovalChoice }
+  | { type: 'tool_progress'; runId: string; callId: string; text: string }
+  | { type: 'tool_result'; runId: string; result: ToolResultBlock; durationMs: number }
+  | { type: 'message_end'; runId: string; message: CanonicalMessage }
+  | { type: 'usage'; runId: string; usage: Usage }
+  | { type: 'compacted'; runId: string; summary: string }
+  | {
+      type: 'run_end';
+      runId: string;
+      reason: 'done' | 'cancelled' | 'error' | 'max_steps';
+      error?: string;
+    };
+
+export interface RunOptions {
+  conversationId: string;
+  providerId: string;
+  model: string;
+  mode: PermissionMode;
+  projectId?: string | null;
+  thinking?: boolean;
+}

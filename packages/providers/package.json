@@ -1,0 +1,15 @@
+{
+  "name": "@huaye/providers",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.15.0",
+    "@google/genai": "^3.6.1",
+    "openai": "^6",
+    "@huaye/shared": "workspace:*"
+  }
+}

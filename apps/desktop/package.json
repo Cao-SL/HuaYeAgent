@@ -1,0 +1,42 @@
+{
+  "name": "@huaye/desktop",
+  "productName": "HuaYe Agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "HuaYe Agent 桌面端 AI Agent 工作台",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "dist": "electron-vite build && electron-builder --config electron-builder.yml"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5",
+    "electron": "^38",
+    "electron-builder": "^26",
+    "electron-vite": "^4",
+    "tailwindcss": "^4",
+    "vite": "^7"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.84.0",
+    "react": "^19",
+    "react-dom": "^19",
+    "zustand": "^5",
+    "@huaye/shared": "workspace:*",
+    "@huaye/providers": "workspace:*",
+    "@huaye/agent-core": "workspace:*",
+    "@huaye/permissions": "workspace:*",
+    "@huaye/sandbox": "workspace:*",
+    "@huaye/tools": "workspace:*",
+    "@huaye/media": "workspace:*",
+    "@huaye/pptx": "workspace:*",
+    "@huaye/storage": "workspace:*",
+    "@huaye/ui": "workspace:*"
+  }
+}

@@ -1,0 +1,92 @@
+import type { CanonicalMessage, StopReason, Usage } from './messages';
+
+export type Protocol = 'openai' | 'anthropic' | 'gemini' | 'mock';
+
+export interface ProviderConfig {
+  id: string;
+  name: string;
+  protocol: Protocol;
+  /** 不填则用官方地址。用于兼容第三方中转与 OpenAI 兼容服务。 */
+  baseURL?: string;
+  apiKey: string;
+  /** OpenAI 协议下使用的接口，默认 chat（兼容性最好）。 */
+  openaiApi?: 'chat' | 'responses';
+  extraHeaders?: Record<string, string>;
+  enabled: boolean;
+}
+
+export interface ModelCapabilities {
+  vision: boolean;
+  tools: boolean;
+  thinking: boolean;
+  /** 模型能直接输出图片（如 gemini-2.5-flash-image）。 */
+  imageOutput?: boolean;
+}
+
+export interface ModelInfo {
+  /** 发给 API 的模型名 */
+  id: string;
+  providerId: string;
+  displayName: string;
+  contextWindow: number;
+  maxOutputTokens: number;
+  capabilities: ModelCapabilities;
+  /** 美元 / 百万 token，用于费用估算，可选 */
+  pricing?: { input: number; output: number };
+}
+
+/** 发给模型的工具声明，inputSchema 为 JSON Schema（draft 2020-12 子集）。 */
+export interface ToolSpec {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface ChatRequest {
+  model: string;
+  system?: string;
+  /** 媒体来源只允许 base64 / url，asset 需提前解析。 */
+  messages: CanonicalMessage[];
+  tools?: ToolSpec[];
+  maxTokens?: number;
+  temperature?: number;
+  thinking?: { enabled: boolean; budgetTokens?: number };
+}
+
+export type ProviderErrorKind =
+  | 'auth'
+  | 'rate_limit'
+  | 'context_length'
+  | 'invalid_request'
+  | 'server'
+  | 'network'
+  | 'cancelled'
+  | 'unknown';
+
+export interface ProviderError {
+  kind: ProviderErrorKind;
+  message: string;
+  status?: number;
+  retryable: boolean;
+}
+
+export type StreamEvent =
+  | { type: 'text_delta'; text: string }
+  | { type: 'thinking_delta'; text: string }
+  | { type: 'thinking_signature'; signature: string }
+  | { type: 'redacted_thinking'; data: string }
+  | { type: 'tool_call_start'; id: string; name: string; signature?: string }
+  | { type: 'tool_call_delta'; id: string; argsJson: string }
+  | { type: 'tool_call_end'; id: string }
+  | { type: 'image_output'; mimeType: string; data: string }
+  | { type: 'usage'; usage: Usage }
+  | { type: 'done'; stopReason: StopReason }
+  | { type: 'error'; error: ProviderError };
+
+export interface ModelProvider {
+  readonly config: ProviderConfig;
+  /** 拉取服务端模型列表；不支持时返回空数组。 */
+  listModels(signal?: AbortSignal): Promise<ModelInfo[]>;
+  /** 流式对话。必须以 done 或 error 事件结束，不抛异常（取消时产出 error{kind:'cancelled'}）。 */
+  stream(req: ChatRequest, signal: AbortSignal): AsyncIterable<StreamEvent>;
+}

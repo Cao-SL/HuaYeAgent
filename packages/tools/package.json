@@ -1,0 +1,18 @@
+{
+  "name": "@huaye/tools",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "turndown": "^7.2.5",
+    "@huaye/shared": "workspace:*",
+    "@huaye/pptx": "workspace:*",
+    "@huaye/media": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/turndown": "^5.0.6"
+  }
+}

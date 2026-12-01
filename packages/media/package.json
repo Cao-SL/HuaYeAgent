@@ -1,0 +1,14 @@
+{
+  "name": "@huaye/media",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@google/genai": "^3.6.1",
+    "openai": "^6",
+    "@huaye/shared": "workspace:*"
+  }
+}
