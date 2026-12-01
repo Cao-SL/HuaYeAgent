@@ -48,6 +48,7 @@ import { SegmentedControl } from '../components/segmented-control';
 import { Select } from '../components/select';
 import { Skeleton } from '../components/skeleton';
 import { Spinner } from '../components/spinner';
+import { Progress } from '../components/progress';
 import { Switch } from '../components/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/tabs';
 import { Textarea } from '../components/textarea';
@@ -627,7 +628,7 @@ export function ComponentGallery() {
             </div>
           </Section>
 
-          <Section title="Tabs / Kbd / Badge / Spinner / Skeleton">
+          <Section title="Tabs / Kbd / Badge / Spinner / Progress / Skeleton">
             <div className="grid gap-6 md:grid-cols-2">
               <div className="flex flex-col gap-4">
                 <Tabs defaultValue="files">
@@ -678,6 +679,11 @@ export function ComponentGallery() {
                   <Spinner size="sm" />
                   <Spinner />
                   <Spinner size="lg" className="text-accent" />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <Progress value={0} />
+                  <Progress value={42} />
+                  <Progress value={100} />
                 </div>
               </div>
               <div className="flex flex-col gap-3">

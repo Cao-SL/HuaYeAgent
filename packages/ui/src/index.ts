@@ -61,6 +61,7 @@ export { Skeleton, type SkeletonProps } from './components/skeleton';
 export { Badge, type BadgeProps, type BadgeTone } from './components/badge';
 export { EmptyState, type EmptyStateProps } from './components/empty-state';
 export { Spinner, type SpinnerProps } from './components/spinner';
+export { Progress, type ProgressProps } from './components/progress';
 export {
   CommandDialog,
   CommandGroup,

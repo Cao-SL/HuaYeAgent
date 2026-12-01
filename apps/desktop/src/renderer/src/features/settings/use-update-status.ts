@@ -1,0 +1,48 @@
+import { useEffect, useRef, useState } from 'react';
+import { toast } from '@huaye/ui';
+import type { UpdateStatus } from '../../../../shared/api';
+import { api, onEvent } from '../../lib/api';
+
+/** 订阅主进程推送的更新状态；首次挂载时主动拉一次，避免错过之前的推送。 */
+export function useUpdateStatus(): UpdateStatus | null {
+  const [status, setStatus] = useState<UpdateStatus | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const off = onEvent('updates:status', (s) => setStatus(s));
+    api.updates
+      .status()
+      .then((s) => alive && setStatus((cur) => cur ?? s))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      off();
+    };
+  }, []);
+  return status;
+}
+
+export async function installUpdate(): Promise<void> {
+  try {
+    await api.updates.install();
+  } catch (e) {
+    toast.error('无法安装更新', { description: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+/**
+ * 后台下载完成时在任意界面提示一次。不自动重启：用户可能正在等 Agent 跑完，
+ * 由用户决定何时点「重启并更新」（设置 → 关于里也随时可以点）。
+ */
+export function useUpdateReadyNotice(): void {
+  const status = useUpdateStatus();
+  const notified = useRef<string | null>(null);
+  useEffect(() => {
+    if (status?.state !== 'ready' || notified.current === status.version) return;
+    notified.current = status.version;
+    toast(`新版本 ${status.version} 已准备好`, {
+      description: '重启后即可使用新版本',
+      duration: Infinity,
+      action: { label: '重启并更新', onClick: () => void installUpdate() },
+    });
+  }, [status]);
+}

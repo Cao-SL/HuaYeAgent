@@ -15,6 +15,7 @@ import type { McpService } from './mcp-service';
 import type { MediaService } from './media-service';
 import type { ProviderService } from './provider-service';
 import type { TerminalService } from './terminal-service';
+import type { UpdateService } from './updater';
 import { setTitleBarTheme } from './window';
 
 export interface IpcDeps {
@@ -26,6 +27,7 @@ export interface IpcDeps {
   media: MediaService;
   mcp: McpService;
   terminal: TerminalService;
+  updates: UpdateService;
   dataDir: string;
   getWindow(): BrowserWindow | null;
   systemInfo(): { platform: string; version: string; dataDir: string; dockerAvailable: boolean; shell: string };
@@ -247,6 +249,11 @@ const SCHEMAS: Schemas = {
     delete: t(id),
     status: none,
     reconnect: t(id),
+  },
+  updates: {
+    check: none,
+    status: none,
+    install: none,
   },
 };
 
@@ -543,6 +550,11 @@ export function registerIpc(d: IpcDeps): void {
       },
       status: async () => d.mcp.status(),
       reconnect: (mid) => d.mcp.reconnect(mid),
+    },
+    updates: {
+      check: () => d.updates.check(),
+      status: async () => d.updates.getStatus(),
+      install: () => d.updates.install(),
     },
   };
 

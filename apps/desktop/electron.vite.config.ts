@@ -5,8 +5,9 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 // 主进程 / preload 把全部依赖（含以 TS 源码导出的 workspace 包）打进产物：
-// 安装包不带 node_modules，避免 pnpm workspace 依赖在打包时丢失；只有 electron 与 Node 内置模块保持外部
-const external = ['electron', /^node:/, ...builtinModules];
+// 避免 pnpm workspace 依赖在打包时丢失；只有 electron、Node 内置模块与原生模块 node-pty 保持外部
+// （node-pty 带 .node 二进制无法打包，由 electron-builder 作为唯一的生产依赖放进安装包）
+const external = ['electron', 'node-pty', /^node:/, ...builtinModules];
 
 export default defineConfig({
   main: {
