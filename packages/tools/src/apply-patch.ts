@@ -798,6 +798,14 @@ export const applyPatchTool = defineTool<{ patch: string }, ToolServices>({
       const summary = await simulate(ops, ws);
       if (ctx.signal.aborted) return textResult('已取消，没有修改任何文件。', true);
       await commit(ws, ctx.fs);
+      // 补丁写入的文件视为"已读到最新"，之后可以直接用 edit_file 继续改；删除的文件移出记录
+      for (const st of ws.files.values()) {
+        if (st.current === null) ctx.readState.delete(st.abs);
+        else {
+          const info = await ctx.fs.stat(st.abs).catch(() => null);
+          if (info) ctx.readState.set(st.abs, { mtimeMs: info.mtimeMs, size: info.size, partial: false });
+        }
+      }
       const files = new Set(collectPaths(ops)).size;
       return textResult(`补丁已应用（${files} 个文件）：\n${summary.map(summaryLine).join('\n')}`);
     } catch (e) {

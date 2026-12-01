@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PathViolationError, type DirEntry, type FileStat, type GuardedFs } from '@huaye/shared';
-import type { ToolContext, ToolDescribeContext } from '@huaye/agent-core';
+import { FileReadState, type ToolContext, type ToolDescribeContext } from '@huaye/agent-core';
 import type { ToolServices } from './services';
 import { applyChunks, applyPatchTool, parsePatch, PatchError, seekSequence } from './apply-patch';
 
@@ -88,6 +88,7 @@ function makeCtx(fs: GuardedFs): ToolContext<ToolServices> {
     exec: null,
     signal: new AbortController().signal,
     progress: () => {},
+    readState: new FileReadState(),
     services: {
       assets: { save: () => Promise.reject(new Error('unused')), read: () => Promise.resolve(null) },
     },
