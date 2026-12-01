@@ -8,7 +8,7 @@ HuaYe Agent：Electron 桌面端 AI Agent 工作台（多模型对话 / 编程 /
 1. [docs/PROGRESS.md](docs/PROGRESS.md) 最近 3 条 —— 上次做到哪
 2. [docs/ROADMAP.md](docs/ROADMAP.md) —— 任务看板，状态唯一来源
 3. 当前任务卡 `docs/tasks/<ID>.md`（没有就按模板新建）
-4. 需要时：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、[docs/PRD.md](docs/PRD.md)、[docs/DESIGN.md](docs/DESIGN.md)（UI 任务必读）、[docs/adr/](docs/adr/)
+4. 需要时：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、[docs/PRD.md](docs/PRD.md)、[docs/DESIGN.md](docs/DESIGN.md)（UI 任务必读）、[docs/RELEASE.md](docs/RELEASE.md)（打包发布）、[docs/adr/](docs/adr/)
 
 流程细节见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)，以下是必须遵守的摘要。
 
