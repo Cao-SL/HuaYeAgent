@@ -34,7 +34,9 @@ export class TerminalService {
     try {
       const req = createRequire(__filename);
       this.pty = req('node-pty') as NodePtyModule;
-    } catch {
+    } catch (e) {
+      // 打包后 node-pty 缺失或 ABI 不匹配只会静默退化，留一行日志便于排查
+      console.warn('[terminal] node-pty 加载失败，使用管道模式：', e instanceof Error ? e.message : e);
       this.pty = null;
     }
     return this.pty;

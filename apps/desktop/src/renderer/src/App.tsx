@@ -7,6 +7,7 @@ import { Sidebar } from './features/sidebar/Sidebar';
 import { ChatView } from './features/chat/ChatView';
 import { RightPanel } from './features/panel/RightPanel';
 import { SettingsDialog } from './features/settings/SettingsDialog';
+import { useUpdateReadyNotice } from './features/settings/use-update-status';
 import { Onboarding } from './features/onboarding/Onboarding';
 import { CommandMenu } from './features/command/CommandMenu';
 import { ShortcutsDialog } from './features/command/ShortcutsDialog';
@@ -50,6 +51,7 @@ export function App(): ReactElement | null {
   useThemeSync();
   useEventBridge();
   useGlobalShortcuts();
+  useUpdateReadyNotice();
 
   if (!ready) return null;
 

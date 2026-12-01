@@ -1,11 +1,14 @@
-import { FolderOpen } from 'lucide-react';
-import { useEffect, useState, type ReactElement } from 'react';
+import { CircleCheck, FolderOpen, RefreshCw, RotateCw } from 'lucide-react';
+import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import type { UsageSummary } from '@huaye/shared';
-import { Badge, Button, Kbd, Spinner, toast } from '@huaye/ui';
+import { Badge, Button, Kbd, Progress, Spinner, toast } from '@huaye/ui';
+import type { UpdateStatus } from '../../../../shared/api';
 import { api, isMac } from '../../lib/api';
+import { formatTime } from '../../lib/format';
 import { formatTokens } from './constants';
 import { errorMessage, SettingsGroup, SettingsPage, SettingsRow } from './parts';
 import { AppMark } from './AppMark';
+import { installUpdate, useUpdateStatus } from './use-update-status';
 
 type SystemInfo = Awaited<ReturnType<typeof api.system.info>>;
 
@@ -63,6 +66,8 @@ export function AboutPane(): ReactElement {
           </div>
         </div>
       </div>
+
+      <UpdateGroup />
 
       <SettingsGroup title="运行环境">
         <SettingsRow label="数据目录" description={info?.dataDir ?? '读取中…'}>
@@ -137,6 +142,103 @@ export function AboutPane(): ReactElement {
       </SettingsGroup>
     </SettingsPage>
   );
+}
+
+const AUTO_HINT = '启动时与每 6 小时自动检查，新版本在后台下载';
+
+/** 每个状态对应的标题、说明与右侧操作；只有 ready 时出现主按钮，避免误触重启。 */
+function UpdateGroup(): ReactElement {
+  const status = useUpdateStatus();
+  const [checking, setChecking] = useState(false);
+
+  const check = async () => {
+    setChecking(true);
+    try {
+      await api.updates.check();
+    } catch (e) {
+      toast.error('检查更新失败', { description: errorMessage(e) });
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const checkButton = (label: string, disabled = false) => (
+    <Button
+      size="sm"
+      icon={<RefreshCw />}
+      loading={checking || status?.state === 'checking'}
+      disabled={disabled}
+      onClick={() => void check()}
+    >
+      {label}
+    </Button>
+  );
+
+  const view = describe(status);
+  let control: ReactNode;
+  switch (status?.state) {
+    case undefined:
+    case 'disabled':
+      control = checkButton('检查更新', true);
+      break;
+    case 'downloading':
+      control = <span className="text-xs text-secondary tabular-nums">{status.percent}%</span>;
+      break;
+    case 'ready':
+      control = (
+        <Button size="sm" variant="primary" icon={<RotateCw />} onClick={() => void installUpdate()}>
+          重启并更新
+        </Button>
+      );
+      break;
+    case 'error':
+      control = checkButton('重试');
+      break;
+    default:
+      control = checkButton('检查更新');
+  }
+
+  return (
+    <SettingsGroup title="软件更新">
+      <SettingsRow label={view.label} description={view.description}>
+        {control}
+      </SettingsRow>
+      {status?.state === 'downloading' ? (
+        <div className="px-3.5 pb-3">
+          <Progress value={status.percent} label="更新下载进度" />
+        </div>
+      ) : null}
+    </SettingsGroup>
+  );
+}
+
+function describe(s: UpdateStatus | null): { label: ReactNode; description: ReactNode } {
+  switch (s?.state) {
+    case undefined:
+      return { label: '软件更新', description: '读取中…' };
+    case 'disabled':
+      return { label: s.reason, description: '安装版会在启动时与每 6 小时自动检查' };
+    case 'idle':
+      return { label: '自动检查已开启', description: AUTO_HINT };
+    case 'checking':
+      return { label: '正在检查更新…', description: AUTO_HINT };
+    case 'latest':
+      return {
+        label: (
+          <span className="inline-flex items-center gap-1.5">
+            <CircleCheck className="size-4 text-success" strokeWidth={1.75} />
+            已是最新版本
+          </span>
+        ),
+        description: `上次检查：${formatTime(s.checkedAt)}`,
+      };
+    case 'downloading':
+      return { label: `正在下载新版本 ${s.version}`.trim(), description: '下载完成后会提示你重启，不会打断当前工作' };
+    case 'ready':
+      return { label: `新版本 ${s.version} 已就绪`, description: '重启应用即可完成更新' };
+    case 'error':
+      return { label: '检查更新失败', description: <span className="break-words text-danger">{s.message}</span> };
+  }
 }
 
 function platformName(p: string): string {

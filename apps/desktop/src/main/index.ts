@@ -16,6 +16,7 @@ import { McpService } from './mcp-service';
 import { MediaService } from './media-service';
 import { ProviderService } from './provider-service';
 import { TerminalService } from './terminal-service';
+import { UpdateService } from './updater';
 import { WebService } from './web-service';
 import { createMainWindow } from './window';
 
@@ -93,6 +94,12 @@ async function bootstrap(): Promise<void> {
     (id, data) => send('terminal:data', { id, data }),
     (id, code) => send('terminal:exit', { id, code }),
   );
+  const updates = new UpdateService({
+    enabled: app.isPackaged,
+    load: async () => (await import('electron-updater')).autoUpdater,
+    emit: (s) => send('updates:status', s),
+    feedUrl: process.env.HUAYE_UPDATE_URL || undefined,
+  });
   const agent = new AgentService({
     store,
     providers,
@@ -182,6 +189,7 @@ async function bootstrap(): Promise<void> {
     mcp,
     terminal,
     skills,
+    updates,
     dataDir,
     getWindow: () => win,
     systemInfo: () => ({
@@ -270,6 +278,7 @@ async function bootstrap(): Promise<void> {
   open();
   syncWatchers();
   void mcp.startAll();
+  updates.start();
 
   app.on('second-instance', () => {
     if (!win) return open();
@@ -280,6 +289,7 @@ async function bootstrap(): Promise<void> {
     if (!BrowserWindow.getAllWindows().length) open();
   });
   app.on('before-quit', () => {
+    updates.stop();
     agent.stopAll();
     terminal.killAll();
     void mcp.stopAll();

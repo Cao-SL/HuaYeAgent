@@ -102,6 +102,16 @@ export interface RunState {
   runId: string;
 }
 
+/** 自动更新状态机：后台下载完成后停在 ready，等用户点「重启并更新」 */
+export type UpdateStatus =
+  | { state: 'disabled'; reason: string }
+  | { state: 'idle' }
+  | { state: 'checking' }
+  | { state: 'latest'; checkedAt: number }
+  | { state: 'downloading'; version: string; percent: number }
+  | { state: 'ready'; version: string }
+  | { state: 'error'; message: string };
+
 export interface HuayeApi {
   system: {
     info(): Promise<{ platform: string; version: string; dataDir: string; dockerAvailable: boolean; shell: string }>;
@@ -231,6 +241,13 @@ export interface HuayeApi {
     /** 在系统文件管理器中打开用户技能目录（不存在则创建） */
     openDir(): Promise<void>;
   };
+  updates: {
+    /** 立即检查（有新版本会在后台下载），返回检查后的状态 */
+    check(): Promise<UpdateStatus>;
+    status(): Promise<UpdateStatus>;
+    /** 仅在 ready 时生效：退出并安装 */
+    install(): Promise<void>;
+  };
 }
 
 export interface SkillSummary {
@@ -250,6 +267,7 @@ export interface HuayeEvents {
   'window:state': WindowState;
   'mcp:status': McpStatus[];
   'app:command': { command: string };
+  'updates:status': UpdateStatus;
 }
 
 export type EventName = keyof HuayeEvents;
@@ -280,4 +298,5 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   media: ['options'],
   mcp: ['list', 'upsert', 'delete', 'status', 'reconnect'],
   skills: ['list', 'openDir'],
+  updates: ['check', 'status', 'install'],
 };

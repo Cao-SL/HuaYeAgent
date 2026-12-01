@@ -17,6 +17,7 @@ import type { SkillsService } from './skills-service';
 import type { MediaService } from './media-service';
 import type { ProviderService } from './provider-service';
 import type { TerminalService } from './terminal-service';
+import type { UpdateService } from './updater';
 import { setTitleBarTheme } from './window';
 
 export interface IpcDeps {
@@ -29,6 +30,7 @@ export interface IpcDeps {
   mcp: McpService;
   terminal: TerminalService;
   skills: SkillsService;
+  updates: UpdateService;
   dataDir: string;
   getWindow(): BrowserWindow | null;
   systemInfo(): { platform: string; version: string; dataDir: string; dockerAvailable: boolean; shell: string };
@@ -255,6 +257,11 @@ const SCHEMAS: Schemas = {
   skills: {
     list: z.union([z.tuple([]), z.tuple([id.optional()])]) as unknown as z.ZodType<unknown[]>,
     openDir: none,
+  },
+  updates: {
+    check: none,
+    status: none,
+    install: none,
   },
 };
 
@@ -558,6 +565,11 @@ export function registerIpc(d: IpcDeps): void {
         mkdirSync(d.skills.userDir(), { recursive: true });
         await shell.openPath(d.skills.userDir());
       },
+    },
+    updates: {
+      check: () => d.updates.check(),
+      status: async () => d.updates.getStatus(),
+      install: () => d.updates.install(),
     },
   };
 
