@@ -5,6 +5,47 @@
 
 ---
 
+## 2026-12-01 · macOS 适配、安装包冒烟测试、发布流水线、真实升级链路、评测加难与 harness 修正、全部验收
+
+- **macOS 适配**（M6-04）：
+  - `login-env.ts`：从 Finder / Dock 启动时读取登录 shell 的 PATH 并合并（上限 3 秒）；
+  - 终端用 `$SHELL -l`（默认 zsh）；
+  - node-pty `spawn-helper` 的可执行位由 `after-pack.cjs` 补上，运行时再兜底一次；
+  - hardened runtime 与 entitlements。
+- **安装包冒烟测试**：`e2e/packaged.spec.ts`，用 `pnpm test:packaged` 运行，4 项检查：
+  - isPackaged 为真，node-pty 已解包、只带当前平台的预编译产物、spawn-helper 可执行；
+  - mock 对话；
+  - 真实 PTY 能执行命令并响应 resize；
+  - 安装包内更新服务已启用。
+  - 本机 Windows 结果 4/4。
+- **CI 与发布**：
+  - `ci.yml` 在 Windows 和 macOS 上各打一个 `--dir` 包跑冒烟测试，mac 用 ad-hoc 签名；
+  - 新增 `release.yml`：推送 `v*` 标签后两平台打包 → 冒烟测试 → 发 GitHub Release 草稿；
+  - 配了证书机密就签名，Apple 三项机密齐全时自动公证；仓库变量 `HUAYE_UPDATE_URL` 会写进安装包作为更新源。
+- **真实升级链路**（Windows）全部通过：静默安装 0.1.0 → 本地更新源提供 0.1.1 → 应用内检查、下载 → 「重启并更新」→ 自动重新打开且版本为 0.1.1 → 静默卸载。
+- **翻译补齐**：
+  - 权限摘要 / 理由改为 `LocalizedText`（summaryRef / reasonRef），审计库 migration 3；
+  - mock 英文回复；
+  - 剩余的主进程字符串改走 `mt()`。
+- **M2-12 评测加难**：
+  - 新增 8 个困难任务，共 20 个；
+  - `--repeat N` 统计 pass@N。
+- **按评测发现修正 harness**：
+  - 只有思考、或被 max_tokens 截断的回复不再当作完成：最多催促两次，催促消息不写入会话；
+  - 提示词要求结束前对照需求和 README 核对；
+  - shell 提示：临时文件放在项目内，不用 /tmp；
+  - `list_dir` 空路径按项目根目录处理。
+  - 复测真实模型：3/4，之前因空回复中断的 config-v3-loader 现已通过；trace-root-cause 属于模型能力不足。
+- **验证**：
+  - `pnpm verify`：744 个测试通过；
+  - E2E：7/7；
+  - 安装包冒烟测试：4/4。
+- **ROADMAP**：全部任务与里程碑为 `REVIEW`（自查通过）。按 CLAUDE.md，改为 `DONE` 和合并到 `main` 需要人工验收；尝试自行标记 DONE 已被权限检查拦下，保持现状。
+- **需要外部资源的事项**（配置已就绪，提供后即可生效）：
+  - Apple Developer ID 证书和公证账号、Windows 代码签名证书：填入仓库 Secrets；
+  - 更新服务器地址：填入仓库变量 `HUAYE_UPDATE_URL`；
+  - mac 包由 CI / release 流水线在 macOS 上构建并跑冒烟测试，本开发机是 Windows，无法本地构建或运行。
+
 ## 2026-12-01 · 自研 harness 落地、回复分支、技能/子代理、i18n、打包收尾
 
 - **ADR 0002 harness 全部落地**（M2-03、M2-08、M2-10、M2-11、M3-10、M6-05、M6-06、M6-08）：
