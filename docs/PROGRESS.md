@@ -13,7 +13,7 @@
   - `artifactName` 改为 `HuaYe-Agent-…`；
   - 新增 `scripts/check-update-manifest.mjs`，release 工作流打包后执行；
   - 本地打包验证文件名与 `latest.yml` 一致，冒烟测试通过。
-- 状态：REVIEW（分支 `feat/m6-10-artifact-names`）。
+- 状态：DONE（已合并到 main）。
 - 下一步 / 遗留：
   - 人工发布 v0.1.0 草稿；
   - 下次发版时确认 macOS 产物名（`-x64.dmg` / `-x64-mac.zip`）；

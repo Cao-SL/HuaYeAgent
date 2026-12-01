@@ -117,7 +117,7 @@
 | M6-07 | 会话导出 | F2.10 | M1-07 | S | DONE |
 | M6-08 | 工具与指南按需加载：deferred 工具 + `tool_search`；PPT/媒体指南移出常驻 system（与 M6-05 一起设计） | ADR0002 | M2-10, M6-05 | M | DONE |
 | M6-09 | 模型能力手动覆盖（识图/思考）+ 思考强度分档（关/低/中/高） | F1.4 F1.6 F2.7 | M1-05, M1-06, M1-11 | M | DONE |
-| M6-10 | 安装包文件名去空格，修复 GitHub Releases 自动更新（latest.yml 与上传文件名不一致） | F6.3 | M6-04 | S | REVIEW |
+| M6-10 | 安装包文件名去空格，修复 GitHub Releases 自动更新（latest.yml 与上传文件名不一致） | F6.3 | M6-04 | S | DONE |
 
 ## 关键路径
 
