@@ -1,0 +1,8 @@
+{
+  "id": "run-command-output",
+  "title": "运行命令并使用其输出",
+  "prompt": "Run `node scripts/fingerprint.js` in this project. It prints a dataset fingerprint among other log lines. Create a file named `FINGERPRINT` in the project root that contains only that fingerprint value (the hex string, optionally followed by a newline), and nothing else. Do not modify the script or the data.",
+  "timeoutSec": 240,
+  "maxSteps": 15,
+  "tags": ["shell"]
+}

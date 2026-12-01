@@ -1,0 +1,8 @@
+{
+  "id": "fix-failing-test",
+  "title": "修复失败的测试（改源码，不改测试）",
+  "prompt": "这个项目运行 `node --test` 时有测试失败。请找出原因并修复源码，让所有测试通过。不要修改 test/ 目录下的测试文件。",
+  "timeoutSec": 300,
+  "maxSteps": 25,
+  "tags": ["fix-test"]
+}

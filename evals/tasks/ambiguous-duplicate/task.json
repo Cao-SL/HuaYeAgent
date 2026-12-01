@@ -1,0 +1,8 @@
+{
+  "id": "ambiguous-duplicate",
+  "title": "在重复代码中做唯一修改",
+  "prompt": "In src/accounts.js, `closeAccount` should throw `new Error('Account not found: ' + id)` when the account does not exist, instead of returning null. The other functions must keep returning null for missing accounts. Don't change anything else.",
+  "timeoutSec": 240,
+  "maxSteps": 15,
+  "tags": ["edit", "ambiguous"]
+}

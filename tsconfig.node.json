@@ -23,7 +23,9 @@
     "vitest.config.ts",
     "e2e",
     "apps/desktop/src/preload",
-    "apps/desktop/src/shared"
+    "apps/desktop/src/shared",
+    "evals/run.ts",
+    "evals/src"
   ],
   "exclude": [
     "packages/pptx/src/react"

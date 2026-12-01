@@ -18,6 +18,7 @@
     "test:watch": "vitest",
     "test:e2e": "pnpm -F @huaye/desktop build && playwright test",
     "test:live": "vitest run --config vitest.live.config.ts",
+    "eval": "vite-node evals/run.ts --",
     "verify": "pnpm typecheck && pnpm lint && pnpm test",
     "prepare": "husky"
   },

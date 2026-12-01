@@ -1,0 +1,8 @@
+{
+  "id": "crlf-edit",
+  "title": "编辑 CRLF 换行的文件",
+  "prompt": "在 src/config.js 中：把 server.port 从 3000 改成 8080；在 server 对象里 port 之后新增 `requestTimeoutMs: 30000`；把 logging.level 改为 'warn'。其他内容保持不变。注意这个文件使用 Windows（CRLF）换行，修改后不要破坏换行风格。",
+  "timeoutSec": 240,
+  "maxSteps": 20,
+  "tags": ["edit", "line-endings"]
+}

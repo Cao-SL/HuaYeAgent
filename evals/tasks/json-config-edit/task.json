@@ -1,0 +1,8 @@
+{
+  "id": "json-config-edit",
+  "title": "修改 JSON 配置",
+  "prompt": "请修改 config/app.json：1) 主服务（server）端口改为 8443，admin 的端口不变；2) 开启 darkMode；3) 在 i18n.locales 末尾加上 \"pt-BR\"；4) 开启 PDF 导出；5) cors.origins 增加 \"https://staging.atlas.example.com\"。保持现有的 2 空格缩进和键顺序，其他内容不要改。",
+  "timeoutSec": 240,
+  "maxSteps": 20,
+  "tags": ["edit", "json"]
+}
