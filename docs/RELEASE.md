@@ -80,6 +80,13 @@ CI 的 `verify` 任务在 Windows 和 macOS 上各打一个 `--dir` 包并运行
 
 未签名包的功能与签名包完全相同，区别只在首次打开时的系统提示，以及 mac 上不能公证。
 
+**更省事的办法：直接用 CI 的测试包。** 每次推送到 `main`，CI 在安装包冒烟测试通过后会保留两个免安装的测试包（保留 14 天）：
+
+- `huaye-agent-test-build-macos`：解压两次得到 `HuaYe Agent.app`（Apple Silicon），拖进「应用程序」后按上面的 macOS 步骤打开；
+- `huaye-agent-test-build-windows`：解压后直接运行 `HuaYe Agent.exe`。
+
+在 Actions → CI → 最近一次 main 上的运行页面底部下载。测试包没有配置更新源，检查更新会提示失败，不影响使用。
+
 ## 自动更新
 
 - **工作方式**：由 `UpdateService`（electron-updater，generic 源）负责，只在安装包中启用。

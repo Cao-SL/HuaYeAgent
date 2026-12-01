@@ -33,6 +33,25 @@ jobs:
           pnpm -F @huaye/desktop exec electron-vite build
           pnpm -F @huaye/desktop exec electron-builder --config electron-builder.yml --dir --publish never -c.mac.identity=-
       - run: pnpm test:packaged
+      # main 上通过冒烟测试的包留作内测下载（不是 Release，不发布）：没有 Mac 的人也能拿到能跑的 Mac 版。
+      # .app 里有框架符号链接，upload-artifact 直接打包会丢失，所以先用 ditto 压成 zip
+      - name: Zip test build (macOS)
+        if: runner.os == 'macOS' && github.event_name == 'push'
+        run: |
+          app=$(ls -d apps/desktop/release/*/mac*/"HuaYe Agent.app" | head -1)
+          ditto -c -k --sequesterRsrc --keepParent "$app" "HuaYe-Agent-mac-$(uname -m).zip"
+      - if: runner.os == 'macOS' && github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: huaye-agent-test-build-macos
+          path: HuaYe-Agent-mac-*.zip
+          retention-days: 14
+      - if: runner.os == 'Windows' && github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: huaye-agent-test-build-windows
+          path: apps/desktop/release/*/win-unpacked/
+          retention-days: 14
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
