@@ -64,7 +64,21 @@ CI 的 `verify` 任务在 Windows 和 macOS 上各打一个 `--dir` 包并运行
 | `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID` | 三项齐全时，electron-builder 签名后自动公证并装订票据 |
 | `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` | Windows 代码签名证书。缺少时首次运行会出现 SmartScreen 提示 |
 
-未签名的 mac 内测包需要右键点击「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/HuaYe Agent.app"`。
+### 没有证书时如何测试
+
+不需要任何证书就能拿到可用的安装包：
+
+1. 把仓库推到 GitHub，打开 Actions → Release → Run workflow。
+2. 等 macOS 和 Windows 两个任务跑完（verify、打包、安装包冒烟测试都会执行）。
+3. 在本次运行页面底部下载产物 `huaye-agent-macOS`（dmg / zip）和 `huaye-agent-Windows`（exe）。
+4. 安装后首次打开：
+   - **macOS**（ad-hoc 签名，未公证）：
+     - 在「应用程序」里右键点击 HuaYe Agent →「打开」→ 再点「打开」；
+     - 如果提示「已损坏」，执行 `xattr -dr com.apple.quarantine "/Applications/HuaYe Agent.app"`；
+     - macOS 15 起右键打开不再有效，需到「系统设置 → 隐私与安全性」底部点「仍要打开」。
+   - **Windows**（未签名）：SmartScreen 提示时点「更多信息 → 仍要运行」。
+
+未签名包的功能与签名包完全相同，区别只在首次打开时的系统提示，以及 mac 上不能公证。
 
 ## 自动更新
 
@@ -75,8 +89,10 @@ CI 的 `verify` 任务在 Windows 和 macOS 上各打一个 `--dir` 包并运行
   - 静默安装 0.1.0 → 本地更新源提供真实构建的 0.1.1 → 应用内检查、下载并显示「新版本 0.1.1 已就绪」；
   - 点「重启并更新」→ 静默安装 → 应用自动重新打开，版本变为 0.1.1。
   - 下载时会使用 blockmap 做差分下载。
-- **更新源地址**：
-  - `electron-builder.yml` 中的 `publish.url` 是占位地址（`.invalid` 域名，永远解析不到），检查更新会显示「无法连接更新服务器」，不影响使用。
-  - 发布时在仓库 Variables 中设置 `HUAYE_UPDATE_URL`（如 `https://updates.example.com`），`release.yml` 会以 `-c.publish.url=$HUAYE_UPDATE_URL/${os}/${arch}` 写进安装包。
-  - 把 Release 中的 `latest*.yml`、安装包和 `.blockmap` 上传到该地址的对应目录即可。
+- **更新源地址**（`release.yml` 打包时决定）：
+  - **默认：GitHub Releases，不需要服务器。** 未设置 `HUAYE_UPDATE_URL` 时，`scripts/use-github-updates.mjs` 把更新源改为本仓库的 Releases，安装包会读取其中的 `latest*.yml`。
+    - 条件一：仓库是**公开**的。私有仓库需要令牌，不应打进安装包。
+    - 条件二：Release 已从草稿**正式发布**，草稿对更新程序不可见。
+  - **自建服务器**：在仓库 Variables 中设置 `HUAYE_UPDATE_URL`（如 `https://updates.example.com`），`release.yml` 会以 `-c.publish.url=$HUAYE_UPDATE_URL/${os}/${arch}` 写进安装包。把 Release 中的 `latest*.yml`、安装包和 `.blockmap` 上传到对应目录即可。
+  - **本地打包**（`pnpm dist`）用 `electron-builder.yml` 中的占位地址（`.invalid` 域名，永远解析不到），检查更新会显示「无法连接更新服务器」，不影响使用。
 - **联调**：设置环境变量 `HUAYE_UPDATE_URL=http://127.0.0.1:<port>/`，用任意静态文件服务器托管上述文件。

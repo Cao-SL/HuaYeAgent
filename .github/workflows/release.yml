@@ -46,8 +46,10 @@ jobs:
             unset CSC_LINK CSC_KEY_PASSWORD
             args="$args -c.mac.identity=-"
           fi
-          if [ -n "$UPDATE_URL" ]; then args="$args -c.publish.url=$UPDATE_URL/\${os}/\${arch}"; fi
-          cd apps/desktop && pnpm exec electron-builder $args
+          cd apps/desktop
+          if [ -n "$UPDATE_URL" ]; then args="$args -c.publish.url=$UPDATE_URL/\${os}/\${arch}";
+          else node scripts/use-github-updates.mjs "$GITHUB_REPOSITORY"; fi
+          pnpm exec electron-builder $args
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
@@ -60,11 +62,25 @@ jobs:
         run: |
           [ -z "$WIN_CSC_LINK" ] && unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
           args="--config electron-builder.yml --win --publish never"
-          if [ -n "$UPDATE_URL" ]; then args="$args -c.publish.url=$UPDATE_URL/\${os}/\${arch}"; fi
-          cd apps/desktop && pnpm exec electron-builder $args
+          cd apps/desktop
+          # 没有自建更新服务器时改用本仓库的 GitHub Releases 作为更新源
+          if [ -n "$UPDATE_URL" ]; then args="$args -c.publish.url=$UPDATE_URL/\${os}/\${arch}";
+          else node scripts/use-github-updates.mjs "$GITHUB_REPOSITORY"; fi
+          pnpm exec electron-builder $args
 
       # 正式包也跑一遍安装包冒烟测试（--mac/--win 同时产出了 *-unpacked / .app 目录）
       - run: pnpm test:packaged
+
+      # 手动运行（Actions 页面 → Release → Run workflow）不发 Release，只把安装包作为产物供下载试用
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        with:
+          name: huaye-agent-${{ runner.os }}
+          path: |
+            apps/desktop/release/*/*.dmg
+            apps/desktop/release/*/*.zip
+            apps/desktop/release/*/*.exe
+          retention-days: 14
 
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
