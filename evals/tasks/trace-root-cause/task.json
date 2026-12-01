@@ -1,0 +1,8 @@
+{
+  "id": "trace-root-cause",
+  "title": "堆栈指向渲染层，根因分散在多个模块",
+  "prompt": "财务同事运行 `node src/cli.js data/march.csv` 时崩溃了：\n\n```\nTypeError: Cannot read properties of undefined (reading 'toFixed')\n    at renderLine (src/render.js:7:107)\n    at renderInvoice (src/render.js:13:39)\n    at src/cli.js:15:15\n```\n\n2 月的文件一直是好的。请找到根因并修复，让 3 月报表的每一行、按地区汇总和总额都正确。数据格式约定见 docs/FORMAT.md，以后的导出文件也要能正确处理，不要只针对这一个文件打补丁。",
+  "timeoutSec": 600,
+  "maxSteps": 40,
+  "tags": ["hard", "debug", "multi-file"]
+}

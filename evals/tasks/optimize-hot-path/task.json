@@ -1,0 +1,8 @@
+{
+  "id": "optimize-hot-path",
+  "title": "性能优化：多处 O(n²)，输出必须逐字节不变",
+  "prompt": "生产上每天的事件量已经到了 20 万条左右（可以用 `node scripts/gen-data.js 200000 > data/big.json` 生成同等规模的数据），`node src/cli.js data/big.json` 要跑好几分钟。请优化性能，目标是 20 万条在几秒内出结果。报表输出必须与现在逐字节一致，各个导出函数的返回值也必须与现在完全相同（包括顺序和并列时的先后）。",
+  "timeoutSec": 900,
+  "maxSteps": 40,
+  "tags": ["hard", "performance"]
+}

@@ -1,0 +1,10 @@
+{
+  "name": "invoice-report",
+  "version": "1.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "report": "node src/cli.js",
+    "test": "node --test"
+  }
+}

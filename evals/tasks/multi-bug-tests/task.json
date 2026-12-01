@@ -1,0 +1,8 @@
+{
+  "id": "multi-bug-tests",
+  "title": "跑测试 → 读失败 → 迭代修复多处相互遮蔽的 bug",
+  "prompt": "这个小库的测试全挂了。请修复源码让 `node --test` 全部通过，行为以 README.md 为准。不要修改 test/ 目录下的测试文件。",
+  "timeoutSec": 600,
+  "maxSteps": 40,
+  "tags": ["hard", "fix-test", "iterate"]
+}

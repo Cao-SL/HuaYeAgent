@@ -1,0 +1,8 @@
+{
+  "id": "migrate-http-client",
+  "title": "跨 10 个文件迁移到新 API（含注释、字符串、同名方法等干扰项）",
+  "prompt": "`src/lib/legacy-http.js` 里的 `fetchJson` 已经废弃。请把项目中所有对它的使用迁移到 `src/lib/http.js` 的 `request()`，迁移规则见 docs/MIGRATION.md；全部迁移完后删除 legacy-http.js。要求迁移后每个函数的对外行为（返回值、错误处理）保持不变，测试通过。注释、日志文案、埋点事件名等字符串里出现的 `fetchJson` 字样不要改，名字相近但无关的 API 也保持原样。",
+  "timeoutSec": 900,
+  "maxSteps": 60,
+  "tags": ["hard", "refactor", "migration", "multi-file"]
+}

@@ -1,0 +1,8 @@
+{
+  "id": "config-v3-loader",
+  "title": "长文档 + 代码：实现第 3 版配置格式（含勘误）",
+  "prompt": "请让配置加载器支持第 3 版配置文件格式，完整规格见 docs/config-format.md。已有的 v1、v2 文件加载结果必须保持不变。请补充相应的测试。",
+  "timeoutSec": 900,
+  "maxSteps": 45,
+  "tags": ["hard", "feature", "long-context", "spec"]
+}
