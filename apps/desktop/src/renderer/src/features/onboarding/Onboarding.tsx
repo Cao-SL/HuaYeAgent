@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, CircleCheck, Code2, Eye, EyeOff, Image as ImageIcon, MessageSquare, Presentation } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import type { ModelRecord, Protocol, ProviderRecord } from '@huaye/shared';
+import type { Protocol, ProviderRecord } from '@huaye/shared';
+import type { CatalogModel } from '../../../../shared/api';
 import { Badge, Button, cn, IconButton, Input, SegmentedControl, Select } from '@huaye/ui';
 import { api } from '../../lib/api';
 import { useApp } from '../../stores/app';
@@ -12,7 +13,8 @@ import { LANGUAGES, useT, type MessageKey } from '../../i18n';
 type Step = 'welcome' | 'key' | 'done';
 const STEPS: Step[] = ['welcome', 'key', 'done'];
 
-type Connected = { provider: ProviderRecord; models: ModelRecord[] };
+/** models 是远端清单（尚未添加）；recommended 为预选项 */
+type Connected = { provider: ProviderRecord; models: CatalogModel[]; recommended?: string };
 
 /**
  * 首次启动向导（DESIGN 4.1，≤ 3 步）：欢迎 → 粘贴 API Key → 选默认模型。
@@ -26,8 +28,10 @@ export function Onboarding(): ReactElement {
   const t = useT();
 
   const finishConnect = async (provider: ProviderRecord) => {
-    const models = (await api.providers.models(provider.id)).filter((m) => m.enabled);
-    setConnected({ provider, models });
+    // 刚测试过，主进程有清单缓存，这里不会再请求一次
+    const c = await api.providers.catalog(provider.id);
+    const models = c.ok ? c.models : [];
+    setConnected({ provider, models, recommended: c.ok ? (c.recommended ?? models[0]?.id) : undefined });
     setStep('done');
   };
 
@@ -248,7 +252,7 @@ function KeyStep({
       }
       setBusy('saving');
       const rec = await api.providers.upsert(input);
-      // 保存后再测一次：主进程借此把模型列表写入数据库
+      // 保存后再测一次：主进程借此缓存模型清单，下一步从中选默认模型
       const r2 = await api.providers.test(rec.id);
       if (!r2.ok) {
         setError(describeProviderError(r2.error));
@@ -363,7 +367,7 @@ function KeyStep({
 
 function DoneStep({ connected }: { connected: Connected }): ReactElement {
   const { provider, models } = connected;
-  const [model, setModel] = useState<string | undefined>(models[0]?.id);
+  const [model, setModel] = useState<string | undefined>(connected.recommended);
   const [finishing, setFinishing] = useState(false);
   const startRef = useRef<HTMLButtonElement>(null);
   const t = useT();
@@ -373,6 +377,8 @@ function DoneStep({ connected }: { connected: Connected }): ReactElement {
     setFinishing(true);
     const { updateSettings, refreshProviders } = useApp.getState();
     try {
+      // 只把选中的模型加进列表，不把整份清单塞进来；其余的以后在设置里按需添加
+      if (model && !models.some((m) => m.id === model && m.added)) await api.providers.addModels(provider.id, [model]);
       await updateSettings({ onboarded: true, defaultProviderId: provider.id, defaultModel: model });
       // 这一步之后 App 会卸载向导，进入新对话
       await refreshProviders();

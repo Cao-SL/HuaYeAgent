@@ -95,11 +95,11 @@ export function parseModelKey(key: string): { providerId: string; modelId: strin
   return { providerId: key.slice(0, i), modelId: key.slice(i + SEP.length) };
 }
 
-/** 已启用服务中已启用的模型，作为下拉选项 */
+/** 已启用服务中已添加的模型，作为下拉选项 */
 export function chatModelOptions(providers: ProviderRecord[], models: ModelRecord[]): SelectOption[] {
   const enabled = new Map(providers.filter((p) => p.enabled).map((p) => [p.id, p]));
   return models
-    .filter((m) => m.enabled && enabled.has(m.providerId))
+    .filter((m) => enabled.has(m.providerId))
     .map((m) => {
       const p = enabled.get(m.providerId);
       return { value: modelKey(m.providerId, m.id), label: m.displayName || m.id, description: p ? providerDisplayName(p) : undefined };

@@ -186,7 +186,9 @@ async function bootstrap(): Promise<void> {
   if (process.env.HUAYE_MOCK === '1' && !store.listProviders().some((p) => p.protocol === 'mock')) {
     // 默认名存中文即可：渲染进程的 providerDisplayName 认得各语言的默认名，会按当前语言显示
     const p = store.upsertProvider({ name: '演示模型', protocol: 'mock', apiKey: '', enabled: true });
-    await providers.test(p.id);
+    // 演示服务只有两个模型，全部加上，省得 E2E 和演示再走一遍添加流程
+    const catalog = await providers.catalog(p.id);
+    if (catalog.ok) providers.addModels(p.id, catalog.models.map((m) => m.id));
     const first = store.listModels(p.id)[0];
     store.updateSettings({ defaultProviderId: p.id, defaultModel: first?.id, onboarded: true });
   }

@@ -51,6 +51,7 @@ import { Skeleton } from '../components/skeleton';
 import { Spinner } from '../components/spinner';
 import { Progress, ProgressRing } from '../components/progress';
 import { Switch } from '../components/switch';
+import { Checkbox } from '../components/checkbox';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/tabs';
 import { Textarea } from '../components/textarea';
 import { Toaster, toast, toastUndo } from '../components/toast';
@@ -274,6 +275,29 @@ function StreamingDemo() {
       <div className="mx-auto w-full max-w-[760px]">
         <Markdown content={text} streaming={streaming} onLinkClick={(href) => toast(`打开外部链接：${href}`)} />
       </div>
+    </div>
+  );
+}
+
+function CheckboxDemo() {
+  const [items, setItems] = useState([true, false, true]);
+  const all = items.every(Boolean) ? true : items.some(Boolean) ? 'indeterminate' : false;
+  return (
+    <div className="flex flex-wrap items-center gap-4 text-sm text-secondary">
+      <label className="flex items-center gap-2">
+        <Checkbox aria-label="全选" checked={all} onCheckedChange={(v) => setItems(items.map(() => v))} />
+        全选
+      </label>
+      {items.map((on, i) => (
+        <label key={i} className="flex items-center gap-2">
+          <Checkbox aria-label={`选项 ${i + 1}`} checked={on} onCheckedChange={(v) => setItems(items.map((x, j) => (j === i ? v : x)))} />
+          选项 {i + 1}
+        </label>
+      ))}
+      <label className="flex items-center gap-2">
+        <Checkbox aria-label="已添加" checked disabled />
+        已添加（禁用）
+      </label>
     </div>
   );
 }
@@ -694,6 +718,7 @@ export function ComponentGallery() {
                   <Badge tone="danger">失败</Badge>
                 </div>
                 <ToggleChipDemo />
+                <CheckboxDemo />
                 <div className="flex items-center gap-4 text-secondary">
                   <Spinner size="xs" />
                   <Spinner size="sm" />

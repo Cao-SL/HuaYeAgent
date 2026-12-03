@@ -12,6 +12,7 @@ export { Input, fieldBase, type InputProps } from './components/input';
 export { Textarea, type TextareaProps } from './components/textarea';
 export { Select, type SelectProps, type SelectOption } from './components/select';
 export { Switch, type SwitchProps } from './components/switch';
+export { Checkbox, type CheckboxProps } from './components/checkbox';
 export { Tooltip, TooltipProvider, TooltipContent, type TooltipProps } from './components/tooltip';
 export {
   Dialog,

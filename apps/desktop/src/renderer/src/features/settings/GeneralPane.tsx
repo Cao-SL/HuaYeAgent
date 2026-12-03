@@ -32,7 +32,7 @@ export function GeneralPane(): ReactElement {
     const seen = new Set<string>();
     const opts: SelectOption[] = [{ value: FOLLOW, label: t('general.titleModel.follow') }];
     for (const m of models) {
-      if (!m.enabled || seen.has(m.id)) continue;
+      if (seen.has(m.id)) continue;
       seen.add(m.id);
       opts.push({ value: m.id, label: m.displayName || m.id });
     }

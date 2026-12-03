@@ -148,6 +148,18 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE conversations ADD COLUMN compaction TEXT;
   `,
+  // M6-13：模型改为按需添加，不再有启用开关。旧数据里停用的模型多半是「拉取时全量塞进来、用户懒得要」的，
+  // 没修正过能力、也没被会话 / 项目 / 默认设置引用的直接删掉；其余保留并视为可用。
+  // enabled 列保留不删，避免重建表；读取时不再使用。
+  `
+  DELETE FROM models
+  WHERE enabled = 0
+    AND capability_overrides IS NULL
+    AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.provider_id = models.provider_id AND c.model = models.id)
+    AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.provider_id = models.provider_id AND p.model = models.id)
+    AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key IN ('defaultModel', 'titleModel') AND s.value = json_quote(models.id));
+  UPDATE models SET enabled = 1;
+  `,
 ];
 
 export type Db = DatabaseSync;

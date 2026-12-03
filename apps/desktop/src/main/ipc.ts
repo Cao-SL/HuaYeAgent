@@ -165,7 +165,8 @@ const SCHEMAS: Schemas = {
     testDraft: t(providerInput),
     guessProtocol: t(z.string().max(10_000)),
     models: t(id.optional()),
-    setModelEnabled: t(id, z.string().min(1), z.boolean()),
+    catalog: t(id, z.boolean().optional()),
+    addModels: t(id, z.array(z.string().min(1).max(200)).min(1).max(500)),
     setModelCapabilities: t(id, z.string().min(1), z.object({ vision: z.boolean().optional(), thinking: z.boolean().optional() }).strict().nullable()),
     addModel: t(id, z.string().min(1).max(200)),
     deleteModel: t(id, z.string().min(1)),
@@ -364,20 +365,14 @@ export function registerIpc(d: IpcDeps): void {
       testDraft: (input) => d.providers.testDraft(input),
       guessProtocol: async (key) => d.providers.guessProtocol(key),
       models: async (pid) => store.listModels(pid),
-      // 只改 enabled 列：读出整条再 upsert 会把含手动修正的生效能力写回自动识别列
-      setModelEnabled: async (pid, mid, enabled) => store.setModelEnabled(pid, mid, enabled),
       setModelCapabilities: async (pid, mid, overrides) => {
         store.setModelCapabilityOverrides(pid, mid, overrides);
         return store.getModel(pid, mid) ?? null;
       },
+      catalog: (pid, refresh) => d.providers.catalog(pid, refresh),
+      addModels: async (pid, mids) => d.providers.addModels(pid, mids),
       addModel: async (pid, mid) => {
-        const existing = store.getModel(pid, mid);
-        if (existing) {
-          store.setModelEnabled(pid, mid, true);
-          return { ...existing, enabled: true };
-        }
-        const info = d.providers.modelInfo(pid, mid);
-        store.upsertModel({ ...info, id: mid, providerId: pid, enabled: true });
+        d.providers.addModels(pid, [mid]);
         return store.getModel(pid, mid)!;
       },
       deleteModel: async (pid, mid) => store.deleteModel(pid, mid),

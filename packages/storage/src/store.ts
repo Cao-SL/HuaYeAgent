@@ -15,6 +15,7 @@ import {
   type McpServerRecord,
   type ModelCapabilities,
   type ModelCapabilityOverrides,
+  type ModelInfo,
   type ModelRecord,
   type PermissionRule,
   type ProjectRecord,
@@ -242,7 +243,6 @@ export class Store {
       maxOutputTokens: num(r.max_output_tokens),
       capabilities: { ...detected, ...overrides },
       pricing: json(r.pricing, undefined),
-      enabled: num(r.enabled) === 1,
       sort: num(r.sort),
     };
     if (overrides && Object.keys(overrides).length) rec.capabilityOverrides = overrides;
@@ -263,19 +263,47 @@ export class Store {
     return r ? this.toModel(r) : undefined;
   }
 
-  /** 用拉取到的模型列表替换（保留已有的 enabled 状态与能力修正） */
-  replaceModels(providerId: string, models: Array<Omit<ModelRecord, 'enabled' | 'sort'> & { enabled?: boolean }>): void {
+  /**
+   * 用重新拉取到的清单更新已添加模型的元数据（名称、上下文、自动识别的能力）。
+   * 只 UPDATE：不新增清单里的新模型，也不删除清单里没有的（手动添加的模型常不在 /models 里）；能力修正存在单独的列，不受影响。
+   * 返回实际更新的行数。
+   */
+  refreshModelMetadata(providerId: string, fetched: readonly ModelInfo[]): number {
+    const stmt = this.db.prepare(
+      `UPDATE models SET display_name = ?, context_window = ?, max_output_tokens = ?, capabilities = ?, pricing = ?
+       WHERE provider_id = ? AND id = ?`,
+    );
+    let changed = 0;
     transaction(this.db, () => {
-      const prev = new Map(this.listModels(providerId).map((m) => [m.id, m]));
-      this.db.prepare('DELETE FROM models WHERE provider_id = ?').run(providerId);
+      for (const m of fetched) {
+        const r = stmt.run(
+          m.displayName,
+          m.contextWindow,
+          m.maxOutputTokens,
+          JSON.stringify(m.capabilities),
+          m.pricing ? JSON.stringify(m.pricing) : null,
+          providerId,
+          m.id,
+        );
+        changed += Number(r.changes);
+      }
+    });
+    return changed;
+  }
+
+  /** 批量添加模型，已存在的跳过（不覆盖其元数据和修正）。新模型排在末尾，保持添加顺序。返回新增的 ID。 */
+  addModels(providerId: string, models: readonly ModelInfo[]): string[] {
+    const added: string[] = [];
+    transaction(this.db, () => {
+      const max = this.db.prepare('SELECT MAX(sort) AS s FROM models WHERE provider_id = ?').get(providerId) as Row | undefined;
+      let sort = max?.s == null ? 0 : num(max.s) + 1;
       const stmt = this.db.prepare(
-        `INSERT INTO models(provider_id, id, display_name, context_window, max_output_tokens, capabilities, pricing, enabled, sort, capability_overrides)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO models(provider_id, id, display_name, context_window, max_output_tokens, capabilities, pricing, enabled, sort)
+         VALUES(?, ?, ?, ?, ?, ?, ?, 1, ?)
+         ON CONFLICT(provider_id, id) DO NOTHING`,
       );
-      models.forEach((m, i) => {
-        const old = prev.get(m.id);
-        const enabled = old?.enabled ?? m.enabled ?? true;
-        stmt.run(
+      for (const m of models) {
+        const r = stmt.run(
           providerId,
           m.id,
           m.displayName,
@@ -283,42 +311,15 @@ export class Store {
           m.maxOutputTokens,
           JSON.stringify(m.capabilities),
           m.pricing ? JSON.stringify(m.pricing) : null,
-          enabled ? 1 : 0,
-          i,
-          old?.capabilityOverrides ? JSON.stringify(old.capabilityOverrides) : null,
+          sort,
         );
-      });
+        if (Number(r.changes) > 0) {
+          added.push(m.id);
+          sort++;
+        }
+      }
     });
-  }
-
-  /**
-   * `capabilities` 必须是自动识别值：不要把 getModel 读出的记录（生效值）原样写回，否则手动修正会固化成识别值。
-   * 能力修正不在这里改，见 setModelCapabilityOverrides。
-   */
-  upsertModel(m: Omit<ModelRecord, 'sort'> & { sort?: number }): void {
-    this.db
-      .prepare(
-        `INSERT INTO models(provider_id, id, display_name, context_window, max_output_tokens, capabilities, pricing, enabled, sort)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(provider_id, id) DO UPDATE SET display_name=excluded.display_name, context_window=excluded.context_window,
-           max_output_tokens=excluded.max_output_tokens, capabilities=excluded.capabilities, pricing=excluded.pricing,
-           enabled=excluded.enabled`,
-      )
-      .run(
-        m.providerId,
-        m.id,
-        m.displayName,
-        m.contextWindow,
-        m.maxOutputTokens,
-        JSON.stringify(m.capabilities),
-        m.pricing ? JSON.stringify(m.pricing) : null,
-        m.enabled ? 1 : 0,
-        m.sort ?? 999,
-      );
-  }
-
-  setModelEnabled(providerId: string, id: string, enabled: boolean): void {
-    this.db.prepare('UPDATE models SET enabled = ? WHERE provider_id = ? AND id = ?').run(enabled ? 1 : 0, providerId, id);
+    return added;
   }
 
   /** 设置能力修正；传 null 或空对象表示恢复自动识别。 */
