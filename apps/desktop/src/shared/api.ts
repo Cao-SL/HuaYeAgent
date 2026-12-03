@@ -46,6 +46,9 @@ export interface Attachment {
   data: string;
 }
 
+/** 文本附件内联进消息时保留的最大字数；渲染进程据此提前告知用户超出部分不会发送 */
+export const TEXT_ATTACHMENT_MAX_CHARS = 200_000;
+
 export interface SendInput {
   conversationId: string;
   text: string;
