@@ -164,6 +164,8 @@ export const enUS: Messages = {
   'message.truncated': 'The response was cut off by the length limit — ask it to “continue”.',
   'message.regenerate': 'Regenerate',
   'tool.openInEditor': 'Open in editor',
+  'link.revealed': 'Shown in folder',
+  'link.missing': 'File not found: {path}',
   'tool.waiting': 'Awaiting approval',
   'tool.read_file.active': 'Reading',
   'tool.read_file': 'Read',
