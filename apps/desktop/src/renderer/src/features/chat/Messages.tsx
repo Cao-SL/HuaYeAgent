@@ -20,11 +20,10 @@ import { useApp } from '../../stores/app';
 import type { LiveMessage, LiveRun } from '../../stores/chat';
 import { ToolCallItem, type ToolStatus } from './ToolCallItem';
 import { DisplayBlocks } from './DisplayBlocks';
+import { openLink } from '../../lib/open-link';
 import { useT } from '../../i18n';
 
-const openLink = (href: string) => {
-  if (/^https?:|^mailto:/i.test(href)) void api.system.openExternal(href);
-};
+const onLinkClick = (href: string): void => void openLink(href);
 
 function mediaSrc(b: Extract<ContentBlock, { type: 'image' }>): string | undefined {
   if (b.source.kind === 'asset') return assetUrl(b.source.assetId);
@@ -313,7 +312,7 @@ export const AssistantMessage = memo(function AssistantMessage({
         if (b.type === 'text' && b.text.trim()) {
           return (
             <div key={i} className="selectable text-md text-primary">
-              <Markdown content={b.text} onLinkClick={openLink} />
+              <Markdown content={b.text} onLinkClick={onLinkClick} />
             </div>
           );
         }
@@ -377,7 +376,7 @@ export function LiveAssistant({
       {live.thinking && <Thinking text={live.thinking} live={!live.text && live.toolCalls.length === 0} />}
       {live.text && (
         <div className={cn('selectable text-md text-primary', streamingText && 'stream-caret')}>
-          <Markdown content={live.text} streaming onLinkClick={openLink} />
+          <Markdown content={live.text} streaming onLinkClick={onLinkClick} />
         </div>
       )}
       {live.toolCalls.map((c) => (

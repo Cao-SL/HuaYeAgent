@@ -9,6 +9,7 @@ import { ZoomableImage } from '../components/image-lightbox';
 import { cn } from '../lib/cn';
 import { CodeBlock } from './code-block';
 import { closeOpenMarkdown, hasUnclosedFence, normalizeMathDelimiters, splitMarkdownBlocks } from './close-open-markdown';
+import { markdownUrlTransform } from './url-transform';
 
 export interface MarkdownProps {
   content: string;
@@ -131,7 +132,7 @@ const MarkdownBlock = memo(function MarkdownBlock({ source, components, openFenc
   return (
     <div className="huaye-md-block">
       <BlockContext.Provider value={ctx}>
-        <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+        <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={markdownUrlTransform}>
           {source}
         </ReactMarkdown>
       </BlockContext.Provider>

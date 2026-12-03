@@ -168,6 +168,8 @@ export const zhCN = {
   'message.truncated': '回复因长度限制被截断，可以让它「继续」。',
   'message.regenerate': '重新生成',
   'tool.openInEditor': '在编辑器中打开',
+  'link.revealed': '已在文件夹中显示该文件',
+  'link.missing': '找不到文件：{path}',
   'tool.waiting': '等待批准',
   'tool.read_file.active': '正在读取',
   'tool.read_file': '读取',

@@ -21,6 +21,7 @@ import type { AgentService } from './agent-service';
 import type { AssetStore } from './assets';
 import type { CheckpointManager } from './checkpoints';
 import { createEntry, listDir, readProjectFile, renameEntry, resolveInProject, searchFiles, writeProjectFile } from './files';
+import { planLocalLink } from './local-link';
 import { gitBranches, gitCheckout, gitCommit, gitInit, gitShow, gitStage, gitStatus, gitUnstage } from './git';
 import type { McpService } from './mcp-service';
 import type { SkillsService } from './skills-service';
@@ -225,6 +226,7 @@ const SCHEMAS: Schemas = {
     delete: t(id, relPath),
     reveal: t(id, relPath),
     search: t(id, z.string().max(500)),
+    openLink: t(id, z.string().max(4096)),
   },
   assets: {
     import: t(attachment, id.optional()),
@@ -479,6 +481,29 @@ export function registerIpc(d: IpcDeps): void {
       },
       reveal: async (pid, p) => shell.showItemInFolder(resolveInProject(projectRoot(pid), p)),
       search: async (pid, q) => searchFiles(projectRoot(pid), q),
+      openLink: async (cid, href) => {
+        const conv = store.getConversation(cid);
+        const root = conv?.projectId ? store.getProject(conv.projectId)?.path : undefined;
+        const plan = await planLocalLink(href, { projectRoot: root, workspace: join(d.dataDir, 'workspace', cid) });
+        switch (plan.kind) {
+          case 'ignored':
+            return { action: 'ignored' };
+          case 'missing':
+            return { action: 'missing', path: plan.path };
+          case 'panel':
+            return { action: 'panel', path: plan.rel };
+          case 'reveal':
+            shell.showItemInFolder(plan.abs);
+            return { action: 'revealed' };
+          case 'open': {
+            // 没有关联程序等情况下 openPath 返回错误文本而不是抛错：退回到在文件夹中定位
+            const err = await shell.openPath(plan.abs);
+            if (!err) return { action: 'opened' };
+            shell.showItemInFolder(plan.abs);
+            return { action: 'revealed' };
+          }
+        }
+      },
     },
     assets: {
       import: async (att, cid) =>

@@ -84,6 +84,17 @@ export interface FileNode {
   size?: number;
 }
 
+/** 点击对话里的本地文件链接后主进程做了什么 */
+export type LocalLinkResult =
+  /** 项目内的文本文件：交给文件面板打开（项目相对路径，/ 分隔） */
+  | { action: 'panel'; path: string }
+  | { action: 'opened' }
+  | { action: 'revealed' }
+  /** path 为链接里写的路径 */
+  | { action: 'missing'; path: string }
+  /** 不是本地路径（未知协议等） */
+  | { action: 'ignored' };
+
 export interface GitStatus {
   isRepo: boolean;
   branch?: string;
@@ -226,6 +237,8 @@ export interface HuayeApi {
     delete(projectId: string, path: string): Promise<void>;
     reveal(projectId: string, path: string): Promise<void>;
     search(projectId: string, query: string): Promise<string[]>;
+    /** 打开对话里的本地文件链接；相对路径按该会话的工作目录解析 */
+    openLink(conversationId: string, href: string): Promise<LocalLinkResult>;
   };
   assets: {
     import(att: Attachment, conversationId?: string): Promise<Asset>;
@@ -337,7 +350,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'usage', 'branches'],
   chat: ['send', 'unqueue', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
   projects: ['list', 'add', 'update', 'remove'],
-  files: ['list', 'read', 'write', 'create', 'rename', 'delete', 'reveal', 'search'],
+  files: ['list', 'read', 'write', 'create', 'rename', 'delete', 'reveal', 'search', 'openLink'],
   assets: ['import', 'get', 'list', 'saveAs', 'delete'],
   decks: ['get', 'list', 'save', 'exportPptx'],
   permissions: ['rules', 'addRule', 'deleteRule', 'audit'],
