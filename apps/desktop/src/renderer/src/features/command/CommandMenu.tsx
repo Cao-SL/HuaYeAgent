@@ -1,6 +1,7 @@
 import { useMemo, type ReactElement } from 'react';
 import {
   Brain,
+  Gauge,
   Cpu,
   FolderOpen,
   FolderTree,
@@ -28,6 +29,7 @@ import { displayTitle } from '../../lib/format';
 import { api } from '../../lib/api';
 import { useActiveConversation, useApp } from '../../stores/app';
 import { runCommand, focusComposer } from './use-shortcuts';
+import { OPEN_CONTEXT_METER_EVENT } from '../chat/ContextMeter';
 import { LANGUAGES, useT } from '../../i18n';
 
 const ICON = { className: 'size-4', strokeWidth: 1.75 } as const;
@@ -88,6 +90,14 @@ export function CommandMenu(): ReactElement {
             keywords: ['thinking', 'reasoning', 'effort', 'sikao'],
             onSelect: () => void app().updateSettings(thinkingLevelPatch(l.id)),
           })),
+          {
+            id: 'context-usage',
+            label: t('context.title'),
+            icon: <Gauge {...ICON} />,
+            keywords: ['context', 'tokens', 'compact', 'shangxiawen', '上下文', '压缩'],
+            // 等命令面板关闭、焦点归还后再开浮层，否则浮层会被面板关闭时的失焦立刻收起
+            onSelect: () => setTimeout(() => window.dispatchEvent(new Event(OPEN_CONTEXT_METER_EVENT)), 50),
+          },
           // 语言名用各自的母语书写，切错语言后也能认出回去的入口；关键词同时覆盖中英文
           ...LANGUAGES.map((l) => ({
             id: `language-${l.id}`,

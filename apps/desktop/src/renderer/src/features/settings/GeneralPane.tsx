@@ -1,6 +1,6 @@
 import { Check, Monitor, Moon, Sun } from 'lucide-react';
 import { useMemo, useState, type ReactElement } from 'react';
-import type { AppSettings, PermissionMode, ThemeSetting } from '@huaye/shared';
+import { resolveCompactionConfig, type AppSettings, type PermissionMode, type ThemeSetting } from '@huaye/shared';
 import { Button, cn, Input, SegmentedControl, Select, Switch, toast, Tooltip, type SelectOption } from '@huaye/ui';
 import { api, modKey } from '../../lib/api';
 import { useApp } from '../../stores/app';
@@ -8,6 +8,7 @@ import { LANGUAGES, useT, type Language } from '../../i18n';
 import { ACCENTS, chatModelOptions, modeDetail, modeLabel, modelKey, modeOptions, parseModelKey } from './constants';
 import { errorMessage, SettingsGroup, SettingsPage, SettingsRow } from './parts';
 import { THINKING_LEVELS, thinkingLevelOf, thinkingLevelPatch, type ThinkingLevel } from '../../lib/thinking';
+import { MaxTokensInput, RATIO_STEPS } from '../chat/ContextMeter';
 
 type SearchProvider = NonNullable<AppSettings['searchProvider']>;
 
@@ -130,6 +131,28 @@ export function GeneralPane(): ReactElement {
             options={THINKING_LEVELS.map((l) => ({ value: l.id, label: t(l.label) }))}
             value={thinkingLevelOf(settings)}
             onValueChange={(level) => void update(thinkingLevelPatch(level))}
+          />
+        </SettingsRow>
+      </SettingsGroup>
+
+      <SettingsGroup title={t('general.compact')} footer={t('general.compact.footer')}>
+        <SettingsRow label={t('context.ratio')} description={t('general.compact.ratio.desc')}>
+          <Select
+            aria-label={t('context.ratio')}
+            size="sm"
+            className="w-40"
+            align="end"
+            options={RATIO_STEPS.map((r) => ({ value: String(r), label: `${Math.round(r * 100)}%` }))}
+            value={String(resolveCompactionConfig({ ratio: settings.compactRatio }).ratio)}
+            onValueChange={(v) => void update({ compactRatio: Number(v) })}
+          />
+        </SettingsRow>
+        <SettingsRow label={t('context.maxTokens')} description={t('general.compact.maxTokens.desc')}>
+          <MaxTokensInput
+            className="w-40"
+            value={settings.compactMaxTokens}
+            placeholder={t('general.compact.none')}
+            onCommit={(v) => void update({ compactMaxTokens: v ?? null })}
           />
         </SettingsRow>
       </SettingsGroup>

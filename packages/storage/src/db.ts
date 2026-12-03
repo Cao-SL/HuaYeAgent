@@ -144,6 +144,10 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE models ADD COLUMN capability_overrides TEXT;
   `,
+  // 会话级压缩设置（CompactionConfig JSON）；NULL 表示跟随全局
+  `
+  ALTER TABLE conversations ADD COLUMN compaction TEXT;
+  `,
 ];
 
 export type Db = DatabaseSync;

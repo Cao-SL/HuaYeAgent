@@ -7,6 +7,7 @@ import {
   type ProjectRecord,
   type ProviderRecord,
 } from '@huaye/shared';
+import type { SettingsPatch } from '../../../shared/api';
 import { api } from '../lib/api';
 import { detectLanguage, setLanguage as syncI18nLanguage, type Language } from '../i18n/core';
 
@@ -44,7 +45,7 @@ interface AppState {
 
   init(): Promise<void>;
   refreshSettings(): Promise<void>;
-  updateSettings(patch: Partial<AppSettings>): Promise<void>;
+  updateSettings(patch: SettingsPatch): Promise<void>;
   /** 用户主动选择语言：记下「已选择过」，此后不再按系统语言自动切换 */
   setLanguage(lang: Language): Promise<void>;
   refreshProviders(): Promise<void>;
@@ -149,7 +150,10 @@ export const useApp = create<AppState>((set, get) => ({
   },
   async updateSettings(patch) {
     // 乐观更新，保证开关类控件即时响应
-    set({ settings: { ...get().settings, ...patch } });
+    const { compactMaxTokens, ...rest } = patch;
+    const local: AppSettings = { ...get().settings, ...rest };
+    if (compactMaxTokens !== undefined) local.compactMaxTokens = compactMaxTokens ?? undefined;
+    set({ settings: local });
     set({ settings: await api.settings.update(patch) });
   },
   async setLanguage(lang) {

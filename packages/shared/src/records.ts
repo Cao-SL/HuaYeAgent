@@ -1,3 +1,4 @@
+import { COMPACT_RATIO_DEFAULT, type CompactionConfig } from './compaction';
 import type { LocalizedText } from './localized';
 import type { ModelCapabilityOverrides, ModelInfo, Protocol, ThinkingEffort } from './models';
 import type { PermissionMode, Verdict } from './permissions';
@@ -48,6 +49,8 @@ export interface ConversationRecord {
   model?: string;
   mode: PermissionMode;
   systemPrompt?: string;
+  /** 覆盖全局的压缩设置；没有则完全跟随全局 */
+  compaction?: CompactionConfig;
   pinned: boolean;
   createdAt: number;
   updatedAt: number;
@@ -137,6 +140,10 @@ export interface AppSettings {
   notifications: boolean;
   /** 对所有会话生效的自定义指示（放在静态 system 中） */
   globalInstructions?: string;
+  /** 自动压缩触发比例（占上下文窗口），见 resolveCompactionTrigger */
+  compactRatio: number;
+  /** 自动压缩的绝对上限（tokens），不填表示只看比例 */
+  compactMaxTokens?: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -150,6 +157,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   thinkingEffort: 'medium',
   searchProvider: 'none',
   notifications: true,
+  compactRatio: COMPACT_RATIO_DEFAULT,
 };
 
 export interface UsageSummary {

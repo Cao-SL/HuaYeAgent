@@ -29,6 +29,7 @@ import { createBuiltinTools, type ToolServices } from '@huaye/tools';
 import {
   messageText,
   newId,
+  resolveCompactionTrigger,
   type AgentEvent,
   type ApprovalRequest,
   type ApprovalResponse,
@@ -589,11 +590,19 @@ export class AgentService {
         signal: ctrl.signal,
         prepareHistory: async (h, signal) => {
           const prev = store.getKv<CompactionState | null>(compactionKey, null);
+          // 每轮现读：运行中途改了全局或会话设置，下一次请求就该按新值判断
+          const s = store.getSettings();
+          const triggerTokens = resolveCompactionTrigger(
+            info.contextWindow,
+            { ratio: s.compactRatio, maxTokens: s.compactMaxTokens },
+            store.getConversation(conv.id)?.compaction,
+          );
           const r = await compactIfNeeded({
             messages: h,
             provider,
             model,
             contextWindow: info.contextWindow,
+            triggerTokens,
             previous: prev,
             signal,
           });

@@ -322,6 +322,16 @@ describe('context', () => {
     expect(JSON.stringify(again.messages[0])).toContain('摘要内容');
     expect(p.requests).toHaveLength(1);
   });
+
+  it('triggerTokens takes precedence over the context-window ratio', async () => {
+    const long = 'x'.repeat(4000);
+    const history = [user(long), { ...user('ok'), role: 'assistant' as const }, user('最新问题')];
+    const p = fakeProvider(() => [{ type: 'text_delta', text: '摘要' }, { type: 'done', stopReason: 'end' }]);
+    const base = { messages: history, provider: p, model: 'm', contextWindow: 1_000_000, keepRecent: 1, signal: new AbortController().signal };
+    // 约 1000 tokens 的历史：按比例远没到，但低于用户设的上限就该压缩
+    expect((await compactIfNeeded({ ...base, triggerTokens: 5000 })).compacted).toBe(false);
+    expect((await compactIfNeeded({ ...base, triggerTokens: 500 })).compacted).toBe(true);
+  });
 });
 
 describe('misc', () => {

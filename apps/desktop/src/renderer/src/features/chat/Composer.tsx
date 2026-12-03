@@ -1,12 +1,4 @@
-import {
-  forwardRef,
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-  type ReactElement,
-} from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import {
   ArrowUp,
   AtSign,
@@ -53,6 +45,8 @@ interface Props {
   onThinkingChange(level: ThinkingLevel): void;
   onSend(v: ComposerValue): Promise<boolean> | boolean;
   onStop(): void;
+  /** 发送按钮左侧的状态位（上下文用量），由会话视图提供数据 */
+  contextMeter?: ReactNode;
   /** 输入框为空时按 ↑ 编辑上一条消息 */
   onEditLast?(): void;
   placeholder?: string;
@@ -514,6 +508,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
               </span>
             </button>
           </Tooltip>
+          {props.contextMeter}
           {running ? (
             <Tooltip content={t('composer.stop')} shortcut="Esc">
               <button

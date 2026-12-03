@@ -63,7 +63,7 @@ export { Badge, type BadgeProps, type BadgeTone } from './components/badge';
 export { ToggleChip, type ToggleChipProps } from './components/toggle-chip';
 export { EmptyState, type EmptyStateProps } from './components/empty-state';
 export { Spinner, type SpinnerProps } from './components/spinner';
-export { Progress, type ProgressProps } from './components/progress';
+export { Progress, ProgressRing, type ProgressProps, type ProgressRingProps } from './components/progress';
 export {
   CommandDialog,
   CommandGroup,

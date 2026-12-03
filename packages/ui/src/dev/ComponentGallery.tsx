@@ -49,7 +49,7 @@ import { SegmentedControl } from '../components/segmented-control';
 import { Select } from '../components/select';
 import { Skeleton } from '../components/skeleton';
 import { Spinner } from '../components/spinner';
-import { Progress } from '../components/progress';
+import { Progress, ProgressRing } from '../components/progress';
 import { Switch } from '../components/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/tabs';
 import { Textarea } from '../components/textarea';
@@ -704,6 +704,12 @@ export function ComponentGallery() {
                   <Progress value={0} />
                   <Progress value={42} />
                   <Progress value={100} />
+                </div>
+                <div className="flex items-center gap-3">
+                  <ProgressRing value={0} label="0%" className="text-tertiary" />
+                  <ProgressRing value={42} label="42%" className="text-secondary" />
+                  <ProgressRing value={85} label="85%" className="text-warning" />
+                  <ProgressRing value={100} label="100%" className="text-danger" />
                 </div>
               </div>
               <div className="flex flex-col gap-3">

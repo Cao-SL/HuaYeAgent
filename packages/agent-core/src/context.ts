@@ -86,8 +86,10 @@ export async function compactIfNeeded(params: {
   model: string;
   contextWindow: number;
   previous?: CompactionState | null;
-  /** 触发阈值，默认 0.75 */
+  /** 触发阈值，默认 0.75；给了 triggerTokens 时不使用 */
   threshold?: number;
+  /** 历史估算超过这个 token 数才压缩。由调用方按全局 / 会话设置算好（resolveCompactionTrigger） */
+  triggerTokens?: number;
   keepRecent?: number;
   signal: AbortSignal;
 }): Promise<{ messages: CanonicalMessage[]; state: CompactionState | null; compacted: boolean }> {
@@ -102,7 +104,7 @@ export async function compactIfNeeded(params: {
     else state = null;
   }
 
-  const budget = contextWindow * (params.threshold ?? 0.75);
+  const budget = params.triggerTokens ?? contextWindow * (params.threshold ?? 0.75);
   if (estimateMessagesTokens(messages) <= budget) return { messages, state, compacted: false };
 
   const cut = findCutIndex(messages, params.keepRecent ?? 6);
