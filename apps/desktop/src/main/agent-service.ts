@@ -41,7 +41,14 @@ import {
   type TurnContext,
 } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
-import { TEXT_ATTACHMENT_MAX_CHARS, type Attachment, type RunState, type SendInput } from '../shared/api';
+import {
+  QUEUE_LIMIT,
+  TEXT_ATTACHMENT_MAX_CHARS,
+  type Attachment,
+  type RunState,
+  type SendInput,
+  type SendResult,
+} from '../shared/api';
 import type { AssetStore } from './assets';
 import type { CheckpointManager } from './checkpoints';
 import type { MediaService } from './media-service';
@@ -49,12 +56,23 @@ import type { ProviderService } from './provider-service';
 import type { WebService } from './web-service';
 import type { SkillsService } from './skills-service';
 import { gitSnapshot } from './git';
+import { InputQueue, type RunReason } from './input-queue';
 import { mt, mtText } from './i18n';
 import { anchorAt, fork, startOf, summarize, switchTo, type BranchBook } from './branches';
 import type { BranchInfo } from '../shared/api';
 
 /** 单次运行的临时覆盖；未给出的项沿用全局设置。 */
-type RunOptions = Pick<SendInput, 'thinking' | 'thinkingEffort'>;
+type RunOptions = Pick<SendInput, 'thinking' | 'thinkingEffort'> & {
+  /** 开跑前先把排队的输入写成用户消息（上一轮答完后才到的排队项） */
+  drainQueued?: boolean;
+};
+
+/** 运行中排队的原始输入；交给模型时才转成消息，附件也到那时才落盘，撤回的就不留痕迹 */
+interface QueuedInput {
+  text: string;
+  attachments: Attachment[];
+  opts: RunOptions;
+}
 
 interface ActiveRun {
   runId: string;
@@ -117,6 +135,8 @@ export class AgentService {
   private readonly checker = createPermissionChecker();
   /** 按会话保存文件读取状态：跨轮次有效（模型在上一轮读过的文件，这一轮仍可直接编辑） */
   private readonly readStates = new Map<string, FileReadState>();
+  /** 按会话排队的输入；只在内存里，应用退出即丢弃（运行本身也会随之中断） */
+  private readonly queue = new InputQueue<QueuedInput>(QUEUE_LIMIT);
 
   constructor(private readonly d: AgentServiceDeps) {}
 
@@ -126,17 +146,19 @@ export class AgentService {
 
   // ───────────────────────── 入口 ─────────────────────────
 
-  async send(input: SendInput): Promise<RunState> {
+  async send(input: SendInput): Promise<SendResult> {
     const { store } = this.d;
     let conv = store.getConversation(input.conversationId);
     if (!conv) throw new Error(mt('error.conversationMissing'));
-    if (this.runs.has(conv.id)) throw new Error(mt('error.conversationBusy'));
 
     const patch: Partial<ConversationRecord> = {};
     if (input.providerId && input.providerId !== conv.providerId) patch.providerId = input.providerId;
     if (input.model && input.model !== conv.model) patch.model = input.model;
     if (input.mode && input.mode !== conv.mode) patch.mode = input.mode;
     if (Object.keys(patch).length) conv = store.updateConversation(conv.id, patch);
+
+    const active = this.runs.get(conv.id);
+    if (active) return this.enqueue(conv.id, active.runId, input);
 
     const content = await this.buildUserContent(input.text, input.attachments ?? [], conv.id);
     const userMsg: CanonicalMessage = { id: newId('msg'), role: 'user', content, createdAt: Date.now() };
@@ -215,6 +237,12 @@ export class AgentService {
     this.d.store.setKv(`branches:${conversationId}`, fork(this.branchBook(conversationId), anchor, tail));
   }
 
+  unqueue(conversationId: string, id: string): boolean {
+    if (!this.queue.remove(conversationId, id)) return false;
+    this.emitQueue(conversationId, this.runs.get(conversationId)?.runId ?? '', this.queue.ids(conversationId));
+    return true;
+  }
+
   stop(conversationId: string): void {
     this.runs.get(conversationId)?.ctrl.abort();
   }
@@ -249,6 +277,47 @@ export class AgentService {
   }
 
   // ───────────────────────── 内部 ─────────────────────────
+
+  private enqueue(conversationId: string, runId: string, input: SendInput): SendResult {
+    const attachments = input.attachments ?? [];
+    if (!input.text.trim() && !attachments.length) throw new Error(mt('error.emptyMessage'));
+    const queuedId = this.queue.add(conversationId, {
+      text: input.text,
+      attachments,
+      opts: { thinking: input.thinking, thinkingEffort: input.thinkingEffort },
+    });
+    if (!queuedId) throw new Error(mt('error.queueFull', { count: QUEUE_LIMIT }));
+    this.emitQueue(conversationId, runId, this.queue.ids(conversationId));
+    return { conversationId, runId, queuedId };
+  }
+
+  private emitQueue(conversationId: string, runId: string, ids: string[], returned?: string[]): void {
+    this.d.broadcast({ type: 'queue_updated', runId, ids, ...(returned?.length ? { returned } : {}), conversationId });
+  }
+
+  /** 取走整个队列并转成用户消息。先同步摘下再 await，期间新到的排队项留给下一次 */
+  private async takeQueued(conversationId: string, runId: string): Promise<CanonicalMessage[]> {
+    const items = this.queue.take(conversationId);
+    if (!items.length) return [];
+    this.emitQueue(conversationId, runId, []);
+    const out: CanonicalMessage[] = [];
+    for (const q of items) {
+      const content = await this.buildUserContent(q.text, q.attachments, conversationId);
+      out.push({ id: newId('msg'), role: 'user', content, createdAt: Date.now() });
+    }
+    return out;
+  }
+
+  /**
+   * 运行结束后处理残留的排队项：正常答完说明这些是收尾时才到的，接着开一轮；
+   * 被停止或出错则退回输入框，由用户决定还要不要发。
+   */
+  private settleQueue(conversationId: string, runId: string, reason: RunReason | undefined): void {
+    const conv = this.d.store.getConversation(conversationId);
+    const r = this.queue.settle(conversationId, conv ? reason : undefined);
+    if (r.action === 'restart' && conv) this.start(conv, { ...r.last.opts, drainQueued: true });
+    else if (r.action === 'return') this.emitQueue(conversationId, runId, [], r.ids);
+  }
 
   private async buildUserContent(text: string, attachments: Attachment[], conversationId: string): Promise<ContentBlock[]> {
     const blocks: ContentBlock[] = [];
@@ -292,22 +361,33 @@ export class AgentService {
     const runId = newId('run');
     const ctrl = new AbortController();
     this.runs.set(conv.id, { runId, conversationId: conv.id, ctrl });
-    void this.execute(conv, runId, ctrl, opts).finally(() => {
-      this.runs.delete(conv.id);
-      this.d.checkpoints.endRun(runId);
-      for (const [id, p] of this.approvals) {
-        if (p.request.runId === runId) {
-          this.approvals.delete(id);
-          p.reject(new Error('run ended'));
+    let reason: RunReason | undefined;
+    void this.execute(conv, runId, ctrl, opts)
+      .then((r) => {
+        reason = r;
+      })
+      .finally(() => {
+        this.runs.delete(conv.id);
+        this.d.checkpoints.endRun(runId);
+        for (const [id, p] of this.approvals) {
+          if (p.request.runId === runId) {
+            this.approvals.delete(id);
+            p.reject(new Error('run ended'));
+          }
         }
-      }
-    });
+        // 放在 runs.delete 之后的同一同步块里：此后到达的 send 会直接开新一轮，不会再进这个队列
+        this.settleQueue(conv.id, runId, reason);
+      });
     return { conversationId: conv.id, runId };
   }
 
-  private async execute(conv: ConversationRecord, runId: string, ctrl: AbortController, opts: RunOptions): Promise<void> {
+  private async execute(conv: ConversationRecord, runId: string, ctrl: AbortController, opts: RunOptions): Promise<RunReason> {
     const { store } = this.d;
     const emit = (e: AgentEvent) => this.d.broadcast({ ...e, conversationId: conv.id });
+    if (opts.drainQueued) {
+      for (const m of await this.takeQueued(conv.id, runId)) store.appendMessage(conv.id, m);
+      this.d.conversationUpdated(store.getConversation(conv.id) ?? conv);
+    }
 
     let providerId: string;
     let model: string;
@@ -317,7 +397,7 @@ export class AgentService {
     } catch (e) {
       emit({ type: 'run_start', runId, conversationId: conv.id });
       this.saveError(conv.id, runId, (e as Error).message, emit);
-      return;
+      return 'error';
     }
 
     let provider;
@@ -326,7 +406,7 @@ export class AgentService {
     } catch (e) {
       emit({ type: 'run_start', runId, conversationId: conv.id });
       this.saveError(conv.id, runId, (e as Error).message, emit);
-      return;
+      return 'error';
     }
 
     const settings = store.getSettings();
@@ -588,6 +668,7 @@ export class AgentService {
         thinking: thinkingOn ? { enabled: true, effort: thinkingEffort } : undefined,
         toolsEnabled: info.capabilities.tools,
         signal: ctrl.signal,
+        takeQueued: () => this.takeQueued(conv.id, runId),
         prepareHistory: async (h, signal) => {
           const prev = store.getKv<CompactionState | null>(compactionKey, null);
           // 每轮现读：运行中途改了全局或会话设置，下一次请求就该按新值判断
@@ -630,9 +711,10 @@ export class AgentService {
       this.d.conversationUpdated(fresh);
     }
 
-    if (result.reason === 'done' && settings.notifications) {
+    if (result.reason === 'done' && settings.notifications && !this.queue.size(conv.id)) {
       this.d.notify(mt('notify.done'), fresh?.title ?? 'HuaYe Agent');
     }
+    return result.reason;
   }
 
   private saveError(conversationId: string, runId: string, error: string, emit: (e: AgentEvent) => void): void {

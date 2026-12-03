@@ -225,6 +225,66 @@ describe('runAgent', () => {
     expect(r.messages[0]!.meta?.error).toBe('服务器错误');
   });
 
+  it('injects queued user messages after a batch of tool results', async () => {
+    const queue: CanonicalMessage[] = [];
+    const p = fakeProvider((_req, n) => {
+      // 模型发起工具调用时用户补了一句：应在这批工具结束后、下一次请求前进入历史
+      if (n === 0) queue.push(user('顺便看看 b'));
+      return n === 0
+        ? [...toolCall('t1', 'echo', '{"text":"a"}'), { type: 'done', stopReason: 'tool_use' }]
+        : [{ type: 'text_delta', text: '都看了' }, { type: 'done', stopReason: 'end' }];
+    });
+    const { deps, events } = makeDeps(p, () => 'allow');
+    const takeQueued = vi.fn(async () => queue.splice(0));
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('看 a')], takeQueued, signal: new AbortController().signal });
+    expect(r.reason).toBe('done');
+    expect(r.messages.map((m) => m.role)).toEqual(['assistant', 'tool', 'user', 'assistant']);
+    expect(p.requests[1]!.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'user']);
+    // 插入的消息也走 message_end，调用方据此落库
+    const ends = events.filter((e) => e.type === 'message_end').map((e) => (e.type === 'message_end' ? e.message.role : ''));
+    expect(ends).toEqual(['assistant', 'tool', 'user', 'assistant']);
+  });
+
+  it('continues the same run when messages are queued as the model finishes', async () => {
+    const queue: CanonicalMessage[] = [];
+    const p = fakeProvider((_req, n) => {
+      if (n === 0) queue.push(user('再补充一点'));
+      return [{ type: 'text_delta', text: `答${n}` }, { type: 'done', stopReason: 'end' }];
+    });
+    const { deps, events } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, {
+      conversationId: 'c',
+      model: 'm',
+      history: [user('问')],
+      takeQueued: async () => queue.splice(0),
+      signal: new AbortController().signal,
+    });
+    expect(r.reason).toBe('done');
+    expect(r.messages.map((m) => m.role)).toEqual(['assistant', 'user', 'assistant']);
+    expect(p.requests).toHaveLength(2);
+    expect(events.filter((e) => e.type === 'run_start' || e.type === 'run_end')).toHaveLength(2);
+  });
+
+  it('does not take queued messages while an approval is pending, nor after cancellation', async () => {
+    const ctrl = new AbortController();
+    const takeQueued = vi.fn(async () => [user('插话')]);
+    const p = fakeProvider(() => [...toolCall('t1', 'write', '{"path":"a"}'), { type: 'done', stopReason: 'tool_use' }]);
+    const { deps } = makeDeps(
+      p,
+      () => 'ask',
+      (signal) =>
+        new Promise((_, reject) => {
+          expect(takeQueued).not.toHaveBeenCalled();
+          signal.addEventListener('abort', () => reject(new Error('aborted')));
+          ctrl.abort();
+        }),
+    );
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('写')], takeQueued, signal: ctrl.signal });
+    expect(r.reason).toBe('cancelled');
+    expect(takeQueued).not.toHaveBeenCalled();
+    expect(r.messages.map((m) => m.role)).toEqual(['assistant', 'tool']);
+  });
+
   it('stops at max steps', async () => {
     const p = fakeProvider((_r, n) => [...toolCall(`t${n}`, 'echo', '{"text":"x"}'), { type: 'done', stopReason: 'tool_use' }]);
     const { deps } = makeDeps(p, () => 'allow');

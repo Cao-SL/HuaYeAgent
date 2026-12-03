@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatRequest } from '@huaye/shared';
 import { createProvider } from './factory';
+import { toChatMessages } from './openai';
 import { brokenSse, collect, type SseEvent, config, FAST_RETRY, fakeFetch, json, msg, sse, textOf, toolCalls } from './testing/fake-fetch';
 
 const signal = (): AbortSignal => new AbortController().signal;
@@ -213,6 +214,19 @@ describe('OpenAI Chat Completions 适配器', () => {
     expect(requests[0]!.url).toBe('https://proxy.example/v1/models');
     expect(models.map((m) => m.id)).toEqual(['gpt-4o', 'o3']);
     expect(models[1]).toMatchObject({ providerId: 'openai-test', contextWindow: 200_000, capabilities: { thinking: true, vision: true } });
+  });
+});
+
+describe('OpenAI 历史转换', () => {
+  it('工具结果后紧跟用户插话（M6-14）：tool 消息之后接 user 消息', () => {
+    const out = toChatMessages({ model: 'gpt-4o', messages: [
+        msg('user', '读 a'),
+        msg('assistant', [{ type: 'tool_call', id: 'c1', name: 'read', input: { path: 'a' } }]),
+        msg('tool', [{ type: 'tool_result', callId: 'c1', name: 'read', content: [{ type: 'text', text: 'A' }] }]),
+        msg('user', '顺便读 b'),
+      ] });
+    expect(out.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'user']);
+    expect(out[2]).toMatchObject({ role: 'tool', tool_call_id: 'c1' });
   });
 });
 

@@ -24,6 +24,7 @@ const zhCN = {
   'error.conversationMissing': '会话不存在',
   'error.conversationBusy': '当前会话正在运行，请先停止或等待完成',
   'error.emptyMessage': '消息内容为空',
+  'error.queueFull': '排队的消息已达上限（{count} 条），请等当前运行处理后再发',
   'error.noModel': '还没有选择模型。请先在设置中添加模型服务，并在输入框下方选择模型。',
   'error.providerMissing': '模型服务不存在，可能已被删除，请重新选择模型',
   'error.providerDisabled': '模型服务「{name}」已停用',
@@ -67,6 +68,7 @@ const enUS: { readonly [K in MainMessageKey]: string } = {
   'error.conversationMissing': 'This chat no longer exists',
   'error.conversationBusy': 'This chat is still running — stop it or wait for it to finish',
   'error.emptyMessage': 'The message is empty',
+  'error.queueFull': 'Too many queued messages ({count}) — wait for the current run to pick them up',
   'error.noModel':
     'No model selected. Add a model provider in Settings, then pick a model below the composer.',
   'error.providerMissing':

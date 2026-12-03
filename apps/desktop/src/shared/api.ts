@@ -123,6 +123,14 @@ export interface RunState {
   runId: string;
 }
 
+/** 运行中发送不会打断当前运行，而是排队；此时 queuedId 为排队项 ID，runId 为正在进行的运行 */
+export interface SendResult extends RunState {
+  queuedId?: string;
+}
+
+/** 每个会话最多排队的条数：再多通常是误操作，也会让一次插话的上下文过长 */
+export const QUEUE_LIMIT = 10;
+
 /** 自动更新状态机：后台下载完成后停在 ready，等用户点「重启并更新」 */
 export type UpdateStatus =
   | { state: 'disabled'; reason: string }
@@ -188,7 +196,10 @@ export interface HuayeApi {
     branches(id: string): Promise<Record<string, BranchInfo>>;
   };
   chat: {
-    send(input: SendInput): Promise<RunState>;
+    /** 会话空闲时开始新一轮；运行中则排队，在下一个工具间隙或答完后交给模型 */
+    send(input: SendInput): Promise<SendResult>;
+    /** 撤回排队项；已被取走（已交给模型）时返回 false */
+    unqueue(conversationId: string, id: string): Promise<boolean>;
     stop(conversationId: string): Promise<void>;
     /** 从某条 assistant 消息处重新生成（不传则最后一条） */
     regenerate(conversationId: string, fromMessageId?: string): Promise<RunState | null>;
@@ -324,7 +335,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   settings: ['get', 'update', 'setSecret', 'getKv', 'setKv'],
   providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelCapabilities', 'catalog', 'addModels', 'addModel', 'deleteModel'],
   conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'usage', 'branches'],
-  chat: ['send', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
+  chat: ['send', 'unqueue', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
   projects: ['list', 'add', 'update', 'remove'],
   files: ['list', 'read', 'write', 'create', 'rename', 'delete', 'reveal', 'search'],
   assets: ['import', 'get', 'list', 'saveAs', 'delete'],

@@ -20,6 +20,7 @@ export const SHORTCUTS: ShortcutDef[] = [
   { keys: 'Mod+L', label: 'shortcuts.focus', group: 'chat' },
   { keys: 'Enter', label: 'shortcuts.send', group: 'chat' },
   { keys: 'Shift+Enter', label: 'shortcuts.newline', group: 'chat' },
+  { keys: 'Enter', label: 'shortcuts.queue', group: 'chat' },
   { keys: 'Esc', label: 'composer.stop', group: 'chat' },
   { keys: 'Up', label: 'shortcuts.editLast', group: 'chat' },
   { keys: 'Y', label: 'shortcuts.allowOnce', group: 'chat' },

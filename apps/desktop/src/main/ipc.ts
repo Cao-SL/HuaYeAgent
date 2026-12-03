@@ -196,6 +196,7 @@ const SCHEMAS: Schemas = {
         thinkingEffort: thinkingEffortSchema.optional(),
       }),
     ),
+    unqueue: t(id, id),
     stop: t(id),
     regenerate: t(id, id.optional()),
     editAndResend: t(id, id, z.string().max(1_000_000)),
@@ -431,6 +432,7 @@ export function registerIpc(d: IpcDeps): void {
     },
     chat: {
       send: (input) => d.agent.send(input),
+      unqueue: async (cid, qid) => d.agent.unqueue(cid, qid),
       stop: async (cid) => d.agent.stop(cid),
       regenerate: (cid, mid) => d.agent.regenerate(cid, mid),
       editAndResend: (cid, mid, text) => d.agent.editAndResend(cid, mid, text),

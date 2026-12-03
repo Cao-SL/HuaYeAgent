@@ -36,7 +36,7 @@ test.afterEach(async () => {
   }
 });
 
-/** 等当前运行结束：运行中发送会被拒绝（同一会话一次只跑一个任务） */
+/** 等当前运行结束：运行中发送会进入排队而不是开新任务，用例之间要先等空闲 */
 async function waitIdle(): Promise<void> {
   await expect(win.getByRole('button', { name: '停止生成' })).toHaveCount(0, { timeout: 20_000 });
 }
@@ -69,6 +69,22 @@ test('网络访问需要内联批准，拒绝后 AI 收到反馈', async () => {
   await feedback.press('Enter');
   await expect(win.getByText('需要你的批准')).toHaveCount(0);
   await expect(win.getByText(/工具结果/)).toBeVisible();
+});
+
+test('运行中发送进入排队，工具结束后作为插话交给 AI', async () => {
+  await waitIdle();
+  await send('/tool web_fetch {"url":"https://example.com"}');
+  await expect(win.getByText('需要你的批准')).toBeVisible();
+  await send('顺便总结一下');
+  const queue = win.getByRole('list', { name: '排队中的消息' });
+  await expect(queue.getByText('顺便总结一下')).toBeVisible();
+  await win.getByRole('button', { name: /^拒绝/ }).click();
+  const feedback = win.getByPlaceholder(/为什么拒绝/);
+  await feedback.fill('不要联网');
+  await feedback.press('Enter');
+  await expect(queue).toHaveCount(0);
+  await expect(win.getByText('你的问题是：「顺便总结一下」')).toBeVisible();
+  await waitIdle();
 });
 
 test('生成演示文稿并在工作区预览', async () => {

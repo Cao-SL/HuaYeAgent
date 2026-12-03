@@ -152,6 +152,17 @@ describe('Gemini 适配器', () => {
     ]);
   });
 
+  it('工具结果后紧跟用户插话（M6-14）：合并为一个 user 轮，functionResponse 在前', () => {
+    const contents = toGeminiContents({ model: 'gemini-2.5-flash', messages: [
+        msg('user', '读 a'),
+        msg('assistant', [{ type: 'tool_call', id: 'c1', name: 'read', input: { path: 'a' } }]),
+        msg('tool', [{ type: 'tool_result', callId: 'c1', name: 'read', content: [{ type: 'text', text: 'A' }] }]),
+        msg('user', '顺便读 b'),
+      ] });
+    expect(contents.map((c) => c.role)).toEqual(['user', 'model', 'user']);
+    expect(contents[2]!.parts!.map((p) => (p.functionResponse ? 'functionResponse' : p.text))).toEqual(['functionResponse', '顺便读 b']);
+  });
+
   it('gemini-3：缺签名的 functionCall 补跳过校验占位', () => {
     const contents = toGeminiContents({
       model: 'gemini-3-pro-preview',
