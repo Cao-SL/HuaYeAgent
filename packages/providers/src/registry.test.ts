@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUILTIN_MODELS, findModelSpec, getModelInfo, mergeModelInfo } from './registry';
+import { BUILTIN_MODELS, RECOMMENDED_MODELS, findModelSpec, getModelInfo, mergeModelInfo, pickRecommendedModel } from './registry';
 
 describe('模型注册表', () => {
   it('覆盖要求的常见模型', () => {
@@ -73,5 +73,20 @@ describe('模型注册表', () => {
       maxOutputTokens: 65_536,
       capabilities: { vision: true, tools: true, thinking: false },
     });
+  });
+});
+
+describe('推荐模型', () => {
+  it('按优先级精确匹配，其次按归一化 ID 匹配', () => {
+    expect(pickRecommendedModel('openai', ['gpt-4o', 'gpt-5-mini', 'o3'])).toBe('gpt-5-mini');
+    expect(pickRecommendedModel('anthropic', ['Anthropic/Claude-Sonnet-4-5', 'x'])).toBe('Anthropic/Claude-Sonnet-4-5');
+    expect(pickRecommendedModel('gemini', ['foo', 'bar'])).toBeUndefined();
+  });
+
+  it('推荐表里的模型都在内置表中有规格', () => {
+    for (const [protocol, ids] of Object.entries(RECOMMENDED_MODELS)) {
+      if (protocol === 'mock') continue;
+      for (const id of ids) expect(findModelSpec(protocol as 'openai', id), `${protocol}/${id}`).toBeDefined();
+    }
   });
 });

@@ -15,6 +15,7 @@ import type {
   DeckRecord,
   McpServerRecord,
   ModelCapabilityOverrides,
+  ModelInfo,
   ModelRecord,
   PermissionMode,
   PermissionRule,
@@ -37,7 +38,14 @@ export interface ProviderInput {
   apiKey?: string;
 }
 
-export type TestResult = { ok: true; models: number } | { ok: false; error: ProviderError };
+/** models 为远端清单里的模型数；added 为该服务商已添加的模型数（只有已保存的服务商才有） */
+export type TestResult = { ok: true; models: number; added?: number } | { ok: false; error: ProviderError };
+
+/** 远端清单里的一项，added 表示已加进模型列表 */
+export type CatalogModel = ModelInfo & { added: boolean };
+
+/** recommended：尚未添加的模型里最常用的一个，新建服务商时预选 */
+export type CatalogResult = { ok: true; models: CatalogModel[]; recommended?: string } | { ok: false; error: ProviderError };
 
 export interface Attachment {
   name: string;
@@ -137,15 +145,19 @@ export interface HuayeApi {
     list(): Promise<ProviderRecord[]>;
     upsert(input: ProviderInput): Promise<ProviderRecord>;
     delete(id: string): Promise<void>;
-    /** 测试连接并刷新模型列表 */
+    /** 测试连接；成功时更新已添加模型的元数据，不增删模型 */
     test(id: string): Promise<TestResult>;
     /** 未保存时测试（向导用） */
     testDraft(input: ProviderInput): Promise<TestResult>;
     guessProtocol(key: string): Promise<Protocol | null>;
     models(providerId?: string): Promise<ModelRecord[]>;
-    setModelEnabled(providerId: string, modelId: string, enabled: boolean): Promise<void>;
     /** 手动修正识图 / 思考能力；null 恢复自动识别。返回更新后的记录（模型不存在时为 null） */
     setModelCapabilities(providerId: string, modelId: string, overrides: ModelCapabilityOverrides | null): Promise<ModelRecord | null>;
+    /** 可添加的模型清单；refresh 为 true 时重新拉取，否则优先用主进程内存里的缓存 */
+    catalog(providerId: string, refresh?: boolean): Promise<CatalogResult>;
+    /** 批量添加（已添加的跳过），返回新增的 ID */
+    addModels(providerId: string, modelIds: string[]): Promise<string[]>;
+    /** 手动输入 ID 添加单个模型 */
     addModel(providerId: string, modelId: string): Promise<ModelRecord>;
     deleteModel(providerId: string, modelId: string): Promise<void>;
   };
@@ -298,7 +310,7 @@ export interface HuayeBridge {
 export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   system: ['info', 'openExternal', 'showItemInFolder', 'minimize', 'toggleMaximize', 'close', 'setTitleBarTheme', 'notify'],
   settings: ['get', 'update', 'setSecret', 'getKv', 'setKv'],
-  providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelEnabled', 'setModelCapabilities', 'addModel', 'deleteModel'],
+  providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelCapabilities', 'catalog', 'addModels', 'addModel', 'deleteModel'],
   conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'usage', 'branches'],
   chat: ['send', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
   projects: ['list', 'add', 'update', 'remove'],

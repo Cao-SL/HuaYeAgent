@@ -31,7 +31,7 @@ export function useModelOptions(): Array<{ providerId: string; providerName: str
     () =>
       providers
         .filter((p) => p.enabled && (p.hasKey || p.protocol === 'mock'))
-        .map((p) => ({ providerId: p.id, providerName: providerDisplayName(p), models: models.filter((m) => m.providerId === p.id && m.enabled) }))
+        .map((p) => ({ providerId: p.id, providerName: providerDisplayName(p), models: models.filter((m) => m.providerId === p.id) }))
         .filter((g) => g.models.length > 0),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- lang 不在回调里直接读取，但决定 providerDisplayName 的结果
     [providers, models, lang],

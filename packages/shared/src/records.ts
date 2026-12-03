@@ -19,9 +19,8 @@ export interface ProviderRecord {
   createdAt: number;
 }
 
-/** capabilities 为生效值（自动识别结果叠加 capabilityOverrides）。 */
+/** capabilities 为生效值（自动识别结果叠加 capabilityOverrides）。列表里的模型就是可用模型，不再有单独的启用状态。 */
 export interface ModelRecord extends ModelInfo {
-  enabled: boolean;
   sort: number;
   /** 用户手动修正过的能力；没有修正时不存在 */
   capabilityOverrides?: ModelCapabilityOverrides;

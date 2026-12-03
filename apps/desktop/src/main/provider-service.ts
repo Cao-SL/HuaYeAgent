@@ -2,16 +2,19 @@ import {
   createProvider,
   getModelInfo,
   guessProtocolFromKey,
+  pickRecommendedModel,
   testConnection,
 } from '@huaye/providers';
 import { newId, type ModelInfo, type ModelProvider, type ProviderConfig, type ProviderError } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
-import type { ProviderInput, TestResult } from '../shared/api';
+import type { CatalogResult, ProviderInput, TestResult } from '../shared/api';
 import { mt } from './i18n';
 
 /** 管理 provider 实例（按配置缓存）与模型列表刷新 */
 export class ProviderService {
   private cache = new Map<string, { key: string; provider: ModelProvider }>();
+  /** 远端模型清单只缓存在内存：重启后重新拉取即可，持久化反而要处理过期。 */
+  private catalogs = new Map<string, ModelInfo[]>();
 
   constructor(private readonly store: Store) {}
 
@@ -29,6 +32,7 @@ export class ProviderService {
   }
 
   invalidate(providerId: string): void {
+    this.catalogs.delete(providerId);
     this.cache.delete(providerId);
   }
 
@@ -43,8 +47,8 @@ export class ProviderService {
     return guessProtocolFromKey(key);
   }
 
-  /** 测试已保存的服务商，成功则刷新模型列表 */
-  async test(providerId: string): Promise<TestResult> {
+  /** 拉取服务商的模型清单（同时验证连接）。不写数据库。 */
+  private async fetchModels(providerId: string): Promise<{ ok: true; models: ModelInfo[] } | { ok: false; error: ProviderError }> {
     let provider: ModelProvider;
     try {
       provider = this.get(providerId);
@@ -55,17 +59,53 @@ export class ProviderService {
     const timer = setTimeout(() => ctrl.abort(), 30_000);
     try {
       const r = await testConnection(provider, ctrl.signal);
-      if (!r.ok) return { ok: false, error: r.error };
-      if (r.models.length) {
-        this.store.replaceModels(
-          providerId,
-          r.models.map((m) => ({ ...m, providerId })),
-        );
-      }
-      return { ok: true, models: r.models.length };
+      return r.ok ? { ok: true, models: r.models.map((m) => ({ ...m, providerId })) } : { ok: false, error: r.error };
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * 测试已保存的服务商。成功时缓存清单，并用它更新已添加模型的元数据；
+   * 不新增也不删除模型，添加哪些由用户在「可添加的模型」里决定。
+   */
+  async test(providerId: string): Promise<TestResult> {
+    const r = await this.fetchModels(providerId);
+    if (!r.ok) return r;
+    this.catalogs.set(providerId, r.models);
+    if (r.models.length) this.store.refreshModelMetadata(providerId, r.models);
+    return { ok: true, models: r.models.length, added: this.store.listModels(providerId).length };
+  }
+
+  /** 可添加的模型清单。默认用缓存（保存后刚测试过就不必再拉一次），refresh 时重新拉取。 */
+  async catalog(providerId: string, refresh = false): Promise<CatalogResult> {
+    let models = this.catalogs.get(providerId);
+    if (!models || refresh) {
+      const r = await this.test(providerId);
+      if (!r.ok) return r;
+      models = this.catalogs.get(providerId) ?? [];
+    }
+    const have = new Set(this.store.listModels(providerId).map((m) => m.id));
+    const protocol = this.store.getProvider(providerId)?.protocol ?? 'openai';
+    return {
+      ok: true,
+      models: models.map((m) => ({ ...m, added: have.has(m.id) })),
+      recommended: pickRecommendedModel(protocol, models.filter((m) => !have.has(m.id)).map((m) => m.id)),
+    };
+  }
+
+  /**
+   * 添加模型：优先用清单里的元数据，清单里没有（手动输入的 ID）时按内置表推断。
+   * 已添加的跳过。返回新增的 ID。
+   */
+  addModels(providerId: string, ids: readonly string[]): string[] {
+    const cached = new Map((this.catalogs.get(providerId) ?? []).map((m) => [m.id, m]));
+    const protocol = this.store.getProvider(providerId)?.protocol ?? 'openai';
+    const infos = [...new Set(ids)].map((id) => cached.get(id) ?? getModelInfo(protocol, id, providerId));
+    return this.store.addModels(
+      providerId,
+      infos.map((m) => ({ ...m, providerId })),
+    );
   }
 
   async testDraft(input: ProviderInput): Promise<TestResult> {

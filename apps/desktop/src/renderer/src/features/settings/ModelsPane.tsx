@@ -1,4 +1,4 @@
-import { ChevronRight, Eye, EyeOff, KeyRound, Plus, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { ChevronRight, Eye, EyeOff, KeyRound, ListPlus, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { ModelCapabilityOverrides, ModelRecord, Protocol, ProviderRecord } from '@huaye/shared';
 import {
@@ -28,6 +28,7 @@ import {
   protocolOptions as baseProtocolOptions,
   providerDisplayName,
 } from './constants';
+import { ModelCatalogPanel } from './ModelCatalogPanel';
 import {
   deleteWithUndo,
   Disclosure,
@@ -44,6 +45,8 @@ export function ModelsPane(): ReactElement {
   const providers = useApp((s) => s.providers);
   const pendingDeletes = usePendingDeletes();
   const [expanded, setExpanded] = useState<string | null>(null);
+  // 新建服务商测试成功后，对应卡片挂载时自动展开「可添加的模型」
+  const [pickFor, setPickFor] = useState<string | null>(null);
   const visible = providers.filter((p) => !pendingDeletes.has(`provider:${p.id}`));
   const t = useT();
 
@@ -61,7 +64,10 @@ export function ModelsPane(): ReactElement {
         <ProviderCard
           expanded
           onToggle={() => setExpanded(null)}
-          onSaved={(rec) => setExpanded(rec.id)}
+          onSaved={(rec, pickModels) => {
+            setExpanded(rec.id);
+            if (pickModels) setPickFor(rec.id);
+          }}
           onCancel={() => setExpanded(null)}
         />
       ) : null}
@@ -73,6 +79,8 @@ export function ModelsPane(): ReactElement {
           onToggle={() => setExpanded(expanded === p.id ? null : p.id)}
           onSaved={(rec) => setExpanded(rec.id)}
           onCancel={() => setExpanded(null)}
+          pickModels={pickFor === p.id}
+          onPickShown={() => setPickFor(null)}
         />
       ))}
       {visible.length === 0 && expanded !== NEW ? (
@@ -111,16 +119,19 @@ function ProviderCard({
   onToggle,
   onSaved,
   onCancel,
+  pickModels = false,
+  onPickShown,
 }: {
   provider?: ProviderRecord;
   expanded: boolean;
   onToggle: () => void;
-  onSaved: (rec: ProviderRecord) => void;
+  onSaved: (rec: ProviderRecord, pickModels: boolean) => void;
   onCancel: () => void;
+  pickModels?: boolean;
+  onPickShown?: () => void;
 }): ReactElement {
   const models = useApp((s) => s.models);
   const count = provider ? models.filter((m) => m.providerId === provider.id).length : 0;
-  const enabledCount = provider ? models.filter((m) => m.providerId === provider.id && m.enabled).length : 0;
   const t = useT();
 
   const toggleEnabled = async (enabled: boolean) => {
@@ -163,7 +174,7 @@ function ProviderCard({
                 <Badge tone="warning">{t('models.noKey')}</Badge>
               )}
               <span className="ml-auto shrink-0 pl-2 text-xs text-tertiary">
-                {count ? t('models.count', { enabled: enabledCount, count }) : t('models.none')}
+                {count ? t('models.count', { count }) : t('models.none')}
               </span>
             </>
           ) : null}
@@ -179,7 +190,7 @@ function ProviderCard({
       {expanded ? (
         <div className="animate-rise-in border-t border-border">
           <ProviderEditor provider={provider} onSaved={onSaved} onCancel={onCancel} />
-          {provider ? <ModelList provider={provider} /> : null}
+          {provider ? <ModelList provider={provider} pickModels={pickModels} onPickShown={onPickShown} /> : null}
         </div>
       ) : null}
     </div>
@@ -200,7 +211,7 @@ function ProviderEditor({
   onCancel,
 }: {
   provider?: ProviderRecord;
-  onSaved: (rec: ProviderRecord) => void;
+  onSaved: (rec: ProviderRecord, pickModels: boolean) => void;
   onCancel: () => void;
 }): ReactElement {
   const [name, setName] = useState(provider?.name ?? '');
@@ -271,7 +282,7 @@ function ProviderEditor({
     setStatus(null);
     try {
       if (provider && !dirty) {
-        // 已保存的服务直接测试，主进程会顺带刷新模型列表
+        // 已保存的服务直接测试，主进程会顺带更新已添加模型的元数据
         setStatus(resultStatus(await api.providers.test(provider.id)));
         await useApp.getState().refreshProviders();
       } else {
@@ -310,10 +321,11 @@ function ProviderEditor({
         toast.warning(t('models.addedButFailed', { name: rec.name }), { description: describeProviderError(result.error) });
       } else {
         toast.success(t('models.added', { name: rec.name }), {
-          description: result?.ok ? t('models.fetched', { count: result.models }) : undefined,
+          description: result?.ok && result.models ? t('models.fetchedPick', { count: result.models }) : undefined,
         });
       }
-      onSaved(rec);
+      // 新建的服务商列表是空的：拿到清单就直接展开挑选，不让用户再找按钮
+      onSaved(rec, !provider && Boolean(result?.ok && result.models));
     } catch (e) {
       setStatus({ tone: 'danger', text: errorMessage(e) });
     } finally {
@@ -463,18 +475,35 @@ function ProviderEditor({
 async function ensureDefaultModel(providerId: string): Promise<void> {
   const { settings, models, updateSettings } = useApp.getState();
   if (settings.defaultProviderId && settings.defaultModel) return;
-  const first = models.find((m) => m.providerId === providerId && m.enabled);
+  const first = models.find((m) => m.providerId === providerId);
   if (first) await updateSettings({ defaultProviderId: providerId, defaultModel: first.id });
 }
 
-function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
+function ModelList({
+  provider,
+  pickModels,
+  onPickShown,
+}: {
+  provider: ProviderRecord;
+  pickModels: boolean;
+  onPickShown?: () => void;
+}): ReactElement {
   const allModels = useApp((s) => s.models);
   const pendingDeletes = usePendingDeletes();
   const [filter, setFilter] = useState('');
   const [newId, setNewId] = useState('');
   const [adding, setAdding] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
+  // key 变化即重新挂载面板、重新拉取清单
+  const [catalog, setCatalog] = useState<{ key: number; refresh: boolean; preselect: boolean } | null>(
+    pickModels ? { key: 0, refresh: false, preselect: true } : null,
+  );
   const t = useT();
+
+  useEffect(() => {
+    if (pickModels) onPickShown?.();
+    // 只在挂载时消费一次「新建后自动展开」的标记
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const models = useMemo(
     () => allModels.filter((m) => m.providerId === provider.id && !pendingDeletes.has(`model:${provider.id}:${m.id}`)),
@@ -482,19 +511,6 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
   );
   const q = filter.trim().toLowerCase();
   const shown = q ? models.filter((m) => m.id.toLowerCase().includes(q) || m.displayName.toLowerCase().includes(q)) : models;
-
-  const setEnabled = async (m: ModelRecord, enabled: boolean) => {
-    // 乐观更新：开关要即时响应，失败再以服务端为准
-    useApp.setState((s) => ({
-      models: s.models.map((x) => (x.providerId === m.providerId && x.id === m.id ? { ...x, enabled } : x)),
-    }));
-    try {
-      await api.providers.setModelEnabled(m.providerId, m.id, enabled);
-    } catch (e) {
-      toast.error(t('common.actionFailed'), { description: errorMessage(e) });
-    }
-    await useApp.getState().refreshProviders();
-  };
 
   const saveOverrides = async (m: ModelRecord, overrides: ModelCapabilityOverrides | null) => {
     try {
@@ -553,18 +569,11 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
     });
   };
 
-  const refresh = async () => {
-    setRefreshing(true);
-    try {
-      const r = await api.providers.test(provider.id);
-      if (r.ok) toast.success(t('models.refreshed', { count: r.models }));
-      else toast.error(t('common.refreshFailed'), { description: describeProviderError(r.error) });
-      await useApp.getState().refreshProviders();
-    } catch (e) {
-      toast.error(t('common.refreshFailed'), { description: errorMessage(e) });
-    } finally {
-      setRefreshing(false);
-    }
+  const openCatalog = () => setCatalog({ key: Date.now(), refresh: true, preselect: false });
+
+  const onAdded = async () => {
+    setCatalog(null);
+    await ensureDefaultModel(provider.id);
   };
 
   return (
@@ -572,11 +581,7 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
       <div className="flex items-center gap-2">
         <h4 className="flex-1 text-xs font-medium text-secondary">
           {t('models.models')}
-          {models.length ? (
-            <span className="ml-1.5 font-normal text-tertiary">
-              {t('models.enabledCount', { enabled: models.filter((m) => m.enabled).length, count: models.length })}
-            </span>
-          ) : null}
+          {models.length ? <span className="ml-1.5 font-normal tabular-nums text-tertiary">{models.length}</span> : null}
         </h4>
         {models.length > 8 ? (
           <Input
@@ -589,8 +594,21 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
             onChange={(e) => setFilter(e.target.value)}
           />
         ) : null}
-        <IconButton size="sm" label={t('models.refresh')} icon={<RefreshCw />} loading={refreshing} onClick={() => void refresh()} />
+        <Button size="sm" icon={<ListPlus />} onClick={openCatalog}>
+          {t('models.fetchCatalog')}
+        </Button>
       </div>
+
+      {catalog ? (
+        <ModelCatalogPanel
+          key={catalog.key}
+          provider={provider}
+          refresh={catalog.refresh}
+          preselectRecommended={catalog.preselect}
+          onClose={() => setCatalog(null)}
+          onAdded={() => void onAdded()}
+        />
+      ) : null}
 
       {models.length ? (
         <div className="flex max-h-64 flex-col divide-y divide-border overflow-y-auto rounded-md border border-border bg-surface">
@@ -623,23 +641,24 @@ function ModelList({ provider }: { provider: ProviderRecord }): ReactElement {
                     </ToggleChip>
                   );
                 })}
-                {m.capabilities.tools ? <Badge>{t('models.cap.tools')}</Badge> : null}
+                {/* 始终占位：有的模型有「工具」有的没有，条件渲染会让同一列表里的按钮左右错位 */}
+                <Badge className={cn(!m.capabilities.tools && 'invisible')}>{t('models.cap.tools')}</Badge>
               </div>
-              {m.capabilityOverrides ? (
-                <IconButton size="xs" label={t('models.capsResetAction')} icon={<RotateCcw />} onClick={() => void resetCaps(m)} />
-              ) : null}
+              {/* 固定槽位：没有修正时隐藏但仍占位，切换识图 / 思考时删除按钮不会被挤动 */}
+              <IconButton
+                size="xs"
+                label={t('models.capsResetAction')}
+                icon={<RotateCcw />}
+                className={cn(!m.capabilityOverrides && 'invisible')}
+                disabled={!m.capabilityOverrides}
+                onClick={() => void resetCaps(m)}
+              />
               <IconButton
                 size="xs"
                 label={t('models.removeModel')}
                 icon={<Trash2 />}
                 className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                 onClick={() => remove(m)}
-              />
-              <Switch
-                size="sm"
-                aria-label={t('common.enableName', { name: m.displayName || m.id })}
-                checked={m.enabled}
-                onCheckedChange={(v) => void setEnabled(m, v)}
               />
             </div>
           ))}

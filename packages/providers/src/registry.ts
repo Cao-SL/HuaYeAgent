@@ -214,3 +214,30 @@ function stripUndefined<T extends object>(o: T): Partial<T> {
   for (const [k, v] of Object.entries(o)) if (v !== undefined) (out as Record<string, unknown>)[k] = v;
   return out;
 }
+
+/**
+ * 新建服务商后在「可添加的模型」里预选的常用模型，按优先级排列。
+ * 只预选一个：让用户一步就能开始对话，又不会把整份清单塞进列表。
+ */
+export const RECOMMENDED_MODELS: Readonly<Record<Protocol, readonly string[]>> = {
+  anthropic: ['claude-sonnet-5-5', 'claude-sonnet-5', 'claude-opus-5-5', 'claude-sonnet-4-6', 'claude-sonnet-4-5', 'claude-sonnet-4'],
+  openai: ['gpt-5', 'gpt-5-mini', 'gpt-4.1', 'gpt-4o'],
+  gemini: ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-3-pro-preview'],
+  mock: ['mock-fast'],
+};
+
+/**
+ * 从清单里挑推荐模型：先精确匹配，再按归一化 ID 匹配（中转站常带 `vendor/` 前缀或大小写不同）。
+ * 都没有时返回 undefined，由界面让用户自己选。
+ */
+export function pickRecommendedModel(protocol: Protocol, ids: readonly string[]): string | undefined {
+  const wanted = RECOMMENDED_MODELS[protocol] ?? [];
+  const exact = new Set(ids);
+  const hit = wanted.find((w) => exact.has(w));
+  if (hit) return hit;
+  for (const w of wanted) {
+    const found = ids.find((id) => normalizeModelId(id) === w);
+    if (found) return found;
+  }
+  return undefined;
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { newId, type CanonicalMessage } from '@huaye/shared';
 import { Store, type SecretCodec } from './store';
-import { schemaVersion } from './db';
+import { migrate, schemaVersion } from './db';
 
 const rot: SecretCodec = {
   encrypt: (s) => 'enc:' + [...s].reverse().join(''),
@@ -47,30 +47,41 @@ describe('Store', () => {
     expect(s.getProvider(p.id)?.hasKey).toBe(false);
   });
 
-  it('replaceModels keeps enabled flags and cascades on provider delete', () => {
+  it('addModels appends new ids only; refreshModelMetadata updates without adding or deleting', () => {
     const p = s.upsertProvider({ name: 'A', protocol: 'anthropic', apiKey: 'k' });
     const base = { providerId: p.id, contextWindow: 1000, maxOutputTokens: 100, capabilities: { vision: true, tools: true, thinking: false } };
-    s.replaceModels(p.id, [{ ...base, id: 'm1', displayName: 'M1' }, { ...base, id: 'm2', displayName: 'M2' }]);
-    s.setModelEnabled(p.id, 'm1', false);
-    s.replaceModels(p.id, [{ ...base, id: 'm1', displayName: 'M1' }, { ...base, id: 'm3', displayName: 'M3' }]);
-    expect(s.listModels(p.id).map((m) => [m.id, m.enabled])).toEqual([['m1', false], ['m3', true]]);
+    expect(s.addModels(p.id, [{ ...base, id: 'm1', displayName: 'M1' }, { ...base, id: 'm2', displayName: 'M2' }])).toEqual(['m1', 'm2']);
+    // 已存在的跳过，新的排到末尾
+    expect(s.addModels(p.id, [{ ...base, id: 'm1', displayName: 'changed' }, { ...base, id: 'custom', displayName: 'custom' }])).toEqual(['custom']);
+    expect(s.listModels(p.id).map((m) => [m.id, m.displayName])).toEqual([['m1', 'M1'], ['m2', 'M2'], ['custom', 'custom']]);
+
+    // 清单里没有 custom、多了 m3：不删 custom，也不加 m3
+    const n = s.refreshModelMetadata(p.id, [
+      { ...base, id: 'm1', displayName: 'M1 new', contextWindow: 5000 },
+      { ...base, id: 'm3', displayName: 'M3' },
+    ]);
+    expect(n).toBe(1);
+    expect(s.listModels(p.id).map((m) => [m.id, m.displayName, m.contextWindow])).toEqual([
+      ['m1', 'M1 new', 5000],
+      ['m2', 'M2', 1000],
+      ['custom', 'custom', 1000],
+    ]);
     s.deleteProvider(p.id);
     expect(s.listModels()).toHaveLength(0);
   });
 
-  it('capability overrides merge into effective caps and survive refresh / enable toggles', () => {
+  it('capability overrides merge into effective caps and survive metadata refresh', () => {
     const p = s.upsertProvider({ name: 'A', protocol: 'openai', apiKey: 'k' });
     const base = { providerId: p.id, contextWindow: 1000, maxOutputTokens: 100, capabilities: { vision: false, tools: true, thinking: false } };
-    s.replaceModels(p.id, [{ ...base, id: 'qwen', displayName: 'Qwen' }]);
+    s.addModels(p.id, [{ ...base, id: 'qwen', displayName: 'Qwen' }]);
     expect(s.getModel(p.id, 'qwen')?.capabilityOverrides).toBeUndefined();
 
     s.setModelCapabilityOverrides(p.id, 'qwen', { vision: true });
     expect(s.getModel(p.id, 'qwen')).toMatchObject({ capabilities: { vision: true, tools: true, thinking: false }, capabilityOverrides: { vision: true } });
 
-    // 刷新列表：识别值更新（thinking 变 true），修正保留
-    s.replaceModels(p.id, [{ ...base, id: 'qwen', displayName: 'Qwen', capabilities: { vision: false, tools: true, thinking: true } }]);
-    s.setModelEnabled(p.id, 'qwen', false);
-    expect(s.getModel(p.id, 'qwen')).toMatchObject({ enabled: false, capabilities: { vision: true, thinking: true }, capabilityOverrides: { vision: true } });
+    // 刷新：识别值更新（thinking 变 true），修正保留
+    s.refreshModelMetadata(p.id, [{ ...base, id: 'qwen', displayName: 'Qwen', capabilities: { vision: false, tools: true, thinking: true } }]);
+    expect(s.getModel(p.id, 'qwen')).toMatchObject({ capabilities: { vision: true, thinking: true }, capabilityOverrides: { vision: true } });
 
     // 修正值等于识别值时也保留：用户的明确意图，不随识别结果漂移
     s.setModelCapabilityOverrides(p.id, 'qwen', { vision: true, thinking: false });
@@ -82,6 +93,31 @@ describe('Store', () => {
     const raw = s.db.prepare('SELECT capabilities, capability_overrides FROM models').get() as Record<string, unknown>;
     expect(raw.capability_overrides).toBeNull();
     expect(JSON.parse(String(raw.capabilities))).toEqual({ vision: false, tools: true, thinking: true });
+  });
+
+  it('migration drops unused disabled models and keeps the rest as usable', () => {
+    const p = s.upsertProvider({ name: 'A', protocol: 'openai', apiKey: 'k' });
+    const base = { providerId: p.id, contextWindow: 1000, maxOutputTokens: 100, capabilities: { vision: false, tools: true, thinking: false } };
+    const ids = ['on', 'off-unused', 'off-override', 'off-conv', 'off-project', 'off-default', 'off-title', 'off-other-provider-conv'];
+    s.addModels(p.id, ids.map((id) => ({ ...base, id, displayName: id })));
+    s.db.prepare(`UPDATE models SET enabled = 0 WHERE id LIKE 'off-%'`).run();
+    s.setModelCapabilityOverrides(p.id, 'off-override', { vision: true });
+    s.createConversation({ providerId: p.id, model: 'off-conv' });
+    // 同名模型但属于别的服务商，不算在用
+    s.createConversation({ providerId: 'other', model: 'off-other-provider-conv' });
+    const proj = s.addProject({ name: 'x', path: 'D:/tmp/x' });
+    s.updateProject(proj.id, { providerId: p.id, model: 'off-project' });
+    s.updateSettings({ defaultProviderId: p.id, defaultModel: 'off-default', titleModel: 'off-title' });
+
+    // 回退一个版本再迁移，只重放最后一条
+    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 1}`);
+    migrate(s.db);
+
+    expect(s.listModels(p.id).map((m) => m.id).sort()).toEqual(
+      ['on', 'off-override', 'off-conv', 'off-project', 'off-default', 'off-title'].sort(),
+    );
+    const disabled = s.db.prepare('SELECT COUNT(*) AS n FROM models WHERE enabled = 0').get() as { n: number };
+    expect(disabled.n).toBe(0);
   });
 
   it('settings without thinkingEffort default to medium', () => {
