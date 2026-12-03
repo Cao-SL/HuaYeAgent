@@ -15,6 +15,11 @@ export type AgentEvent =
   | { type: 'message_end'; runId: string; message: CanonicalMessage }
   | { type: 'usage'; runId: string; usage: Usage }
   | { type: 'compacted'; runId: string; summary: string }
+  /**
+   * 运行中排队的用户输入有变化（由宿主发出，agent-core 不产生）。ids 为仍在排队的项；
+   * returned 为运行异常结束、不再自动发送的项，界面应把它们退回输入框。
+   */
+  | { type: 'queue_updated'; runId: string; ids: string[]; returned?: string[] }
   | {
       type: 'run_end';
       runId: string;

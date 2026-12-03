@@ -8,7 +8,14 @@ import type {
   Usage,
 } from '@huaye/shared';
 import { api } from '../lib/api';
-import type { BranchInfo } from '../../../shared/api';
+import type { Attachment, BranchInfo } from '../../../shared/api';
+
+/** 运行中排队的输入。内容只存在发起发送的窗口里：主进程事件只带 ID，附件不必来回传 */
+export interface QueuedItem {
+  id: string;
+  text: string;
+  attachments: Attachment[];
+}
 
 /** 正在流式生成的助手消息 */
 export interface LiveMessage {
@@ -41,6 +48,14 @@ interface ChatState {
   durations: Record<string, number>;
   /** 最近一次运行的结束原因（用于错误提示） */
   lastEnd: Record<string, { reason: string; error?: string } | undefined>;
+  /** 会话 → 排队中的输入（按发送顺序） */
+  queued: Record<string, QueuedItem[] | undefined>;
+  /** 会话 → 运行被停止 / 出错后退回的排队项，等输入框取走 */
+  returned: Record<string, QueuedItem[] | undefined>;
+  addQueued(conversationId: string, item: QueuedItem): void;
+  /** 本地先移除，再让主进程撤回；已交给模型时返回 false，并保留对话流里的那条 */
+  unqueue(conversationId: string, id: string): Promise<QueuedItem | null>;
+  takeReturned(conversationId: string): QueuedItem[];
   /** 会话 → 分叉点摘要 */
   branches: Record<string, Record<string, BranchInfo> | undefined>;
   refreshBranches(conversationId: string): void;
@@ -59,6 +74,28 @@ export const useChat = create<ChatState>((set, get) => ({
   durations: {},
   lastEnd: {},
   branches: {},
+  queued: {},
+  returned: {},
+
+  addQueued(conversationId, item) {
+    const list = get().queued[conversationId] ?? [];
+    if (list.some((q) => q.id === item.id)) return;
+    set({ queued: { ...get().queued, [conversationId]: [...list, item] } });
+  },
+
+  async unqueue(conversationId, id) {
+    const item = get().queued[conversationId]?.find((q) => q.id === id);
+    if (!item) return null;
+    if (!(await api.chat.unqueue(conversationId, id))) return null;
+    set({ queued: { ...get().queued, [conversationId]: (get().queued[conversationId] ?? []).filter((q) => q.id !== id) } });
+    return item;
+  },
+
+  takeReturned(conversationId) {
+    const items = get().returned[conversationId] ?? [];
+    if (items.length) set({ returned: { ...get().returned, [conversationId]: undefined } });
+    return items;
+  },
 
   refreshBranches(conversationId) {
     void api.conversations.branches(conversationId).then((b) => set({ branches: { ...get().branches, [conversationId]: b } }));
@@ -192,6 +229,17 @@ export const useChat = create<ChatState>((set, get) => ({
       case 'compacted':
         if (run) patchRun({ compacted: e.summary });
         break;
+      case 'queue_updated': {
+        const list = s.queued[cid] ?? [];
+        const keep = new Set(e.ids);
+        const back = new Set(e.returned ?? []);
+        const returned = list.filter((q) => back.has(q.id));
+        set({
+          queued: { ...s.queued, [cid]: list.filter((q) => keep.has(q.id)) },
+          ...(returned.length ? { returned: { ...s.returned, [cid]: [...(s.returned[cid] ?? []), ...returned] } } : {}),
+        });
+        break;
+      }
       case 'run_end': {
         const runs = { ...s.runs };
         delete runs[cid];

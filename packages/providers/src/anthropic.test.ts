@@ -191,6 +191,17 @@ describe('Anthropic 适配器', () => {
     expect(ff.requests[0]!.headers.get('x-api-key')).toBe('test-key');
   });
 
+  it('工具结果后紧跟用户插话（M6-14）：并入同一条 user，tool_result 在前', () => {
+    const out = toAnthropicMessages([
+      msg('user', '读 a'),
+      msg('assistant', [{ type: 'tool_call', id: 'c1', name: 'read', input: { path: 'a' } }]),
+      msg('tool', [{ type: 'tool_result', callId: 'c1', name: 'read', content: [{ type: 'text', text: 'A' }] }]),
+      msg('user', '顺便读 b'),
+    ]);
+    expect(out.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+    expect((out[2]!.content as Array<{ type: string }>).map((b) => b.type)).toEqual(['tool_result', 'text']);
+  });
+
   it('首条为 assistant 时补 user 占位', () => {
     const out = toAnthropicMessages([msg('assistant', '欢迎'), msg('user', 'hi')]);
     expect(out[0]).toEqual({ role: 'user', content: [{ type: 'text', text: '(开始对话)' }] });

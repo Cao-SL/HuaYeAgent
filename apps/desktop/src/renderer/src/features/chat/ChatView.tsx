@@ -303,6 +303,8 @@ export function ChatView(): ReactElement {
   const defaults = useDefaultModel();
   const messages = useChat((s) => (activeId ? (s.messages[activeId] ?? EMPTY) : EMPTY));
   const run = useChat((s) => (activeId ? s.runs[activeId] : undefined));
+  const queued = useChat((s) => (activeId ? s.queued[activeId] : undefined));
+  const returnedCount = useChat((s) => (activeId ? (s.returned[activeId]?.length ?? 0) : 0));
   const composer = useRef<ComposerHandle>(null);
   const todos = useCurrentTodos(messages, run);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -358,7 +360,8 @@ export function ChatView(): ReactElement {
         cid = created.id;
       }
       scroll.pin();
-      await api.chat.send({ conversationId: cid, text, attachments, providerId: model.providerId, model: model.model, mode, thinking: settings.thinkingEnabled, thinkingEffort: settings.thinkingEffort });
+      const r = await api.chat.send({ conversationId: cid, text, attachments, providerId: model.providerId, model: model.model, mode, thinking: settings.thinkingEnabled, thinkingEffort: settings.thinkingEffort });
+      if (r.queuedId) useChat.getState().addQueued(cid, { id: r.queuedId, text, attachments });
       return true;
     } catch (e) {
       toast.error((e as Error).message);
@@ -385,6 +388,10 @@ export function ChatView(): ReactElement {
       onSend={send}
       onStop={() => activeId && void api.chat.stop(activeId)}
       onEditLast={editLast}
+      queued={queued}
+      onUnqueue={(id) => (activeId ? useChat.getState().unqueue(activeId, id) : Promise.resolve(null))}
+      returnedCount={returnedCount}
+      takeReturned={() => (activeId ? useChat.getState().takeReturned(activeId) : [])}
       contextMeter={conv ? <ContextMeter conversation={conv} messages={messages} liveUsage={run?.usage} model={model} /> : null}
     />
   );

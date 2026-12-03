@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, 
 import {
   ArrowUp,
   AtSign,
+  Clock3,
   FileText,
   FolderOpen,
   ImagePlus,
@@ -13,9 +14,10 @@ import {
   ClipboardList,
   MessageSquarePlus,
 } from 'lucide-react';
-import { IconButton, Tooltip, cn, toast, toastUndo } from '@huaye/ui';
+import { Badge, IconButton, Tooltip, cn, toast, toastUndo } from '@huaye/ui';
 import type { PermissionMode } from '@huaye/shared';
-import { TEXT_ATTACHMENT_MAX_CHARS, type Attachment } from '../../../../shared/api';
+import { QUEUE_LIMIT, TEXT_ATTACHMENT_MAX_CHARS, type Attachment } from '../../../../shared/api';
+import type { QueuedItem } from '../../stores/chat';
 import { api, modKey } from '../../lib/api';
 import { basename, fileToBase64, formatBytes } from '../../lib/format';
 import { useApp, useCurrentProject } from '../../stores/app';
@@ -49,6 +51,13 @@ interface Props {
   contextMeter?: ReactNode;
   /** 输入框为空时按 ↑ 编辑上一条消息 */
   onEditLast?(): void;
+  /** 运行中排队的消息，显示在输入框上方 */
+  queued?: QueuedItem[];
+  /** 撤回排队项；已交给模型时返回 null */
+  onUnqueue?(id: string): Promise<QueuedItem | null>;
+  /** 运行被停止后退回的排队项条数；变化时调用 takeReturned 取走并放回输入框 */
+  returnedCount?: number;
+  takeReturned?(): QueuedItem[];
   placeholder?: string;
   autoFocus?: boolean;
   /** 草稿持久化键（每个会话独立） */
@@ -61,6 +70,16 @@ interface PendingFile extends Attachment {
 }
 
 const MAX_FILE = 20 * 1024 * 1024;
+const EMPTY_QUEUE: QueuedItem[] = [];
+
+function toPending(a: Attachment): PendingFile {
+  return {
+    ...a,
+    // base64 每 4 个字符对应 3 字节；只用于显示大小
+    size: Math.floor((a.data.length * 3) / 4),
+    preview: a.mimeType.startsWith('image/') ? `data:${a.mimeType};base64,${a.data}` : undefined,
+  };
+}
 
 // 模板是发给模型的提示词起稿，跟随界面语言，让用户用自己的语言继续写
 const COMMANDS: ReadonlyArray<{
@@ -89,6 +108,7 @@ const drafts = new Map<string, string>();
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(props, ref): ReactElement {
   const { running, model, mode, thinking, draftKey } = props;
+  const queued = props.queued ?? EMPTY_QUEUE;
   const [text, setText] = useState(() => drafts.get(draftKey) ?? '');
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -139,6 +159,34 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 280)}px`;
   }, [text]);
+
+  /** 排队项放回输入框：它们先写，排在当前草稿前面 */
+  const restore = (items: QueuedItem[]) => {
+    if (!items.length) return;
+    const texts = items.map((i) => i.text).filter((x) => x.trim());
+    setText((cur) => [...texts, cur].filter((x) => x.trim()).join('\n\n'));
+    setFiles((cur) => [...items.flatMap((i) => i.attachments.map(toPending)), ...cur]);
+    requestAnimationFrame(() => taRef.current?.focus());
+  };
+
+  const { returnedCount, takeReturned } = props;
+  useEffect(() => {
+    if (!returnedCount || !takeReturned) return;
+    restore(takeReturned());
+    toast(translate('composer.queue.returned'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在有新退回项、或切到有退回项的会话时处理一次
+  }, [returnedCount, draftKey]);
+
+  const pullBack = async (id: string) => {
+    const item = await props.onUnqueue?.(id);
+    if (item) restore([item]);
+  };
+
+  const withdraw = async (id: string) => {
+    const item = await props.onUnqueue?.(id);
+    // 撤销只放回输入框、不重新排队：此时运行可能已进入下一步，让用户自己决定何时再发
+    if (item) toastUndo(translate('composer.queue.withdrawn'), () => restore([item]));
+  };
 
   const commands = useMemo(() => {
     if (!/^\/\S*$/.test(text)) return [];
@@ -247,9 +295,13 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   };
 
   const send = async () => {
-    if (running || sending) return;
+    if (sending) return;
     const trimmed = text.trim();
     if (!trimmed && files.length === 0) return;
+    if (running && queued.length >= QUEUE_LIMIT) {
+      toast.error(translate('composer.queue.full', { count: QUEUE_LIMIT }));
+      return;
+    }
     setSending(true);
     try {
       const ok = await props.onSend({
@@ -342,6 +394,37 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
         </div>
       )}
 
+      {queued.length > 0 && (
+        <ul aria-label={t('composer.queue.label')} className="flex flex-col gap-0.5 border-b border-border px-2 py-1.5">
+          {queued.map((q) => {
+            const label = q.text.trim() || q.attachments.map((a) => a.name).join('、');
+            return (
+              <li key={q.id} className="animate-rise-in flex h-8 items-center gap-2 rounded-md pr-1 pl-2 hover:bg-subtle">
+                <Clock3 className="size-3.5 shrink-0 text-tertiary" strokeWidth={1.75} />
+                <Tooltip content={label.slice(0, 300)}>
+                  <button
+                    type="button"
+                    aria-label={t('composer.queue.edit', { text: label.slice(0, 80) })}
+                    onClick={() => void pullBack(q.id)}
+                    className="min-w-0 flex-1 truncate rounded-sm text-left text-sm text-secondary hover:text-primary"
+                  >
+                    {label}
+                  </button>
+                </Tooltip>
+                {q.attachments.length > 0 && q.text.trim() ? (
+                  <span className="flex shrink-0 items-center gap-1 text-xs text-tertiary">
+                    <Paperclip className="size-3" strokeWidth={1.75} />
+                    <span className="@max-[36rem]:hidden">{t('composer.queue.attachments', { count: q.attachments.length })}</span>
+                  </span>
+                ) : null}
+                <Badge className="shrink-0">{t('composer.queue.badge')}</Badge>
+                <IconButton size="xs" label={t('composer.queue.withdraw')} icon={<X />} onClick={() => void withdraw(q.id)} />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
       {files.length > 0 && (
         <div className="flex flex-wrap gap-2 px-3 pt-3">
           {files.map((f, i) => (
@@ -379,7 +462,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
         rows={1}
         value={text}
         placeholder={
-          props.placeholder ?? (project ? t('composer.placeholderProject') : t('composer.placeholder'))
+          props.placeholder ??
+          (running
+            ? t('composer.placeholderRunning')
+            : project
+              ? t('composer.placeholderProject')
+              : t('composer.placeholder'))
         }
         onChange={(e) => {
           setText(e.target.value);
@@ -434,6 +522,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
           if (e.key === 'Escape' && running) {
             e.preventDefault();
             props.onStop();
+            return;
+          }
+          if (e.key === 'ArrowUp' && !text && queued.length && files.length === 0) {
+            e.preventDefault();
+            void pullBack(queued[queued.length - 1]!.id);
             return;
           }
           if (e.key === 'ArrowUp' && !text && props.onEditLast) {
@@ -509,7 +602,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
             </button>
           </Tooltip>
           {props.contextMeter}
-          {running ? (
+          {running && (
             <Tooltip content={t('composer.stop')} shortcut="Esc">
               <button
                 type="button"
@@ -520,11 +613,16 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
                 <Square className="size-3 fill-current" strokeWidth={0} />
               </button>
             </Tooltip>
-          ) : (
-            <Tooltip content={t('composer.send')} shortcut={sendOnEnter ? 'Enter' : `${modKey}+Enter`}>
+          )}
+          {/* 运行中有内容才出现发送（排队）：空输入框时停止是唯一的主操作 */}
+          {(!running || canSend) && (
+            <Tooltip
+              content={running ? t('composer.queueSend') : t('composer.send')}
+              shortcut={sendOnEnter ? 'Enter' : `${modKey}+Enter`}
+            >
               <button
                 type="button"
-                aria-label={t('composer.send')}
+                aria-label={running ? t('composer.queueSend') : t('composer.send')}
                 disabled={!canSend}
                 onClick={() => void send()}
                 className={cn(

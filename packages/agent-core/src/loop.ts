@@ -59,6 +59,12 @@ export interface AgentRunParams {
   toolsEnabled?: boolean;
   /** 工具对外外观；缺省时直接使用内部 ID（测试与无 profile 场景） */
   profile?: HarnessProfile;
+  /**
+   * 取走用户在运行中补充的消息（通常是 user 消息）。在每批工具结果之后、以及模型本该结束时调用：
+   * 前者让模型在下一步就看到「插话」，后者让答完后的追问接着在同一轮里处理，不用重开。
+   * 子代理不传。
+   */
+  takeQueued?(): Promise<CanonicalMessage[]>;
   signal: AbortSignal;
 }
 
@@ -362,6 +368,17 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
   let retries = 0;
   deps.emit({ type: 'run_start', runId, conversationId: params.conversationId });
 
+  /** 把排队消息并入本轮；返回是否有新消息 */
+  const drainQueued = async (): Promise<boolean> => {
+    if (!params.takeQueued || params.signal.aborted) return false;
+    const queued = await params.takeQueued();
+    for (const m of queued) {
+      produced.push(m);
+      deps.emit({ type: 'message_end', runId, message: m });
+    }
+    return queued.length > 0;
+  };
+
   const finish = (reason: AgentRunResult['reason'], error?: string): AgentRunResult => {
     deps.emit({ type: 'run_end', runId, reason, ...(error ? { error } : {}) });
     return { runId, messages: produced, reason, usage, ...(error ? { error } : {}) };
@@ -394,8 +411,15 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
         // 只有思考、或被 max_tokens 截断的回复不是「做完了」：评测中这是最常见的半途而废原因
         const hasText = message.content.some((b) => b.type === 'text' && b.text.trim().length > 0);
         const truncated = stopReason === 'max_tokens';
-        if (hasText && !truncated) return finish('done');
+        if (hasText && !truncated) {
+          if (await drainQueued()) {
+            retries = 0;
+            continue;
+          }
+          return finish('done');
+        }
         if (retries >= MAX_EMPTY_RETRIES) {
+          // 这里剩下的排队消息由调用方在运行结束后另起一轮处理
           if (hasText) return finish('done');
           return finish('error', '模型连续没有给出任何回复或操作，已停止。可以换个说法重试，或发送「继续」。');
         }
@@ -420,6 +444,8 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
       const toolMsg: CanonicalMessage = { id: newId('msg'), role: 'tool', content: results, createdAt: Date.now() };
       produced.push(toolMsg);
       deps.emit({ type: 'message_end', runId, message: toolMsg });
+      // 插话点：工具都结束了、下一次请求还没发，此时追加的用户消息不会打断任何调用，协议上也合法
+      await drainQueued();
     }
     return finish('max_steps', `已达到单轮最大步数（${maxSteps}），已暂停。可以发送「继续」让我接着做。`);
   } catch (e) {
