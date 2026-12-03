@@ -1,4 +1,12 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactElement } from 'react';
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import {
   ArrowUp,
   AtSign,
@@ -13,14 +21,15 @@ import {
   ClipboardList,
   MessageSquarePlus,
 } from 'lucide-react';
-import { IconButton, Tooltip, cn, toast } from '@huaye/ui';
+import { IconButton, Tooltip, cn, toast, toastUndo } from '@huaye/ui';
 import type { PermissionMode } from '@huaye/shared';
-import type { Attachment } from '../../../../shared/api';
+import { TEXT_ATTACHMENT_MAX_CHARS, type Attachment } from '../../../../shared/api';
 import { api, modKey } from '../../lib/api';
 import { basename, fileToBase64, formatBytes } from '../../lib/format';
 import { useApp, useCurrentProject } from '../../stores/app';
 import { ModePicker, ModelPicker, ThinkingPicker, useModelRecord, type ModelChoice } from './pickers';
 import type { ThinkingLevel } from '../../lib/thinking';
+import { classifyPaste, nextPastedName, type PasteDecision } from '../../lib/paste';
 import { openProjectFolder } from '../sidebar/Sidebar';
 import { t as translate, useT, type MessageKey } from '../../i18n';
 
@@ -60,7 +69,12 @@ interface PendingFile extends Attachment {
 const MAX_FILE = 20 * 1024 * 1024;
 
 // 模板是发给模型的提示词起稿，跟随界面语言，让用户用自己的语言继续写
-const COMMANDS: ReadonlyArray<{ cmd: string; label: MessageKey; icon: typeof Presentation; template?: MessageKey }> = [
+const COMMANDS: ReadonlyArray<{
+  cmd: string;
+  label: MessageKey;
+  icon: typeof Presentation;
+  template?: MessageKey;
+}> = [
   { cmd: '/ppt', label: 'composer.cmd.ppt', icon: Presentation, template: 'composer.cmd.ppt.template' },
   { cmd: '/image', label: 'composer.cmd.image', icon: ImagePlus, template: 'composer.cmd.image.template' },
   { cmd: '/video', label: 'composer.cmd.video', icon: Video, template: 'composer.cmd.video.template' },
@@ -85,7 +99,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [sending, setSending] = useState(false);
-  const [mention, setMention] = useState<{ query: string; start: number; items: string[]; index: number } | null>(null);
+  const [mention, setMention] = useState<{
+    query: string;
+    start: number;
+    items: string[];
+    index: number;
+  } | null>(null);
   const [cmdIndex, setCmdIndex] = useState(0);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -155,6 +174,34 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     setFiles((cur) => [...cur, ...next]);
   };
 
+  /** 长文本不进输入框：转成文本附件，走与普通文本文件相同的发送链路 */
+  const attachPastedText = async (
+    pasted: string,
+    decision: Extract<PasteDecision, { kind: 'attachment' }>,
+    selection: { start: number; end: number },
+  ) => {
+    const name = nextPastedName(
+      translate('composer.pastedText'),
+      files.map((f) => f.name),
+    );
+    await addFiles([new File([pasted], name, { type: 'text/plain' })]);
+    const params = {
+      count: pasted.length.toLocaleString(),
+      name,
+      max: TEXT_ATTACHMENT_MAX_CHARS.toLocaleString(),
+    };
+    if (decision.truncated) {
+      toast.warning(translate('composer.pastedAsFileTruncated', params));
+    } else if (decision.undoable) {
+      toastUndo(translate('composer.pastedAsFile', params), () => {
+        setFiles((cur) => cur.filter((f) => f.name !== name));
+        setText((cur) => cur.slice(0, selection.start) + pasted + cur.slice(selection.end));
+      });
+    } else {
+      toast(translate('composer.pastedAsFile', params));
+    }
+  };
+
   const updateMention = (value: string, caret: number) => {
     if (!project) return setMention(null);
     const before = value.slice(0, caret);
@@ -163,7 +210,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     const query = m[2]!;
     const start = caret - query.length - 1;
     void api.files.search(project.id, query).then((items) => {
-      setMention((cur) => (cur && cur.start !== start ? cur : { query, start, items: items.slice(0, 8), index: 0 }));
+      setMention((cur) =>
+        cur && cur.start !== start ? cur : { query, start, items: items.slice(0, 8), index: 0 },
+      );
     });
     setMention((cur) => (cur ? { ...cur, query, start } : { query, start, items: [], index: 0 }));
   };
@@ -209,7 +258,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     if (!trimmed && files.length === 0) return;
     setSending(true);
     try {
-      const ok = await props.onSend({ text: trimmed, attachments: files.map(({ name, mimeType, data }) => ({ name, mimeType, data })) });
+      const ok = await props.onSend({
+        text: trimmed,
+        attachments: files.map(({ name, mimeType, data }) => ({ name, mimeType, data })),
+      });
       if (ok) {
         setText('');
         setFiles([]);
@@ -225,8 +277,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   return (
     <div
       className={cn(
-        'relative rounded-2xl border bg-surface shadow-sm transition-[border-color,box-shadow] duration-fast',
-        dragOver ? 'border-accent ring-4 ring-accent-soft' : 'border-border focus-within:border-border-strong',
+        // @container：工具栏按输入框自身宽度收起标签，右侧面板挤压中间区时同样生效（与窗口宽度无关）
+        '@container relative rounded-2xl border bg-surface shadow-sm transition-[border-color,box-shadow] duration-fast',
+        dragOver
+          ? 'border-accent ring-4 ring-accent-soft'
+          : 'border-border focus-within:border-border-strong',
       )}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
@@ -260,7 +315,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
                 >
                   <c.icon className="size-4 shrink-0" strokeWidth={1.75} />
                   <span className="font-mono text-xs">{c.cmd}</span>
-                  <span className={cn('text-sm', i === cmdIndex ? 'text-on-accent' : 'text-secondary')}>{t(c.label)}</span>
+                  <span className={cn('text-sm', i === cmdIndex ? 'text-on-accent' : 'text-secondary')}>
+                    {t(c.label)}
+                  </span>
                 </button>
               ))
             : mention!.items.map((p, i) => (
@@ -278,7 +335,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
                 >
                   <FileText className="size-4 shrink-0" strokeWidth={1.75} />
                   <span className="shrink-0">{basename(p)}</span>
-                  <span className={cn('min-w-0 truncate text-xs', i === mention!.index ? 'text-on-accent' : 'text-tertiary')}>{p}</span>
+                  <span
+                    className={cn(
+                      'min-w-0 truncate text-xs',
+                      i === mention!.index ? 'text-on-accent' : 'text-tertiary',
+                    )}
+                  >
+                    {p}
+                  </span>
                 </button>
               ))}
         </div>
@@ -289,7 +353,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
           {files.map((f, i) => (
             <div key={i} className="group relative">
               {f.preview ? (
-                <img src={f.preview} alt={f.name} className="size-14 rounded-lg border border-border object-cover" />
+                <img
+                  src={f.preview}
+                  alt={f.name}
+                  className="size-14 rounded-lg border border-border object-cover"
+                />
               ) : (
                 <div className="flex h-14 max-w-48 items-center gap-2 rounded-lg border border-border bg-subtle px-3">
                   <FileText className="size-5 shrink-0 text-accent" strokeWidth={1.75} />
@@ -316,7 +384,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
         ref={taRef}
         rows={1}
         value={text}
-        placeholder={props.placeholder ?? (project ? t('composer.placeholderProject') : t('composer.placeholder'))}
+        placeholder={
+          props.placeholder ?? (project ? t('composer.placeholderProject') : t('composer.placeholder'))
+        }
         onChange={(e) => {
           setText(e.target.value);
           setCmdIndex(0);
@@ -327,7 +397,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
           if (fs.length) {
             e.preventDefault();
             void addFiles(fs);
+            return;
           }
+          const pasted = e.clipboardData.getData('text/plain');
+          const decision = classifyPaste(pasted);
+          if (decision.kind === 'inline') return;
+          e.preventDefault();
+          const el = e.currentTarget;
+          void attachPastedText(pasted, decision, { start: el.selectionStart, end: el.selectionEnd });
         }}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
@@ -376,7 +453,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
             void send();
           }
         }}
-        className="selectable block max-h-[280px] min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-md text-primary outline-none placeholder:text-tertiary"
+        className="selectable block max-h-[280px] min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-md text-primary outline-none placeholder:truncate placeholder:text-tertiary"
       />
 
       <div className="flex items-center gap-0.5 px-2 pb-2">
@@ -390,7 +467,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
             e.target.value = '';
           }}
         />
-        <IconButton label={t('composer.attach')} icon={<Paperclip />} size="sm" onClick={() => fileInput.current?.click()} />
+        <IconButton
+          label={t('composer.attach')}
+          icon={<Paperclip />}
+          size="sm"
+          onClick={() => fileInput.current?.click()}
+        />
         {project && (
           <IconButton
             label={t('composer.mention')}
@@ -410,19 +492,26 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
             }}
           />
         )}
-        <div className="mx-1 h-4 w-px bg-border" />
-        <ModelPicker value={model} onChange={props.onModelChange} />
-        <ModePicker value={mode} onChange={props.onModeChange} />
-        {modelRec?.capabilities.thinking && <ThinkingPicker value={thinking} onChange={props.onThinkingChange} />}
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="mx-1 h-4 w-px shrink-0 bg-border" />
+        <div className="flex min-w-0 items-center gap-0.5">
+          <ModelPicker value={model} onChange={props.onModelChange} />
+          <ModePicker value={mode} onChange={props.onModeChange} />
+          {modelRec?.capabilities.thinking && (
+            <ThinkingPicker value={thinking} onChange={props.onThinkingChange} />
+          )}
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 pl-1">
           <Tooltip content={project ? project.path : t('composer.openFolderHint')}>
             <button
               type="button"
+              aria-label={project ? project.name : t('common.openFolder')}
               onClick={() => void (project ? useApp.getState().openPanel('files') : openProjectFolder())}
               className="flex h-7 max-w-[160px] items-center gap-1.5 rounded-md px-2 text-sm text-tertiary transition-colors hover:bg-subtle hover:text-secondary"
             >
               <FolderOpen className="size-3.5 shrink-0" strokeWidth={1.75} />
-              <span className="truncate">{project ? project.name : t('common.openFolder')}</span>
+              <span className="truncate @max-[36rem]:hidden">
+                {project ? project.name : t('common.openFolder')}
+              </span>
             </button>
           </Tooltip>
           {running ? (

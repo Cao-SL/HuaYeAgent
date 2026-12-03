@@ -40,7 +40,7 @@ import {
   type TurnContext,
 } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
-import type { Attachment, RunState, SendInput } from '../shared/api';
+import { TEXT_ATTACHMENT_MAX_CHARS, type Attachment, type RunState, type SendInput } from '../shared/api';
 import type { AssetStore } from './assets';
 import type { CheckpointManager } from './checkpoints';
 import type { MediaService } from './media-service';
@@ -257,7 +257,7 @@ export class AgentService {
       if (att.mimeType.startsWith('image/')) {
         blocks.push({ type: 'image', mimeType: att.mimeType, source: { kind: 'asset', assetId: asset.id } });
       } else if (TEXT_MIME.test(att.mimeType) || /\.(md|txt|csv|ts|tsx|js|jsx|py|java|go|rs|c|cpp|h|cs|json|ya?ml|toml|html|css|sql|sh|ps1)$/i.test(att.name)) {
-        const content = data.toString('utf8').slice(0, 200_000);
+        const content = data.toString('utf8').slice(0, TEXT_ATTACHMENT_MAX_CHARS);
         blocks.push({ type: 'text', text: `<file name="${att.name}">\n${content}\n</file>` });
       } else {
         blocks.push({ type: 'file', mimeType: att.mimeType, name: att.name, source: { kind: 'asset', assetId: asset.id } });

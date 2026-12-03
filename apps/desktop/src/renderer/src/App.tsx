@@ -70,6 +70,11 @@ function useEventBridge(): void {
   }, []);
 }
 
+/** 右侧面板打开时对话区的最小宽度：低于它输入框工具栏即使收起标签也放不下（DESIGN §2 最小窗口 960） */
+const MIN_MAIN_WIDTH = 400;
+/** 面板自身的下限，侧栏很宽时宁可压缩对话区也不让面板缩成一条 */
+const MIN_PANEL_WIDTH = 280;
+
 export function App(): ReactElement | null {
   const ready = useApp((s) => s.ready);
   const needsOnboarding = useApp((s) => s.ready && !s.settings.onboarded && s.providers.length === 0);
@@ -122,7 +127,12 @@ export function App(): ReactElement | null {
                 onResize={(dx) => useApp.getState().setPanelWidth(useApp.getState().panel.width - dx)}
               />
               <section
-                style={{ width: panel.width }}
+                // 窗口变窄时面板让出空间，保证对话区至少 MIN_MAIN_WIDTH；不写回 store，窗口变宽后恢复用户设定的宽度
+                style={{
+                  width: panel.width,
+                  minWidth: MIN_PANEL_WIDTH,
+                  maxWidth: `calc(100% - ${collapsed ? 0 : sidebarWidth}px - ${MIN_MAIN_WIDTH}px)`,
+                }}
                 className="flex h-full shrink-0 flex-col border-l border-border bg-surface"
               >
                 <RightPanel />
