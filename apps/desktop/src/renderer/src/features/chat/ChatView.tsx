@@ -19,6 +19,7 @@ import { indexToolResults, isToolResultMessage, useChat } from '../../stores/cha
 import { deleteConversation } from '../sidebar/Sidebar';
 import { ApprovalCard } from './ApprovalCard';
 import { Composer, type ComposerHandle, type ComposerValue } from './Composer';
+import { ContextMeter } from './ContextMeter';
 import { AssistantMessage, LiveAssistant, UserMessage, WorkingIndicator, type BranchControl, type ToolContextInfo } from './Messages';
 import type { BranchInfo } from '../../../../shared/api';
 import { useModelOptions, type ModelChoice } from './pickers';
@@ -384,6 +385,7 @@ export function ChatView(): ReactElement {
       onSend={send}
       onStop={() => activeId && void api.chat.stop(activeId)}
       onEditLast={editLast}
+      contextMeter={conv ? <ContextMeter conversation={conv} messages={messages} liveUsage={run?.usage} model={model} /> : null}
     />
   );
 

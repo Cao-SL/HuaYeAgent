@@ -11,6 +11,7 @@ import type {
   AuditEntry,
   CanonicalMessage,
   CheckpointRecord,
+  CompactionConfig,
   ConversationRecord,
   DeckRecord,
   McpServerRecord,
@@ -37,7 +38,13 @@ export interface ProviderInput {
   apiKey?: string;
 }
 
-export type TestResult = { ok: true; models: number } | { ok: false; error: ProviderError };
+/** IPC 结构化克隆后 undefined 与「没给」难以区分，可清空的字段显式用 null */
+export type ConversationPatch = Partial<Omit<ConversationRecord, 'compaction'>> & {
+  compaction?: CompactionConfig | null;
+};
+export type SettingsPatch = Partial<Omit<AppSettings, 'compactMaxTokens'>> & { compactMaxTokens?: number | null };
+
+export type TestResult ={ ok: true; models: number } | { ok: false; error: ProviderError };
 
 export interface Attachment {
   name: string;
@@ -128,7 +135,8 @@ export interface HuayeApi {
   };
   settings: {
     get(): Promise<AppSettings>;
-    update(patch: Partial<AppSettings>): Promise<AppSettings>;
+    /** compactMaxTokens 传 null 表示不设上限 */
+    update(patch: SettingsPatch): Promise<AppSettings>;
     setSecret(key: string, value: string | null): Promise<void>;
     getKv<T>(key: string): Promise<T | null>;
     setKv(key: string, value: unknown): Promise<void>;
@@ -153,7 +161,8 @@ export interface HuayeApi {
     list(opts?: { projectId?: string | null; query?: string }): Promise<ConversationRecord[]>;
     get(id: string): Promise<ConversationRecord | null>;
     create(input?: Partial<ConversationRecord>): Promise<ConversationRecord>;
-    update(id: string, patch: Partial<ConversationRecord>): Promise<ConversationRecord>;
+    /** compaction 传 null 表示恢复跟随全局 */
+    update(id: string, patch: ConversationPatch): Promise<ConversationRecord>;
     /** 返回撤销令牌 */
     delete(id: string): Promise<string>;
     undoDelete(token: string): Promise<ConversationRecord | null>;

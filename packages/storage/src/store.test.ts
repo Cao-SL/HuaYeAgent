@@ -126,6 +126,18 @@ describe('Store', () => {
     expect(s.addProject({ name: 'p2', path: 'D:/p' }).id).toBe(prj.id);
   });
 
+  it('stores per-conversation compaction overrides and clears them', () => {
+    const c = s.createConversation({ compaction: { ratio: 0.6 } });
+    expect(s.getConversation(c.id)?.compaction).toEqual({ ratio: 0.6 });
+    s.updateConversation(c.id, { compaction: { maxTokens: 50_000 } });
+    expect(s.getConversation(c.id)?.compaction).toEqual({ maxTokens: 50_000 });
+    s.updateConversation(c.id, { compaction: undefined });
+    expect(s.getConversation(c.id)).not.toHaveProperty('compaction');
+    // 被手改成非法值时退回全局，而不是把坏值交给压缩逻辑
+    s.db.prepare('UPDATE conversations SET compaction = ? WHERE id = ?').run('{"ratio":3}', c.id);
+    expect(s.getConversation(c.id)).not.toHaveProperty('compaction');
+  });
+
   it('usage summary aggregates by model', () => {
     const c = s.createConversation();
     s.appendMessage(c.id, msg('assistant', 'x', { meta: { model: 'gpt', usage: { inputTokens: 10, outputTokens: 5 } } }));

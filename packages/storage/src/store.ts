@@ -1,5 +1,6 @@
 import {
   DEFAULT_SETTINGS,
+  compactionConfigSchema,
   localizedTextSchema,
   newId,
   type AppSettings,
@@ -7,6 +8,7 @@ import {
   type AuditEntry,
   type CanonicalMessage,
   type CheckpointRecord,
+  type CompactionConfig,
   type ConversationRecord,
   type DeckRecord,
   type LocalizedText,
@@ -47,6 +49,16 @@ const json = <T>(v: unknown, fallback: T): T => {
 const localizedRef = (v: unknown): LocalizedText | undefined => {
   const r = localizedTextSchema.safeParse(json<unknown>(v, undefined));
   return r.success ? r.data : undefined;
+};
+
+/** 空对象和 undefined 都存为 NULL，读出来就没有 compaction 字段，表示完全跟随全局 */
+const compactionColumn = (c: CompactionConfig | undefined): string | null =>
+  c && (c.ratio !== undefined || c.maxTokens !== undefined) ? JSON.stringify(c) : null;
+
+/** 被手改成非法值时当作没设置，退回全局 */
+const compactionField = (v: unknown): { compaction?: CompactionConfig } => {
+  const r = compactionConfigSchema.safeParse(json<unknown>(v, undefined));
+  return r.success && (r.data.ratio !== undefined || r.data.maxTokens !== undefined) ? { compaction: r.data } : {};
 };
 
 export class Store {
@@ -396,6 +408,7 @@ export class Store {
       model: str(r.model),
       mode: r.mode as ConversationRecord['mode'],
       systemPrompt: str(r.system_prompt),
+      ...compactionField(r.compaction),
       pinned: num(r.pinned) === 1,
       createdAt: num(r.created_at),
       updatedAt: num(r.updated_at),
@@ -435,8 +448,8 @@ export class Store {
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO conversations(id, title, project_id, provider_id, model, mode, system_prompt, pinned, created_at, updated_at)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO conversations(id, title, project_id, provider_id, model, mode, system_prompt, compaction, pinned, created_at, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -446,6 +459,7 @@ export class Store {
         input.model ?? null,
         input.mode ?? 'ask',
         input.systemPrompt ?? null,
+        compactionColumn(input.compaction),
         input.pinned ? 1 : 0,
         now,
         now,
@@ -463,7 +477,7 @@ export class Store {
     const n = { ...cur, ...patch };
     this.db
       .prepare(
-        'UPDATE conversations SET title=?, project_id=?, provider_id=?, model=?, mode=?, system_prompt=?, pinned=?, updated_at=? WHERE id=?',
+        'UPDATE conversations SET title=?, project_id=?, provider_id=?, model=?, mode=?, system_prompt=?, compaction=?, pinned=?, updated_at=? WHERE id=?',
       )
       .run(
         n.title,
@@ -472,6 +486,7 @@ export class Store {
         n.model ?? null,
         n.mode,
         n.systemPrompt ?? null,
+        compactionColumn(n.compaction),
         n.pinned ? 1 : 0,
         opts.touch ? Date.now() : n.updatedAt,
         id,
@@ -488,8 +503,8 @@ export class Store {
     transaction(this.db, () => {
       this.db
         .prepare(
-          `INSERT INTO conversations(id, title, project_id, provider_id, model, mode, system_prompt, pinned, created_at, updated_at)
-           VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO conversations(id, title, project_id, provider_id, model, mode, system_prompt, compaction, pinned, created_at, updated_at)
+           VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           conv.id,
@@ -499,6 +514,7 @@ export class Store {
           conv.model ?? null,
           conv.mode,
           conv.systemPrompt ?? null,
+          compactionColumn(conv.compaction),
           conv.pinned ? 1 : 0,
           conv.createdAt,
           conv.updatedAt,

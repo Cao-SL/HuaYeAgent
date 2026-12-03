@@ -7,6 +7,9 @@ import { exportPptx, validateDeck, type ImageRef } from '@huaye/pptx';
 import {
   messageText,
   newId,
+  compactMaxTokensSchema,
+  compactRatioSchema,
+  compactionConfigSchema,
   type CanonicalMessage,
   type ConversationRecord,
   type PermissionMode,
@@ -73,6 +76,8 @@ const convPatch = z
     mode: modeSchema,
     pinned: z.boolean(),
     systemPrompt: z.string().max(100_000).nullable(),
+    // null = 恢复跟随全局，由 conversations.update 转成 undefined
+    compaction: compactionConfigSchema.nullable(),
   })
   .partial();
 const settingsPatch = z
@@ -96,6 +101,9 @@ const settingsPatch = z
     searchApiKeySet: z.boolean(),
     notifications: z.boolean(),
     globalInstructions: z.string().max(20000).optional(),
+    compactRatio: compactRatioSchema,
+    // null = 不设上限；转成 undefined 让 updateSettings 删除该键
+    compactMaxTokens: compactMaxTokensSchema.nullable().transform((v) => v ?? undefined),
   })
   .partial();
 const projectPatch = z
@@ -387,7 +395,13 @@ export function registerIpc(d: IpcDeps): void {
           ...input,
         });
       },
-      update: async (cid, patch) => store.updateConversation(cid, patch, { touch: false }),
+      update: async (cid, { compaction, ...rest }) =>
+        store.updateConversation(
+          cid,
+          // 只有显式传了 compaction 才改；null 表示清掉会话覆盖
+          compaction === undefined ? rest : { ...rest, compaction: compaction ?? undefined },
+          { touch: false },
+        ),
       delete: async (cid) => {
         const conv = store.getConversation(cid);
         if (!conv) return '';
