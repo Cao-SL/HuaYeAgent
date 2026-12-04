@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-12-04 · M6-24 运行中立即插话
+
+- 用户反馈：运行中新输入只能排队，模型长输出 / 工具长时间运行时要等很久。
+- 调研 Codex（Enter 插话、Tab 排到回合后）、Cursor（Enter 排队、Ctrl+Enter 停止并立即发送）、Claude Code（排队 + Esc）。用户确认方案：Enter 排队不变，新增 Ctrl+Enter 立即插话。
+- agent-core 新增 `StepInterrupter`：只打断当前步骤（流式 / 工具 / 审批），已输出正文保留并标「已被插话打断」，未执行的 tool_call 丢弃、执行中的补「已中断」结果，随后取队列继续同一轮。
+- 主进程 `chat.send({steer})`、`chat.steer`；渲染进程 Ctrl+Enter、排队项 ⚡、命令面板入口。
+- 测试：loop 6 例 + e2e 1 例；实机亮暗截图；`pnpm verify` 通过。
+- 状态：REVIEW（分支 `feat/m6-24-steer-input`，基于 M6-19）。
+- 遗留：真实模型下中途断开请求的行为未实测；与 M6-22（Composer）、M6-23（loop.ts）可能有合并冲突。
+
 ## 2026-12-04 · M6-19 `@` 引用支持目录
 
 - 目录参与 `@` 补全（以 / 结尾、文件夹图标），浅层优先。

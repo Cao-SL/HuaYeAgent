@@ -12,7 +12,7 @@ import {
   type PermissionChecker,
   type StreamEvent,
 } from '@huaye/shared';
-import { runAgent, StepInterrupter, type AgentDeps } from './loop';
+import { runAgent, StepInterrupter, trimCutOff, type AgentDeps } from './loop';
 import { defineTool, textResult, ToolRegistry, toToolSpec } from './tool';
 import { compactIfNeeded, estimateTokens, findCutIndex } from './context';
 import { buildSystemPrompt } from './prompt';
@@ -438,6 +438,14 @@ describe('runAgent', () => {
       // 第一次请求一开始就被打断、没有内容，不落库
       expect(r.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
       expect(p.requests).toHaveLength(2);
+    });
+
+    it('trims a dangling list marker left at the cut-off point', () => {
+      expect(trimCutOff('- 一\n- 二\n- ')).toBe('- 一\n- 二');
+      expect(trimCutOff('段落\n-')).toBe('段落');
+      expect(trimCutOff('列表\n2. ')).toBe('列表');
+      expect(trimCutOff('写到一半  ')).toBe('写到一半');
+      expect(trimCutOff('- 完整的一项')).toBe('- 完整的一项');
     });
 
     it('still cancels the whole run on the run signal', async () => {

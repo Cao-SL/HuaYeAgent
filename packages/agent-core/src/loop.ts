@@ -406,6 +406,14 @@ async function runToolCall<S>(
   }
 }
 
+/**
+ * 截断处常留下一个刚开头的列表项（`- `、`2. `）：Markdown 会渲染成空的列表点，
+ * 单独的 `-` 还会把上一行变成标题。去掉这种只剩标记的末行和末尾空白。
+ */
+export function trimCutOff(text: string): string {
+  return text.replace(/\n[ \t]*(?:[-*+]|\d+[.)])?[ \t]*$/, '').trimEnd();
+}
+
 /** 被立即插话打断的工具结果：明确说没做完，避免模型以为已经生效 */
 const STEERED_TOOL = '用户插话，操作已中断（未完成）。请先阅读用户的新消息再决定下一步。';
 
@@ -468,6 +476,8 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
         // 立即插话打断了流式输出：已输出的正文 / 思考保留；工具调用参数可能不完整、也没执行过，
         // 直接丢弃，历史里就不会出现没有结果的 tool_call
         message.content = message.content.filter((b) => b.type !== 'tool_call');
+        const tail = message.content[message.content.length - 1];
+        if (tail?.type === 'text') tail.text = trimCutOff(tail.text);
         // 只有半截思考时不留：没签名的思考回传不了，留下会变成一条空的助手消息
         if (message.content.some((b) => (b.type === 'text' && b.text.trim()) || b.type === 'media_output')) {
           message.meta = { ...message.meta, interrupted: true };

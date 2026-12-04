@@ -87,7 +87,7 @@ export const enUS: Messages = {
   'composer.queue.badge': 'Queued',
   'composer.queue.edit': 'Pull back to edit: {text}',
   'composer.queue.withdraw': 'Withdraw',
-  'composer.queue.steer': 'Interject now: interrupt the current step and hand it to the AI',
+  'composer.queue.steer': 'Interject now (interrupt the current step)',
   'composer.queue.withdrawn': 'Queued message withdrawn',
   'composer.queue.full': 'Up to {count} messages can be queued — wait for the AI to catch up',
   'composer.queue.attachments': '{count} attachments',

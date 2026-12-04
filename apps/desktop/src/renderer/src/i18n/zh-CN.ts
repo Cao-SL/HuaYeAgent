@@ -93,7 +93,7 @@ export const zhCN = {
   'composer.queue.badge': '排队中',
   'composer.queue.edit': '拉回输入框编辑：{text}',
   'composer.queue.withdraw': '撤回',
-  'composer.queue.steer': '立即插话：打断当前步骤，马上交给 AI',
+  'composer.queue.steer': '立即插话（打断当前步骤）',
   'composer.queue.withdrawn': '已撤回排队消息',
   'composer.queue.full': '最多排队 {count} 条，等 AI 处理后再发',
   'composer.queue.attachments': '{count} 个附件',

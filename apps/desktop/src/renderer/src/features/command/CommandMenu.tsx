@@ -42,6 +42,7 @@ export function CommandMenu(): ReactElement {
   const projects = useApp((s) => s.projects);
   const conv = useActiveConversation();
   const language = useApp((s) => s.settings.language);
+  const sendOnEnter = useApp((s) => s.settings.sendOnEnter);
   // 只在当前会话运行中且有排队消息时出现：其余时候这条命令没有意义
   const canSteer = useChat((s) => !!conv && !!s.runs[conv.id] && (s.queued[conv.id]?.length ?? 0) > 0);
   const t = useT();
@@ -119,7 +120,7 @@ export function CommandMenu(): ReactElement {
         id: 'steer',
         label: t('command.steer'),
         icon: <Zap {...ICON} />,
-        shortcut: 'Mod+Enter',
+        shortcut: sendOnEnter ? 'Mod+Enter' : 'Mod+Shift+Enter',
         keywords: ['steer', 'interrupt', 'chahua', '插话', '打断'],
         onSelect: () => void api.chat.steer(conv.id),
       });
@@ -177,7 +178,7 @@ export function CommandMenu(): ReactElement {
       });
     }
     return result;
-  }, [conv, conversations, projects, language, canSteer, t]);
+  }, [conv, conversations, projects, language, canSteer, sendOnEnter, t]);
 
   return (
     <CommandPalette
