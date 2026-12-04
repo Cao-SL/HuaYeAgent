@@ -318,7 +318,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
           detail: translate(c.label),
           run: () => applyCommand(c),
         }));
-  const activeRow = Math.min(cmdIndex, rows.length - 1);
+  const clampedRow = Math.min(cmdIndex, rows.length - 1);
+  // 提示行不能选：落在它上面时改为第一条可选项，回车才有事可做
+  const activeRow = rows[clampedRow]?.disabled ? rows.findIndex((r) => !r.disabled) : clampedRow;
   const rowsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     rowsRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' });

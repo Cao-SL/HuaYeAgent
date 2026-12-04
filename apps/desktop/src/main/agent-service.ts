@@ -288,14 +288,15 @@ export class AgentService {
       };
       // 预算给到无穷大只会套用已有摘要、不发请求，用来算压缩前模型实际看到的大小
       const current = await compactIfNeeded({ ...base, triggerTokens: Number.POSITIVE_INFINITY });
-      const r = await compactIfNeeded({ ...base, triggerTokens: 0 });
+      // 用户主动要求压缩：只保留最后一轮原文（findCutIndex 会退到最近一条用户消息），短对话也能压
+      const r = await compactIfNeeded({ ...base, triggerTokens: 0, keepRecent: 2 });
       if (!r.compacted || !r.state) return { status: 'nothing' };
+      const before = estimateMessagesTokens(current.messages);
+      const after = estimateMessagesTokens(r.messages);
+      // 历史很短时摘要可能比原文还长，存下来只会更费上下文
+      if (after >= before) return { status: 'nothing' };
       store.setKv(key, r.state);
-      return {
-        status: 'compacted',
-        before: estimateMessagesTokens(current.messages),
-        after: estimateMessagesTokens(r.messages),
-      };
+      return { status: 'compacted', before, after };
     } catch (e) {
       return { status: 'error', message: (e as Error).message };
     }
