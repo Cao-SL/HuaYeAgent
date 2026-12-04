@@ -26,3 +26,34 @@ export function contextTone(used: number, trigger: number): ContextTone {
   if (used >= trigger * 0.8) return 'warning';
   return 'normal';
 }
+
+/**
+ * /compact、/clear 之后、下一次请求之前的用量估算。服务商的 usage 要等下一次请求才有，
+ * 不估算的话圆环会一直停在操作前的数，让人以为没生效。
+ */
+export interface ContextEstimate {
+  /** 估算时的最后一条消息；对话往前走了就作废，改用真实 usage */
+  afterId: string;
+  tokens: number;
+}
+
+/** 首次请求的用量约等于 system + 工具定义 + 第一条消息，作为清空上下文后的底数 */
+export function baselineTokens(messages: readonly CanonicalMessage[]): number {
+  const first = messages.find((m) => m.role === 'assistant' && m.meta?.usage);
+  return first?.meta?.usage ? usageTokens(first.meta.usage) : 0;
+}
+
+/** 压缩后的估算：从最近一次真实用量里减去本地估算省下的部分，不低于压缩后的历史本身 */
+export function compactedTokens(messages: readonly CanonicalMessage[], before: number, after: number): number {
+  const current = currentContextTokens(messages) ?? before;
+  return Math.max(after, current - Math.max(0, before - after));
+}
+
+export function estimatedContextTokens(
+  messages: readonly CanonicalMessage[],
+  live: Usage | undefined,
+  estimate: ContextEstimate | undefined,
+): number | null {
+  if (!live && estimate && messages.at(-1)?.id === estimate.afterId) return estimate.tokens;
+  return currentContextTokens(messages, live);
+}

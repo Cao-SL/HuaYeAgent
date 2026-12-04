@@ -21,7 +21,8 @@ import {
 import { useEffect, useState, type ReactElement } from 'react';
 import { useT } from '../../i18n';
 import { api } from '../../lib/api';
-import { contextTone, currentContextTokens, type ContextTone } from '../../lib/context-usage';
+import { contextTone, estimatedContextTokens, type ContextTone } from '../../lib/context-usage';
+import { useSession } from '../../stores/session';
 import { formatTokens } from '../../lib/format';
 import { CONTEXT_RANGE, limitInvalidMessage, limitsUnverified, saveModelLimits } from '../../lib/model-limits';
 import { TokenInput } from '../../components/TokenInput';
@@ -78,7 +79,8 @@ export function ContextMeter({
     };
   }, [open, conversation.id]);
 
-  const used = currentContextTokens(messages, liveUsage);
+  const estimate = useSession((s) => s.estimates[conversation.id]);
+  const used = estimatedContextTokens(messages, liveUsage, estimate);
   const ctxWindow = modelRec?.contextWindow ?? 0;
   if (used === null || ctxWindow <= 0) return null;
 

@@ -21,6 +21,10 @@ import {
   TerminalSquare,
   ImagePlus,
   Languages,
+  Eraser,
+  Minimize2,
+  Sparkles,
+  Target,
 } from 'lucide-react';
 import { CommandPalette, type CommandActionGroup } from '@huaye/ui';
 import { MODES } from '../../lib/modes';
@@ -31,6 +35,7 @@ import { useActiveConversation, useApp } from '../../stores/app';
 import { runCommand, focusComposer } from './use-shortcuts';
 import { OPEN_CONTEXT_METER_EVENT } from '../chat/ContextMeter';
 import { LANGUAGES, useT } from '../../i18n';
+import { DRAFT_GOAL, useSession } from '../../stores/session';
 
 const ICON = { className: 'size-4', strokeWidth: 1.75 } as const;
 
@@ -40,6 +45,7 @@ export function CommandMenu(): ReactElement {
   const projects = useApp((s) => s.projects);
   const conv = useActiveConversation();
   const language = useApp((s) => s.settings.language);
+  const goal = useSession((s) => s.goals[conv?.id ?? DRAFT_GOAL]);
   const t = useT();
 
   const groups = useMemo<CommandActionGroup[]>(() => {
@@ -110,6 +116,27 @@ export function CommandMenu(): ReactElement {
       },
     ];
 
+    // 与输入框 / 命令同一套行为：要参数的命令把命令填进输入框，补全弹层接着选
+    const compose = (text: string) => setTimeout(() => window.dispatchEvent(new CustomEvent('huaye:compose', { detail: text })), 50);
+    const session = useSession.getState;
+    result.push({
+      heading: t('command.group.session'),
+      items: [
+        { id: 'slash-model', label: t('composer.cmd.model'), icon: <Cpu {...ICON} />, keywords: ['/model', 'model', 'moxing', '模型'], onSelect: () => compose('/model ') },
+        { id: 'slash-goal', label: t('composer.cmd.goal'), icon: <Target {...ICON} />, keywords: ['/goal', 'goal', 'mubiao', '目标'], onSelect: () => compose(goal ? `/goal ${goal}` : '/goal ') },
+        ...(goal
+          ? [{ id: 'slash-goal-clear', label: t('slash.goal.clear'), description: goal, icon: <Eraser {...ICON} />, keywords: ['/goal', 'goal', 'clear', '目标', '清除'], onSelect: () => void session().setGoal(conv?.id ?? null, null) }]
+          : []),
+        { id: 'slash-skills', label: t('composer.cmd.skills'), icon: <Sparkles {...ICON} />, keywords: ['/skills', 'skill', 'jineng', '技能'], onSelect: () => compose('/skills ') },
+        ...(conv
+          ? [
+              { id: 'slash-compact', label: t('composer.cmd.compact'), icon: <Minimize2 {...ICON} />, keywords: ['/compact', 'compact', 'yasuo', '压缩', '上下文'], onSelect: () => void session().compact(conv.id) },
+              { id: 'slash-clear', label: t('composer.cmd.clear'), icon: <Eraser {...ICON} />, keywords: ['/clear', 'clear', 'qingkong', '清空', '上下文'], onSelect: () => void session().clearContext(conv.id) },
+            ]
+          : []),
+      ],
+    });
+
     if (conv) {
       result.push({
         heading: t('command.group.mode'),
@@ -162,7 +189,7 @@ export function CommandMenu(): ReactElement {
       });
     }
     return result;
-  }, [conv, conversations, projects, language, t]);
+  }, [conv, conversations, projects, language, goal, t]);
 
   return (
     <CommandPalette

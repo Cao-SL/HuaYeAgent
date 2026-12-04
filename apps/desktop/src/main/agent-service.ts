@@ -6,6 +6,7 @@ import {
   FileReadState,
   ToolRegistry,
   compactIfNeeded,
+  estimateMessagesTokens,
   createSkillTool,
   createTaskTool,
   createTodoWriteTool,
@@ -45,6 +46,7 @@ import {
   QUEUE_LIMIT,
   TEXT_ATTACHMENT_MAX_CHARS,
   type Attachment,
+  type CompactResult,
   type RunState,
   type SendInput,
   type SendResult,
@@ -56,6 +58,7 @@ import type { ProviderService } from './provider-service';
 import type { WebService } from './web-service';
 import type { SkillsService } from './skills-service';
 import { gitSnapshot } from './git';
+import { afterContextStart, contextStartKey, goalKey, normalizeGoal } from './session-state';
 import { InputQueue, type RunReason } from './input-queue';
 import { mt, mtText } from './i18n';
 import { anchorAt, fork, startOf, summarize, switchTo, type BranchBook } from './branches';
@@ -235,6 +238,67 @@ export class AgentService {
   private saveBranch(conversationId: string, anchor: string, tail: CanonicalMessage[]): void {
     if (!tail.length) return;
     this.d.store.setKv(`branches:${conversationId}`, fork(this.branchBook(conversationId), anchor, tail));
+  }
+
+  goal(conversationId: string): string | null {
+    return normalizeGoal(this.d.store.getKv<string | null>(goalKey(conversationId), null));
+  }
+
+  /** 目标只是记下来：不影响运行，下一次请求时随提醒告诉模型 */
+  setGoal(conversationId: string, goal: string | null): string | null {
+    const g = normalizeGoal(goal);
+    this.d.store.setKv(goalKey(conversationId), g);
+    return g;
+  }
+
+  contextStart(conversationId: string): string | null {
+    return this.d.store.getKv<string | null>(contextStartKey(conversationId), null);
+  }
+
+  /** /clear 与它的撤销。消息保留、照常显示，只是起点及之前的不再发给模型 */
+  setContextStart(conversationId: string, messageId: string | null): boolean {
+    const { store } = this.d;
+    if (this.runs.has(conversationId)) return false;
+    if (messageId && !store.listMessages(conversationId).some((m) => m.id === messageId)) return false;
+    store.setKv(contextStartKey(conversationId), messageId);
+    // 旧摘要对应的是另一段历史：清空后它多余，撤销后它只覆盖起点之后的部分，套上去会吞掉更早的消息
+    store.setKv(`compaction:${conversationId}`, null);
+    return true;
+  }
+
+  /** /compact：不等阈值，立即把较早的历史摘要掉；与自动压缩共用同一份摘要状态 */
+  async compact(conversationId: string): Promise<CompactResult> {
+    const { store } = this.d;
+    if (this.runs.has(conversationId)) return { status: 'running' };
+    const conv = store.getConversation(conversationId);
+    if (!conv) return { status: 'nothing' };
+    try {
+      const project = conv.projectId ? store.getProject(conv.projectId) : undefined;
+      const { providerId, model } = this.resolveModel(conv, project);
+      const provider = this.d.providers.get(providerId);
+      const info = this.d.providers.modelInfo(providerId, model);
+      const key = `compaction:${conv.id}`;
+      const base = {
+        messages: afterContextStart(store.listMessages(conv.id), this.contextStart(conv.id)),
+        provider,
+        model,
+        contextWindow: info.contextWindow,
+        previous: store.getKv<CompactionState | null>(key, null),
+        signal: new AbortController().signal,
+      };
+      // 预算给到无穷大只会套用已有摘要、不发请求，用来算压缩前模型实际看到的大小
+      const current = await compactIfNeeded({ ...base, triggerTokens: Number.POSITIVE_INFINITY });
+      const r = await compactIfNeeded({ ...base, triggerTokens: 0 });
+      if (!r.compacted || !r.state) return { status: 'nothing' };
+      store.setKv(key, r.state);
+      return {
+        status: 'compacted',
+        before: estimateMessagesTokens(current.messages),
+        after: estimateMessagesTokens(r.messages),
+      };
+    } catch (e) {
+      return { status: 'error', message: (e as Error).message };
+    }
   }
 
   unqueue(conversationId: string, id: string): boolean {
@@ -522,6 +586,7 @@ export class AgentService {
         .filter((t) => t.loading === 'deferred' && enabled.has(t.name))
         .map((t): [string, string] => [t.name, toolSummary(t as Tool<unknown, unknown>)])
         .sort((a, b) => (a[0] < b[0] ? -1 : 1));
+      const goal = this.goal(conv.id);
       const git = isFirst && projectRoot ? (turnUser.meta?.context?.git ?? (await gitSnapshot(projectRoot))) : undefined;
       const context: TurnContext = {
         date: localDate(),
@@ -529,6 +594,7 @@ export class AgentService {
         ...(git ? { git } : {}),
         ...(deferred.length ? { deferredTools: deferred } : {}),
         ...(skills.length ? { skills: skills.map((s): [string, string] => [s.name, s.description]) } : {}),
+        ...(goal ? { goal } : {}),
       };
       if (JSON.stringify(turnUser.meta?.context) !== JSON.stringify(context)) {
         turnUser.meta = { ...turnUser.meta, context };
@@ -670,7 +736,9 @@ export class AgentService {
         toolsEnabled: info.capabilities.tools,
         signal: ctrl.signal,
         takeQueued: () => this.takeQueued(conv.id, runId),
-        prepareHistory: async (h, signal) => {
+        prepareHistory: async (all, signal) => {
+          // 每步现读：/clear 设的起点从下一次请求起生效
+          const h = afterContextStart(all, this.contextStart(conv.id));
           const prev = store.getKv<CompactionState | null>(compactionKey, null);
           // 每轮现读：运行中途改了全局或会话设置，下一次请求就该按新值判断
           const s = store.getSettings();
