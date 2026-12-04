@@ -4,6 +4,7 @@ import {
   AtSign,
   Clock3,
   FileText,
+  Folder,
   FolderOpen,
   ImagePlus,
   Paperclip,
@@ -379,8 +380,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
                     i === mention!.index ? 'bg-accent text-on-accent' : 'text-primary hover:bg-subtle',
                   )}
                 >
-                  <FileText className="size-4 shrink-0" strokeWidth={1.75} />
-                  <span className="shrink-0">{basename(p)}</span>
+                  {p.endsWith('/') ? (
+                    <Folder className="size-4 shrink-0" strokeWidth={1.75} />
+                  ) : (
+                    <FileText className="size-4 shrink-0" strokeWidth={1.75} />
+                  )}
+                  <span className="shrink-0">{p.endsWith('/') ? `${basename(p)}/` : basename(p)}</span>
                   <span
                     className={cn(
                       'min-w-0 truncate text-xs',

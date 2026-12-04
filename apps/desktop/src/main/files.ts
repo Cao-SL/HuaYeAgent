@@ -89,7 +89,10 @@ export async function renameEntry(root: string, from: string, to: string): Promi
   await rename(a, b);
 }
 
-/** 文件名模糊搜索（子序列匹配，按匹配紧凑度排序） */
+/**
+ * 文件名模糊搜索（子序列匹配，按匹配紧凑度排序）。目录也参与匹配，以 `/` 结尾返回，
+ * 这样 @ 引用可以把整个目录交给模型（"看看 src/api/ 下的实现"）。
+ */
 export async function searchFiles(root: string, query: string, limit = 50): Promise<string[]> {
   const q = query.toLowerCase().replace(/\\/g, '/');
   const results: Array<{ path: string; score: number }> = [];
@@ -105,22 +108,31 @@ export async function searchFiles(root: string, query: string, limit = 50): Prom
     for (const e of entries) {
       visited++;
       if (e.isDirectory()) {
-        if (!IGNORED_DIRS.has(e.name)) await walk(join(dir, e.name));
+        if (IGNORED_DIRS.has(e.name)) continue;
+        const rel = toRel(root, join(dir, e.name));
+        // 不带 / 计分才能拿到「命中最后一段」的加分；用户输入以 / 结尾时再按带 / 的形式匹配
+        const score = fuzzyScore(rel.toLowerCase(), q) ?? fuzzyScore(`${rel.toLowerCase()}/`, q);
+        if (score !== null) results.push({ path: `${rel}/`, score });
+        await walk(join(dir, e.name));
         continue;
       }
       const rel = toRel(root, join(dir, e.name));
       const score = fuzzyScore(rel.toLowerCase(), q);
-      if (score >= 0) results.push({ path: rel, score });
+      if (score !== null) results.push({ path: rel, score });
     }
   };
   await walk(root);
   return results
-    .sort((a, b) => a.score - b.score || a.path.length - b.path.length)
+    // 同分时浅层优先：空查询（刚敲下 @）先看到顶层文件和目录，而不是某个很短的深层路径
+    .sort((a, b) => a.score - b.score || depth(a.path) - depth(b.path) || a.path.length - b.path.length)
     .slice(0, limit)
     .map((r) => r.path);
 }
 
-export function fuzzyScore(text: string, q: string): number {
+const depth = (p: string): number => p.replace(/\/$/, '').split('/').length;
+
+/** 越小越好；命中文件名末尾 / 最后一段的分数是负数，所以「没匹配」只能用 null 表示 */
+export function fuzzyScore(text: string, q: string): number | null {
   if (!q) return 0;
   const direct = text.indexOf(q);
   if (direct >= 0) return direct - (text.endsWith(q) ? 1000 : 0) - (text.lastIndexOf('/') < direct ? 500 : 0);
@@ -128,7 +140,7 @@ export function fuzzyScore(text: string, q: string): number {
   let gaps = 0;
   for (const ch of q) {
     const idx = text.indexOf(ch, ti);
-    if (idx < 0) return -1;
+    if (idx < 0) return null;
     gaps += idx - ti;
     ti = idx + 1;
   }
