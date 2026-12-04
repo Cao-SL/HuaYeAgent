@@ -5,14 +5,18 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  CircleStop,
   Copy,
   FileText,
+  Pause,
   Pencil,
+  Play,
   RefreshCw,
   Settings2,
+  TriangleAlert,
 } from 'lucide-react';
 import { Button, IconButton, Markdown, Textarea, ZoomableImage, copyText, cn, toast } from '@huaye/ui';
-import type { CanonicalMessage, ContentBlock, ToolResultBlock } from '@huaye/shared';
+import type { CanonicalMessage, ContentBlock, RunEndInfo, ToolResultBlock } from '@huaye/shared';
 import { messageText } from '@huaye/shared';
 import { api, assetUrl } from '../../lib/api';
 import { formatTokens } from '../../lib/format';
@@ -235,7 +239,7 @@ function Thinking({ text, live }: { text: string; live?: boolean }): ReactElemen
   );
 }
 
-function ErrorCard({ error, onRetry }: { error: string; onRetry?: () => void }): ReactElement {
+function ErrorCard({ error, onRetry, onContinue }: { error: string; onRetry?: () => void; onContinue?: () => void }): ReactElement {
   // 匹配主进程 / provider 返回的错误原文（可能是中文），据此把次按钮换成「检查 API Key」
   const authLike = /key|401|403|认证|无效|unauthor|permission/i.test(error);
   const t = useT();
@@ -250,6 +254,11 @@ function ErrorCard({ error, onRetry }: { error: string; onRetry?: () => void }):
               {t('common.retry')}
             </Button>
           )}
+          {onContinue && (
+            <Button size="sm" variant="secondary" icon={<Play className="size-3.5" />} onClick={onContinue}>
+              {t('runEnd.continue')}
+            </Button>
+          )}
           <Button
             size="sm"
             variant="ghost"
@@ -260,6 +269,45 @@ function ErrorCard({ error, onRetry }: { error: string; onRetry?: () => void }):
           </Button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * 一轮结束的原因。正常完成只是一行安静的小字；步数上限、回复不完整、已停止给出原因和「继续」，
+ * 避免运行停下来却看不出是做完了还是半途而废。出错由 ErrorCard 负责，这里不重复。
+ */
+function RunEndNotice({ info, onContinue }: { info: RunEndInfo; onContinue?: () => void }): ReactElement | null {
+  const t = useT();
+  if (info.reason === 'error') return null;
+  if (info.reason === 'done') {
+    return (
+      <span className="flex shrink-0 items-center gap-1 text-xs text-tertiary">
+        <Check className="size-3.5" strokeWidth={1.75} />
+        {info.steps > 1 ? t('runEnd.doneSteps', { steps: info.steps }) : t('runEnd.done')}
+      </span>
+    );
+  }
+  const warn = info.reason !== 'cancelled';
+  const Icon = info.reason === 'max_steps' ? Pause : info.reason === 'cancelled' ? CircleStop : TriangleAlert;
+  const label =
+    info.reason === 'max_steps'
+      ? t('runEnd.maxSteps', { steps: info.steps })
+      : info.reason === 'cancelled'
+        ? t('runEnd.cancelled')
+        : t('runEnd.incomplete');
+  return (
+    <div className="msg-in mt-1 flex min-h-6 items-center gap-2 text-xs">
+      <Icon className={cn('size-3.5 shrink-0', warn ? 'text-warning' : 'text-tertiary')} strokeWidth={1.75} />
+      {/* 具体原因（截断 / 断流 / 内容策略）来自 agent-core，放在悬停提示里，正文保持简短 */}
+      <span className={cn('min-w-0', warn ? 'text-secondary' : 'text-tertiary')} title={info.error}>
+        {label}
+      </span>
+      {onContinue && (
+        <Button size="sm" variant="ghost" icon={<Play className="size-3.5" />} onClick={onContinue}>
+          {t('runEnd.continue')}
+        </Button>
+      )}
     </div>
   );
 }
@@ -284,6 +332,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   showActions,
   continuation,
   onRegenerate,
+  onContinue,
   branch,
 }: {
   message: CanonicalMessage;
@@ -291,6 +340,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   showActions: boolean;
   continuation?: boolean;
   onRegenerate?: () => void;
+  /** 只给最新一轮：老的轮次「继续」没有意义 */
+  onContinue?: () => void;
   branch?: BranchControl;
 }): ReactElement {
   const text = messageText(message);
@@ -303,7 +354,9 @@ export const AssistantMessage = memo(function AssistantMessage({
   const media = message.content.filter((b) => b.type === 'media_output');
   const usage = message.meta?.usage;
   const model = message.meta?.model;
+  const runEnd = message.meta?.runEnd;
   const t = useT();
+  const actions = showActions && (text || calls.length > 0);
 
   return (
     <div className={cn('group', continuation && '-mt-3')}>
@@ -335,14 +388,16 @@ export const AssistantMessage = memo(function AssistantMessage({
           blocks={media.map((b) => (b.type === 'media_output' ? b : null)).filter((b) => b !== null)}
         />
       )}
-      {message.meta?.error && <ErrorCard error={message.meta.error} onRetry={onRegenerate} />}
-      {message.meta?.stopReason === 'max_tokens' && (
+      {message.meta?.error && <ErrorCard error={message.meta.error} onRetry={onRegenerate} onContinue={onContinue} />}
+      {message.meta?.stopReason === 'max_tokens' && runEnd?.reason !== 'incomplete' && (
         <div className="my-1 text-xs text-warning">{t('message.truncated')}</div>
       )}
-      {showActions && (text || calls.length > 0) && (
+      {runEnd && runEnd.reason !== 'done' && <RunEndNotice info={runEnd} onContinue={onContinue} />}
+      {(actions || runEnd?.reason === 'done') && (
         <div className="mt-1 flex h-6 items-center gap-0.5">
-          {branch && <BranchSwitcher branch={branch} />}
-          <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+          {runEnd?.reason === 'done' && <RunEndNotice info={runEnd} />}
+          {actions && branch && <BranchSwitcher branch={branch} />}
+          <span className={cn('flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100', !actions && 'hidden', runEnd?.reason === 'done' && 'ml-2')}>
             {text && <CopyButton text={text} />}
             {onRegenerate && (
               <IconButton size="xs" label={t('message.regenerate')} icon={<RefreshCw />} onClick={onRegenerate} />

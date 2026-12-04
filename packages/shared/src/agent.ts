@@ -1,4 +1,4 @@
-import type { CanonicalMessage, ToolCallBlock, ToolResultBlock, Usage } from './messages';
+import type { CanonicalMessage, RunEndReason, ToolCallBlock, ToolResultBlock, Usage } from './messages';
 import type { ApprovalChoice, ApprovalRequest, PermissionMode } from './permissions';
 
 /** Agent 运行时向外部（UI、落库、审计）发出的事件。 */
@@ -23,8 +23,10 @@ export type AgentEvent =
   | {
       type: 'run_end';
       runId: string;
-      reason: 'done' | 'cancelled' | 'error' | 'max_steps';
+      reason: RunEndReason;
       error?: string;
+      /** 本轮请求模型的次数；宿主在 agent-core 之外直接报错时没有 */
+      steps?: number;
     };
 
 export interface RunOptions {

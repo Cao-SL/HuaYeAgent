@@ -79,6 +79,21 @@ describe('OpenAI Chat Completions 适配器', () => {
     expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'tool_use' });
   });
 
+  it('流没有 finish_reason 就结束（网关提前关闭）→ done{incomplete}，不当作正常完成', async () => {
+    const { provider } = setup(sse([chunk({ content: '我先看一下目录，然' }), '[DONE]']));
+    const events = await collect(provider.stream(basic, signal()));
+    expect(textOf(events)).toBe('我先看一下目录，然');
+    expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'incomplete' });
+  });
+
+  it('没有 finish_reason 但已有完整工具调用 → tool_use', async () => {
+    const { provider } = setup(
+      sse([chunk({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'read', arguments: '{}' } }] }), '[DONE]']),
+    );
+    const events = await collect(provider.stream(basic, signal()));
+    expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'tool_use' });
+  });
+
   it('DeepSeek reasoning_content 映射为 thinking_delta', async () => {
     const { provider } = setup(
       sse([chunk({ reasoning_content: '先想' }), chunk({ reasoning_content: '一下' }), chunk({ content: '答案' }), chunk({}, 'stop'), '[DONE]']),

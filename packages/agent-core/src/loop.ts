@@ -1,4 +1,5 @@
 import {
+  MAX_STEPS_DEFAULT,
   newId,
   type ActionDescriptor,
   type AgentEvent,
@@ -11,6 +12,7 @@ import {
   type ModelProvider,
   type PermissionChecker,
   type PermissionContext,
+  type RunEndReason,
   type StopReason,
   type ToolCallBlock,
   type ToolResultBlock,
@@ -72,9 +74,11 @@ export interface AgentRunResult {
   runId: string;
   /** 本轮新增的消息（assistant 与 tool），调用方负责落库 */
   messages: CanonicalMessage[];
-  reason: 'done' | 'cancelled' | 'error' | 'max_steps';
+  reason: RunEndReason;
   error?: string;
   usage: Usage;
+  /** 本轮请求模型的次数 */
+  steps: number;
 }
 
 interface PendingCall {
@@ -125,7 +129,8 @@ async function streamAssistant<S>(
   const content: ContentBlock[] = [];
   const calls = new Map<string, PendingCall>();
   const callOrder: string[] = [];
-  let stopReason: StopReason = 'end';
+  // 流里没出现 done / error 就结束，说明连接被提前关闭：不能当作正常结束
+  let stopReason: StopReason = 'incomplete';
   let error: string | undefined;
   /** 本次请求自己的用量。写进消息的是它而不是整轮合计：上下文占用、按次统计都只认单次请求 */
   let usage: Usage | undefined;
@@ -225,7 +230,8 @@ async function streamAssistant<S>(
     content.push(block);
   }
   // 有工具调用但 provider 报告的 stopReason 不是 tool_use（部分兼容服务如此），以实际内容为准
-  if (callOrder.length && stopReason === 'end') stopReason = 'tool_use';
+  // 流被提前关闭但工具调用已完整产出时同样执行：参数若不完整，校验失败会回给模型自行修正
+  if (callOrder.length && (stopReason === 'end' || stopReason === 'incomplete')) stopReason = 'tool_use';
 
   const message: CanonicalMessage = {
     id: messageId,
@@ -368,6 +374,33 @@ const NUDGE_EMPTY =
   '<system-reminder>你的上一条回复没有任何正文或工具调用。请直接继续完成任务：需要操作就调用工具，已经完成就简要说明结果。</system-reminder>';
 const NUDGE_TRUNCATED =
   '<system-reminder>你的上一条回复因长度上限被截断了。请从中断处继续；如果是在写大段内容，改用工具分多次小步写入。</system-reminder>';
+const NUDGE_INCOMPLETE =
+  '<system-reminder>你的上一条回复因连接中断没有完整送达。请从中断处继续完成任务。</system-reminder>';
+const NUDGE_ANNOUNCED =
+  '<system-reminder>你的上一条回复说要继续操作，但没有调用任何工具，这一轮会就此结束。如果还有工作要做，请直接调用工具继续；如果已经完成，请简要说明结果。</system-reminder>';
+/** 「说了要做但没调工具」每轮最多催促几次：误判时只多一次请求，漏判由界面上的「继续」兜底 */
+const MAX_ANNOUNCE_NUDGES = 1;
+
+/** 宣告下一步的说法。只看回复末尾：前文复述计划很常见，结尾仍在宣告才说明模型以为自己还在干活 */
+const ANNOUNCE_RE =
+  /(接下来|下一步|然后我|我将|我会|我来|我先|让我|现在(开始|我|来)|马上|稍后|开始(修改|编写|实现|创建|处理)|继续(修改|编写|实现|处理)|\blet me\b|\bi'?ll\b|\bi will\b|\bi'm going to\b|\bnext,? i\b|\bnow i\b)/i;
+/** 明确收尾的说法：出现在末尾时不催促 */
+const DONE_RE = /(已(经)?(全部)?完成|都完成了|完成了|总结|如有需要|如果需要|还有什么|有任何问题|\ball done\b|\bcompleted\b|\bin summary\b|\blet me know\b)/i;
+
+/**
+ * 回复是否在末尾宣告了下一步操作却就此打住（deepseek 等模型常见：「接下来我会修改 xxx。」然后不调工具）。
+ * 启发式，宁可漏判：只在本轮已经调用过工具时才使用。
+ */
+export function looksLikeUnfinishedAnnouncement(text: string): boolean {
+  const tail = text.trim().slice(-200);
+  if (!tail) return false;
+  // 以问句结尾是在向用户确认，应该停下来等回答
+  if (/[?？]\s*$/.test(tail)) return false;
+  const sentences = tail.split(/(?<=[。！!.\n])/).filter((x) => x.trim());
+  // 收尾只看最后一句：「改完了，接下来我会跑测试。」仍算宣告
+  if (DONE_RE.test(sentences.at(-1) ?? '')) return false;
+  return ANNOUNCE_RE.test(sentences.slice(-2).join(''));
+}
 
 /**
  * Agent 主循环：请求模型 → 执行工具 → 回填结果 → 再请求，直到模型不再调用工具。
@@ -375,13 +408,17 @@ const NUDGE_TRUNCATED =
  */
 export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): Promise<AgentRunResult> {
   const runId = params.runId ?? newId('run');
-  const maxSteps = params.maxSteps ?? 50;
+  const maxSteps = params.maxSteps ?? MAX_STEPS_DEFAULT;
   const usage: Usage = { inputTokens: 0, outputTokens: 0 };
   const produced: CanonicalMessage[] = [];
   // 当前这批工具调用已完成的结果（取消时用于补齐历史）
   let results: ToolResultBlock[] = [];
   let nudge: CanonicalMessage | null = null;
+  /** 连续的空回复 / 截断 / 中断次数；工具步成功后清零 */
   let retries = 0;
+  let announceNudges = 0;
+  let usedTools = false;
+  let steps = 0;
   deps.emit({ type: 'run_start', runId, conversationId: params.conversationId });
 
   /** 把排队消息并入本轮；返回是否有新消息 */
@@ -396,8 +433,8 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
   };
 
   const finish = (reason: AgentRunResult['reason'], error?: string): AgentRunResult => {
-    deps.emit({ type: 'run_end', runId, reason, ...(error ? { error } : {}) });
-    return { runId, messages: produced, reason, usage, ...(error ? { error } : {}) };
+    deps.emit({ type: 'run_end', runId, reason, steps, ...(error ? { error } : {}) });
+    return { runId, messages: produced, reason, usage, steps, ...(error ? { error } : {}) };
   };
 
   try {
@@ -410,6 +447,7 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
       if (params.prepareHistory) history = await params.prepareHistory(history, params.signal);
       if (deps.resolveMedia) history = await deps.resolveMedia(history);
 
+      steps++;
       const { message, stopReason, error } = await streamAssistant(deps, params, runId, history, usage);
       const hasContent = message.content.length > 0;
       if (hasContent || error) {
@@ -423,19 +461,31 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
       const calls = message.content.filter((b): b is ToolCallBlock => b.type === 'tool_call');
       nudge = null;
       if (!calls.length) {
-        // 只有思考、或被 max_tokens 截断的回复不是「做完了」：评测中这是最常见的半途而废原因
-        const hasText = message.content.some((b) => b.type === 'text' && b.text.trim().length > 0);
+        // 只有思考、被 max_tokens 截断、或连接中断的回复不是「做完了」：评测中这是最常见的半途而废原因
+        const text = message.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
+        const hasText = text.trim().length > 0;
         const truncated = stopReason === 'max_tokens';
-        if (hasText && !truncated) {
+        const interrupted = stopReason === 'incomplete';
+        if (hasText && !truncated && !interrupted) {
           if (await drainQueued()) {
             retries = 0;
             continue;
           }
-          return finish('done');
+          // 说了「接下来我会…」却没调工具：在界面上和正常完成一模一样，先催一次
+          const announced =
+            usedTools && params.toolsEnabled !== false && announceNudges < MAX_ANNOUNCE_NUDGES && looksLikeUnfinishedAnnouncement(text);
+          if (!announced) {
+            if (stopReason === 'refusal') return finish('incomplete', '回复被模型的内容策略中止。');
+            return finish('done');
+          }
+          announceNudges++;
+          nudge = { id: newId('msg'), role: 'user', createdAt: Date.now(), content: [{ type: 'text', text: NUDGE_ANNOUNCED }] };
+          continue;
         }
         if (retries >= MAX_EMPTY_RETRIES) {
           // 这里剩下的排队消息由调用方在运行结束后另起一轮处理
-          if (hasText) return finish('done');
+          if (truncated) return finish('incomplete', '回复多次因长度上限被截断，已停止。');
+          if (interrupted) return finish('incomplete', '模型的响应多次中途断开，已停止。');
           return finish('error', '模型连续没有给出任何回复或操作，已停止。可以换个说法重试，或发送「继续」。');
         }
         retries++;
@@ -443,12 +493,14 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
           id: newId('msg'),
           role: 'user',
           createdAt: Date.now(),
-          content: [{ type: 'text', text: truncated ? NUDGE_TRUNCATED : NUDGE_EMPTY }],
+          content: [{ type: 'text', text: truncated ? NUDGE_TRUNCATED : interrupted ? NUDGE_INCOMPLETE : NUDGE_EMPTY }],
         };
         continue;
       }
 
       results = [];
+      retries = 0;
+      usedTools = true;
       const allReadOnly = calls.every((c) => deps.tools.get(c.name)?.readOnly);
       if (allReadOnly && calls.length > 1) {
         results.push(...(await Promise.all(calls.map((c) => runToolCall(deps, params, runId, c)))));

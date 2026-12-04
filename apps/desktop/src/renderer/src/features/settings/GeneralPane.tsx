@@ -1,6 +1,6 @@
 import { Check, Monitor, Moon, Sun } from 'lucide-react';
 import { useMemo, useState, type ReactElement } from 'react';
-import { resolveCompactionConfig, type AppSettings, type PermissionMode, type ThemeSetting } from '@huaye/shared';
+import { MAX_STEPS_DEFAULT, MAX_STEPS_OPTIONS, resolveCompactionConfig, type AppSettings, type PermissionMode, type ThemeSetting } from '@huaye/shared';
 import { Button, cn, Input, SegmentedControl, Select, Switch, toast, Tooltip, type SelectOption } from '@huaye/ui';
 import { api, modKey } from '../../lib/api';
 import { useApp } from '../../stores/app';
@@ -171,6 +171,17 @@ export function GeneralPane(): ReactElement {
             options={modes}
             value={settings.defaultMode}
             onValueChange={(defaultMode) => void update({ defaultMode })}
+          />
+        </SettingsRow>
+        <SettingsRow label={t('general.maxSteps')} description={t('general.maxSteps.desc')}>
+          <Select
+            aria-label={t('general.maxSteps')}
+            size="sm"
+            className="w-40"
+            align="end"
+            options={MAX_STEPS_OPTIONS.map((n) => ({ value: String(n), label: String(n) }))}
+            value={String(settings.maxSteps ?? MAX_STEPS_DEFAULT)}
+            onValueChange={(v) => void update({ maxSteps: Number(v) })}
           />
         </SettingsRow>
       </SettingsGroup>

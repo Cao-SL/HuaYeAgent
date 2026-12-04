@@ -106,6 +106,7 @@ const settingsPatch = z
     compactRatio: compactRatioSchema,
     // null = 不设上限；转成 undefined 让 updateSettings 删除该键
     compactMaxTokens: compactMaxTokensSchema.nullable().transform((v) => v ?? undefined),
+    maxSteps: z.number().int().min(10).max(1000),
   })
   .partial();
 const projectPatch = z
