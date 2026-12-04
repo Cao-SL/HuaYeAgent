@@ -127,6 +127,22 @@ describe('runAgent', () => {
     expect(events.map((e) => e.type)).toEqual(['run_start', 'message_start', 'text_delta', 'text_delta', 'usage', 'message_end', 'run_end']);
   });
 
+  it('records each request own usage on its message and the run total on the result', async () => {
+    const p = fakeProvider((_req, n) =>
+      n === 0
+        ? [...toolCall('t1', 'echo', '{"text":"abc"}'), { type: 'usage', usage: { inputTokens: 100, outputTokens: 10, cacheReadTokens: 50 } }, { type: 'done', stopReason: 'tool_use' }]
+        : [{ type: 'text_delta', text: '完成' }, { type: 'usage', usage: { inputTokens: 20, outputTokens: 5, cacheReadTokens: 150 } }, { type: 'done', stopReason: 'end' }],
+    );
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], signal: new AbortController().signal });
+    const assistants = r.messages.filter((m) => m.role === 'assistant');
+    expect(assistants.map((m) => m.meta?.usage)).toEqual([
+      { inputTokens: 100, outputTokens: 10, cacheReadTokens: 50 },
+      { inputTokens: 20, outputTokens: 5, cacheReadTokens: 150 },
+    ]);
+    expect(r.usage).toEqual({ inputTokens: 120, outputTokens: 15, cacheReadTokens: 200, cacheWriteTokens: 0 });
+  });
+
   it('executes tool calls and loops until done', async () => {
     const p = fakeProvider((_req, n) =>
       n === 0
