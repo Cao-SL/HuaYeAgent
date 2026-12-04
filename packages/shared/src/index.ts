@@ -8,3 +8,4 @@ export * from './agent';
 export * from './records';
 export * from './localized';
 export * from './compaction';
+export * from './model-limits';

@@ -10,6 +10,7 @@ import {
   compactMaxTokensSchema,
   compactRatioSchema,
   compactionConfigSchema,
+  modelLimitOverridesSchema,
   type CanonicalMessage,
   type ConversationRecord,
   type PermissionMode,
@@ -169,6 +170,7 @@ const SCHEMAS: Schemas = {
     catalog: t(id, z.boolean().optional()),
     addModels: t(id, z.array(z.string().min(1).max(200)).min(1).max(500)),
     setModelCapabilities: t(id, z.string().min(1), z.object({ vision: z.boolean().optional(), thinking: z.boolean().optional() }).strict().nullable()),
+    setModelLimits: t(id, z.string().min(1), modelLimitOverridesSchema.nullable()),
     addModel: t(id, z.string().min(1).max(200)),
     deleteModel: t(id, z.string().min(1)),
   },
@@ -370,6 +372,10 @@ export function registerIpc(d: IpcDeps): void {
       models: async (pid) => store.listModels(pid),
       setModelCapabilities: async (pid, mid, overrides) => {
         store.setModelCapabilityOverrides(pid, mid, overrides);
+        return store.getModel(pid, mid) ?? null;
+      },
+      setModelLimits: async (pid, mid, overrides) => {
+        store.setModelLimitOverrides(pid, mid, overrides);
         return store.getModel(pid, mid) ?? null;
       },
       catalog: (pid, refresh) => d.providers.catalog(pid, refresh),

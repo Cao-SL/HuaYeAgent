@@ -95,6 +95,69 @@ describe('Store', () => {
     expect(JSON.parse(String(raw.capabilities))).toEqual({ vision: false, tools: true, thinking: true });
   });
 
+  it('limit overrides apply on top of auto values and survive metadata refresh', () => {
+    const p = s.upsertProvider({ name: 'G', protocol: 'openai', apiKey: 'k' });
+    const base = { providerId: p.id, capabilities: { vision: false, tools: true, thinking: false } };
+    s.addModels(p.id, [{ ...base, id: 'glm', displayName: 'GLM', contextWindow: 128_000, maxOutputTokens: 8_192, limitsSource: 'default' }]);
+    expect(s.getModel(p.id, 'glm')).toMatchObject({ contextWindow: 128_000, limitsSource: 'default' });
+    expect(s.getModel(p.id, 'glm')?.limitOverrides).toBeUndefined();
+
+    s.setModelLimitOverrides(p.id, 'glm', { contextWindow: 200_000 });
+    expect(s.getModel(p.id, 'glm')).toMatchObject({ contextWindow: 200_000, maxOutputTokens: 8_192, limitOverrides: { contextWindow: 200_000 } });
+
+    s.refreshModelMetadata(p.id, [{ ...base, id: 'glm', displayName: 'GLM', contextWindow: 64_000, maxOutputTokens: 4_096, limitsSource: 'inferred' }]);
+    expect(s.getModel(p.id, 'glm')).toMatchObject({ contextWindow: 200_000, maxOutputTokens: 4_096, limitsSource: 'inferred' });
+
+    expect(() => s.setModelLimitOverrides(p.id, 'glm', { contextWindow: 10 })).toThrow();
+
+    s.setModelLimitOverrides(p.id, 'glm', null);
+    expect(s.getModel(p.id, 'glm')).toMatchObject({ contextWindow: 64_000 });
+    expect(s.getModel(p.id, 'glm')?.limitOverrides).toBeUndefined();
+
+    // 手改出来的坏值当作没有修正
+    s.db.prepare("UPDATE models SET limit_overrides = '{\"contextWindow\":-1}'").run();
+    expect(s.getModel(p.id, 'glm')).toMatchObject({ contextWindow: 64_000 });
+  });
+
+  it('reinferModelLimits recomputes inferred values, keeps provider data, fills legacy sources', () => {
+    const oa = s.upsertProvider({ name: 'Gateway', protocol: 'openai', apiKey: 'k' });
+    const an = s.upsertProvider({ name: 'Anthropic', protocol: 'anthropic', apiKey: 'k' });
+    const caps = { vision: true, tools: true, thinking: true };
+    const row = (providerId: string, id: string, contextWindow: number, limitsSource?: 'provider' | 'builtin') => ({
+      providerId,
+      id,
+      displayName: id,
+      contextWindow,
+      maxOutputTokens: 1_000,
+      capabilities: caps,
+      ...(limitsSource ? { limitsSource } : {}),
+    });
+    s.addModels(oa.id, [row(oa.id, 'claude@300k', 1_000_000), row(oa.id, 'same', 50_000), row(oa.id, 'stale', 50_000)]);
+    s.addModels(an.id, [row(an.id, 'legacy-remote', 777_000), row(an.id, 'fresh-remote', 900_000, 'provider'), row(an.id, 'x@200k', 900_000, 'provider')]);
+    s.setModelLimitOverrides(oa.id, 'stale', { contextWindow: 64_000 });
+
+    const infer = (_protocol: string, id: string) =>
+      id.endsWith('@300k')
+        ? { contextWindow: 300_000, maxOutputTokens: 1_000, limitsSource: 'suffix' as const }
+        : id.endsWith('@200k')
+          ? { contextWindow: 200_000, maxOutputTokens: 1_000, limitsSource: 'suffix' as const }
+          : id === 'same'
+            ? { contextWindow: 50_000, maxOutputTokens: 1_000, limitsSource: 'builtin' as const }
+            : { contextWindow: 128_000, maxOutputTokens: 8_192, limitsSource: 'default' as const };
+    expect(s.reinferModelLimits(infer)).toBe(5);
+
+    const get = (pid: string, id: string) => s.getModel(pid, id);
+    expect(get(oa.id, 'claude@300k')).toMatchObject({ contextWindow: 300_000, limitsSource: 'suffix' });
+    expect(get(oa.id, 'same')).toMatchObject({ contextWindow: 50_000, limitsSource: 'builtin' });
+    // 自动值重算，修正值不受影响
+    expect(get(oa.id, 'stale')).toMatchObject({ contextWindow: 64_000, maxOutputTokens: 8_192, limitsSource: 'default' });
+    expect(get(an.id, 'legacy-remote')).toMatchObject({ contextWindow: 777_000, limitsSource: 'provider' });
+    expect(get(an.id, 'fresh-remote')).toMatchObject({ contextWindow: 900_000, limitsSource: 'provider' });
+    expect(get(an.id, 'x@200k')).toMatchObject({ contextWindow: 200_000, limitsSource: 'suffix' });
+    // 再跑一次没有变化
+    expect(s.reinferModelLimits(infer)).toBe(0);
+  });
+
   it('migration drops unused disabled models and keeps the rest as usable', () => {
     const p = s.upsertProvider({ name: 'A', protocol: 'openai', apiKey: 'k' });
     const base = { providerId: p.id, contextWindow: 1000, maxOutputTokens: 100, capabilities: { vision: false, tools: true, thinking: false } };
@@ -109,8 +172,9 @@ describe('Store', () => {
     s.updateProject(proj.id, { providerId: p.id, model: 'off-project' });
     s.updateSettings({ defaultProviderId: p.id, defaultModel: 'off-default', titleModel: 'off-title' });
 
-    // 回退一个版本再迁移，只重放最后一条
-    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 1}`);
+    // 回退到 M6-13 那条之前再迁移；之后加的列先删掉，重放时才不会重复添加
+    s.db.exec('ALTER TABLE models DROP COLUMN limit_overrides; ALTER TABLE models DROP COLUMN limits_source;');
+    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 2}`);
     migrate(s.db);
 
     expect(s.listModels(p.id).map((m) => m.id).sort()).toEqual(

@@ -160,6 +160,12 @@ const MIGRATIONS: string[] = [
     AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key IN ('defaultModel', 'titleModel') AND s.value = json_quote(models.id));
   UPDATE models SET enabled = 1;
   `,
+  // M6-16：用户对上下文 / 最大输出的手动修正（ModelLimitOverrides JSON），以及自动值的来源（ModelLimitSource）。
+  // context_window / max_output_tokens 仍只存自动值，刷新清单时只覆盖它们；limits_source 为 NULL 是旧数据，启动时由主进程补算
+  `
+  ALTER TABLE models ADD COLUMN limit_overrides TEXT;
+  ALTER TABLE models ADD COLUMN limits_source TEXT;
+  `,
 ];
 
 export type Db = DatabaseSync;

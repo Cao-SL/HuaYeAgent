@@ -16,6 +16,7 @@ import type {
   DeckRecord,
   McpServerRecord,
   ModelCapabilityOverrides,
+  ModelLimitOverrides,
   ModelInfo,
   ModelRecord,
   PermissionMode,
@@ -183,6 +184,8 @@ export interface HuayeApi {
     models(providerId?: string): Promise<ModelRecord[]>;
     /** 手动修正识图 / 思考能力；null 恢复自动识别。返回更新后的记录（模型不存在时为 null） */
     setModelCapabilities(providerId: string, modelId: string, overrides: ModelCapabilityOverrides | null): Promise<ModelRecord | null>;
+    /** 修正上下文窗口 / 最大输出；null 恢复自动值 */
+    setModelLimits(providerId: string, modelId: string, overrides: ModelLimitOverrides | null): Promise<ModelRecord | null>;
     /** 可添加的模型清单；refresh 为 true 时重新拉取，否则优先用主进程内存里的缓存 */
     catalog(providerId: string, refresh?: boolean): Promise<CatalogResult>;
     /** 批量添加（已添加的跳过），返回新增的 ID */
@@ -346,7 +349,7 @@ export interface HuayeBridge {
 export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   system: ['info', 'openExternal', 'showItemInFolder', 'minimize', 'toggleMaximize', 'close', 'setTitleBarTheme', 'notify'],
   settings: ['get', 'update', 'setSecret', 'getKv', 'setKv'],
-  providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelCapabilities', 'catalog', 'addModels', 'addModel', 'deleteModel'],
+  providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelCapabilities', 'setModelLimits', 'catalog', 'addModels', 'addModel', 'deleteModel'],
   conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'usage', 'branches'],
   chat: ['send', 'unqueue', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
   projects: ['list', 'add', 'update', 'remove'],

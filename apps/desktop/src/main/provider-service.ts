@@ -5,7 +5,7 @@ import {
   pickRecommendedModel,
   testConnection,
 } from '@huaye/providers';
-import { newId, type ModelInfo, type ModelProvider, type ProviderConfig, type ProviderError } from '@huaye/shared';
+import { newId, type ModelInfo, type ModelProvider, type ModelRecord, type ProviderConfig, type ProviderError } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
 import type { CatalogResult, ProviderInput, TestResult } from '../shared/api';
 import { mt } from './i18n';
@@ -36,11 +36,17 @@ export class ProviderService {
     this.cache.delete(providerId);
   }
 
-  modelInfo(providerId: string, modelId: string): ModelInfo {
+  /** 已添加的模型返回库里的记录（含用户修正）；未添加的（如会话里残留的旧模型 ID）现场推断。 */
+  modelInfo(providerId: string, modelId: string): ModelInfo & Pick<Partial<ModelRecord>, 'limitOverrides'> {
     const rec = this.store.getModel(providerId, modelId);
     if (rec) return rec;
     const cfg = this.store.getProvider(providerId);
     return getModelInfo(cfg?.protocol ?? 'openai', modelId, providerId);
+  }
+
+  /** 启动时调用：按当前推断规则更新已添加模型的自动上限，升级后旧数据（推断规则或内置表变了）随之纠正。 */
+  reinferLimits(): number {
+    return this.store.reinferModelLimits((protocol, id) => getModelInfo(protocol, id));
   }
 
   guessProtocol(key: string) {

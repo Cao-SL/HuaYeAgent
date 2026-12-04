@@ -29,6 +29,7 @@ import {
   providerDisplayName,
 } from './constants';
 import { ModelCatalogPanel } from './ModelCatalogPanel';
+import { ModelLimitsButton } from './ModelLimitsPopover';
 import {
   deleteWithUndo,
   Disclosure,
@@ -624,6 +625,7 @@ function ModelList({
                   </div>
                 ) : null}
               </div>
+              <ModelLimitsButton model={m} />
               <div className="flex shrink-0 items-center gap-1">
                 {(['vision', 'thinking'] as const).map((key) => {
                   const overridden = m.capabilityOverrides?.[key] !== undefined;

@@ -9,7 +9,6 @@ import {
   type Usage,
 } from '@huaye/shared';
 import {
-  Input,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -24,6 +23,8 @@ import { useT } from '../../i18n';
 import { api } from '../../lib/api';
 import { contextTone, currentContextTokens, type ContextTone } from '../../lib/context-usage';
 import { formatTokens } from '../../lib/format';
+import { CONTEXT_RANGE, limitInvalidMessage, limitsUnverified, saveModelLimits } from '../../lib/model-limits';
+import { TokenInput } from '../../components/TokenInput';
 import { useApp } from '../../stores/app';
 import { useModelRecord, type ModelChoice } from './pickers';
 
@@ -138,6 +139,31 @@ export function ContextMeter({
             {compactedBefore ? <p className="text-xs text-tertiary">{t('context.compactedBefore')}</p> : null}
           </div>
 
+          {modelRec ? (
+            <div className="flex flex-col gap-1.5 border-t border-border pt-3">
+              <label className="flex items-center justify-between gap-2 text-xs text-secondary">
+                <span className="whitespace-nowrap">{t('context.window')}</span>
+                <TokenInput
+                  className="w-36"
+                  value={modelRec.limitOverrides?.contextWindow}
+                  min={CONTEXT_RANGE.min}
+                  max={CONTEXT_RANGE.max}
+                  invalidMessage={limitInvalidMessage('context.window', CONTEXT_RANGE)}
+                  placeholder={t('models.limits.auto', {
+                    value: formatTokens(modelRec.autoLimits?.contextWindow ?? modelRec.contextWindow),
+                  })}
+                  ariaLabel={t('context.window')}
+                  onCommit={(v) => void saveModelLimits(modelRec, { ...modelRec.limitOverrides, contextWindow: v })}
+                />
+              </label>
+              <p className={cn('text-xs', limitsUnverified(modelRec) ? 'text-warning' : 'text-tertiary')}>
+                {limitsUnverified(modelRec)
+                  ? t('models.limits.defaultHint')
+                  : t('context.windowHint', { name: modelRec.displayName || modelRec.id })}
+              </p>
+            </div>
+          ) : null}
+
           <div className="flex flex-col gap-2 border-t border-border pt-3">
             <span className="text-xs font-medium text-secondary">{t('context.sessionSettings')}</span>
             <label className="flex items-center justify-between gap-2 text-xs text-secondary">
@@ -174,10 +200,7 @@ export function ContextMeter({
   );
 }
 
-/**
- * 失焦或回车时才提交：边打边存会把 "12" 这类中间值当成上限写进去。
- * 空值表示不设置（会话里即跟随全局）。
- */
+/** 压缩触发上限；空值表示不设置（会话里即跟随全局）。 */
 export function MaxTokensInput({
   value,
   onCommit,
@@ -190,43 +213,16 @@ export function MaxTokensInput({
   className?: string;
 }): ReactElement {
   const t = useT();
-  const [draft, setDraft] = useState(value !== undefined ? String(value) : '');
-  useEffect(() => setDraft(value !== undefined ? String(value) : ''), [value]);
-
-  const parsed = draft.trim() === '' ? undefined : Number(draft.replace(/[,_\s]/g, ''));
-  const invalid =
-    parsed !== undefined &&
-    (!Number.isInteger(parsed) || parsed < COMPACT_MAX_TOKENS_MIN || parsed > COMPACT_MAX_TOKENS_MAX);
-
-  const commit = () => {
-    if (invalid) {
-      toast.error(t('context.maxTokensInvalid', { min: formatTokens(COMPACT_MAX_TOKENS_MIN) }));
-      setDraft(value !== undefined ? String(value) : '');
-      return;
-    }
-    if (parsed !== value) onCommit(parsed);
-  };
-
-  // 宽度放在外层：放进 <label> 的 flex 行时，直接给 input 的宽度类不生效，会把整行撑出浮层
   return (
-    <div className={cn('shrink-0', className)}>
-      <Input
-        size="sm"
-        inputMode="numeric"
-        className="tabular-nums"
-        aria-label={t('context.maxTokens')}
-        placeholder={placeholder}
-        invalid={invalid}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            commit();
-          }
-        }}
-      />
-    </div>
+    <TokenInput
+      className={className}
+      value={value}
+      onCommit={onCommit}
+      min={COMPACT_MAX_TOKENS_MIN}
+      max={COMPACT_MAX_TOKENS_MAX}
+      invalidMessage={t('context.maxTokensInvalid', { min: formatTokens(COMPACT_MAX_TOKENS_MIN) })}
+      placeholder={placeholder}
+      ariaLabel={t('context.maxTokens')}
+    />
   );
 }

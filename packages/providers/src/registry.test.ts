@@ -32,6 +32,7 @@ describe('模型注册表', () => {
       displayName: 'Claude Opus 5.5',
       contextWindow: 1_000_000,
       maxOutputTokens: 128_000,
+      limitsSource: 'builtin',
       capabilities: { vision: true, tools: true, thinking: true },
       pricing: { input: 4, output: 20 },
     });
@@ -63,8 +64,37 @@ describe('模型注册表', () => {
       displayName: 'my-local-llama',
       contextWindow: 128_000,
       maxOutputTokens: 8_192,
+      limitsSource: 'default',
       capabilities: { vision: false, tools: true, thinking: false },
     });
+  });
+
+  it('名称后缀写明的上下文大小优先，并记录来源', () => {
+    expect(getModelInfo('openai', 'relay/claude/claude-opus-5-5@300k')).toMatchObject({
+      contextWindow: 300_000,
+      maxOutputTokens: 128_000,
+      limitsSource: 'suffix',
+    });
+    expect(getModelInfo('openai', 'relay/claude/grok-4.7@256k')).toMatchObject({ contextWindow: 256_000, maxOutputTokens: 8_192, limitsSource: 'suffix' });
+    expect(getModelInfo('anthropic', 'claude-sonnet-4-5[1m]')).toMatchObject({ contextWindow: 1_000_000, limitsSource: 'suffix' });
+    // 上下文比默认输出还小时，输出不超过上下文
+    expect(getModelInfo('openai', 'tiny-4k')).toMatchObject({ contextWindow: 4_000, maxOutputTokens: 4_000 });
+    expect(getModelInfo('openai', 'gpt-4o-2024-08-06').limitsSource).toBe('builtin');
+    expect(getModelInfo('openai', 'deepseek-v41-flash-1017').limitsSource).toBe('inferred');
+    expect(getModelInfo('openai', 'gw/hy4flash').limitsSource).toBe('default');
+  });
+
+  it('mergeModelInfo：服务端数据优先于推断，但不覆盖名称后缀', () => {
+    expect(mergeModelInfo('anthropic', 'a', { id: 'claude-opus-5-5@300k', contextWindow: 1_000_000, maxOutputTokens: 500_000 })).toMatchObject({
+      contextWindow: 300_000,
+      maxOutputTokens: 300_000,
+      limitsSource: 'suffix',
+    });
+    expect(mergeModelInfo('anthropic', 'a', { id: 'claude-opus-5-5', contextWindow: 900_000 })).toMatchObject({
+      contextWindow: 900_000,
+      limitsSource: 'provider',
+    });
+    expect(mergeModelInfo('openai', 'o', { id: 'gpt-4o' }).limitsSource).toBe('builtin');
   });
 
   it('mergeModelInfo 以服务端数据为准', () => {
