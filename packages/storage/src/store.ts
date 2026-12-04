@@ -26,7 +26,11 @@ import {
   type ProjectRecord,
   type ProviderConfig,
   type ProviderRecord,
-  type UsageSummary,
+  type UsageQuery,
+  type UsageReport,
+  type UsageRequestRecord,
+  type UsageTotals,
+  USAGE_REPORT_CONVERSATION_LIMIT,
 } from '@huaye/shared';
 import { openDatabase, transaction, type Db } from './db';
 import { cumulativeToRequestUsage } from './usage-migration';
@@ -76,6 +80,49 @@ const compactionField = (v: unknown): { compaction?: CompactionConfig } => {
   const r = compactionConfigSchema.safeParse(json<unknown>(v, undefined));
   return r.success && (r.data.ratio !== undefined || r.data.maxTokens !== undefined) ? { compaction: r.data } : {};
 };
+
+/** [结果列名, meta.usage 下的字段] */
+const USAGE_FIELDS = [
+  ['input', 'inputTokens'],
+  ['output', 'outputTokens'],
+  ['cache_read', 'cacheReadTokens'],
+  ['cache_write', 'cacheWriteTokens'],
+] as const;
+
+/**
+ * 带 usage 的助手消息。json_extract 遇到损坏的 JSON 会让整条查询报错，先用 CASE 包一层 json_valid
+ * （CASE 保证求值顺序，AND 不保证）。role 条件必须写成字面量，才能命中部分索引 idx_msg_usage_time。
+ */
+const USAGE_ROW = `m.role = 'assistant' AND CASE WHEN json_valid(m.meta) THEN json_extract(m.meta, '$.usage') END IS NOT NULL`;
+
+const USAGE_SUMS = [
+  ...USAGE_FIELDS.map(([col, path]) => `COALESCE(SUM(json_extract(m.meta, '$.usage.${path}')), 0) AS ${col}`),
+  'COUNT(*) AS requests',
+].join(', ');
+
+const USAGE_ORDER = '(input + output + cache_read + cache_write) DESC';
+
+const toTotals = (r: Row | undefined): UsageTotals => ({
+  inputTokens: num(r?.input),
+  outputTokens: num(r?.output),
+  cacheReadTokens: num(r?.cache_read),
+  cacheWriteTokens: num(r?.cache_write),
+  requests: num(r?.requests),
+});
+
+function usageWhere(q: UsageQuery): { where: string; params: number[] } {
+  const parts = [USAGE_ROW];
+  const params: number[] = [];
+  if (q.since !== undefined) {
+    parts.push('m.created_at >= ?');
+    params.push(q.since);
+  }
+  if (q.until !== undefined) {
+    parts.push('m.created_at < ?');
+    params.push(q.until);
+  }
+  return { where: parts.join(' AND '), params };
+}
 
 export class Store {
   readonly db: Db;
@@ -686,24 +733,71 @@ export class Store {
     return removed;
   }
 
-  usageSummary(conversationId?: string): UsageSummary[] {
-    const rows = (
-      conversationId
-        ? this.db.prepare("SELECT meta FROM messages WHERE role = 'assistant' AND conversation_id = ?").all(conversationId)
-        : this.db.prepare("SELECT meta FROM messages WHERE role = 'assistant'").all()
-    ) as Row[];
-    const map = new Map<string, UsageSummary>();
-    for (const r of rows) {
-      const meta = json<CanonicalMessage['meta']>(r.meta, undefined);
-      if (!meta?.usage) continue;
-      const model = meta.model ?? 'unknown';
-      const s = map.get(model) ?? { model, inputTokens: 0, outputTokens: 0, messages: 0 };
-      s.inputTokens += meta.usage.inputTokens;
-      s.outputTokens += meta.usage.outputTokens;
-      s.messages += 1;
-      map.set(model, s);
-    }
-    return [...map.values()].sort((a, b) => b.inputTokens + b.outputTokens - (a.inputTokens + a.outputTokens));
+  // ───────────── usage（M6-20） ─────────────
+  // 聚合全部交给 SQLite 的 json_extract + GROUP BY：大库里逐行把 meta 读进 JS 再 JSON.parse 太慢，也不必读 content 列
+
+  /** 时间范围内的用量报表：合计、按天、按模型、按会话 */
+  usageReport(q: UsageQuery = {}): UsageReport {
+    const offsetSec = Math.round((q.tzOffsetMinutes ?? 0) * 60);
+    const { where, params } = usageWhere(q);
+    const totals = toTotals(this.db.prepare(`SELECT ${USAGE_SUMS} FROM messages m WHERE ${where}`).get(...params) as Row);
+    const byDay = (
+      this.db
+        .prepare(
+          `SELECT date(m.created_at / 1000 + ?, 'unixepoch') AS day, ${USAGE_SUMS}
+           FROM messages m WHERE ${where} GROUP BY day ORDER BY day`,
+        )
+        .all(offsetSec, ...params) as Row[]
+    ).map((r) => ({ day: String(r.day), ...toTotals(r) }));
+    const byModel = (
+      this.db
+        .prepare(
+          `SELECT COALESCE(json_extract(m.meta, '$.model'), 'unknown') AS model, ${USAGE_SUMS}
+           FROM messages m WHERE ${where} GROUP BY model ORDER BY ${USAGE_ORDER}`,
+        )
+        .all(...params) as Row[]
+    ).map((r) => ({ model: String(r.model), ...toTotals(r) }));
+    const byConversation = (
+      this.db
+        .prepare(
+          `SELECT m.conversation_id AS cid, c.title AS title, MAX(m.created_at) AS last_at, ${USAGE_SUMS}
+           FROM messages m JOIN conversations c ON c.id = m.conversation_id
+           WHERE ${where} GROUP BY m.conversation_id ORDER BY ${USAGE_ORDER} LIMIT ${USAGE_REPORT_CONVERSATION_LIMIT}`,
+        )
+        .all(...params) as Row[]
+    ).map((r) => ({ conversationId: String(r.cid), title: String(r.title ?? ''), lastAt: num(r.last_at), ...toTotals(r) }));
+    return { totals, byDay, byModel, byConversation };
+  }
+
+  /** 单个会话的累计用量（含编辑重发前的旧分支：那些请求同样计费） */
+  conversationUsage(conversationId: string): UsageTotals {
+    return toTotals(
+      this.db
+        .prepare(`SELECT ${USAGE_SUMS} FROM messages m WHERE ${USAGE_ROW} AND m.conversation_id = ?`)
+        .get(conversationId) as Row,
+    );
+  }
+
+  /** 会话的逐次请求明细，新的在前 */
+  usageRequests(conversationId: string, limit = 500): UsageRequestRecord[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT m.id, m.created_at, COALESCE(json_extract(m.meta, '$.model'), 'unknown') AS model,
+             ${USAGE_FIELDS.map(([col, path]) => `COALESCE(json_extract(m.meta, '$.usage.${path}'), 0) AS ${col}`).join(', ')}
+           FROM messages m WHERE ${USAGE_ROW} AND m.conversation_id = ?
+           ORDER BY m.created_at DESC, m.seq DESC LIMIT ?`,
+        )
+        .all(conversationId, limit) as Row[]
+    ).map((r) => ({
+      messageId: String(r.id),
+      createdAt: num(r.created_at),
+      model: String(r.model),
+      inputTokens: num(r.input),
+      outputTokens: num(r.output),
+      cacheReadTokens: num(r.cache_read),
+      cacheWriteTokens: num(r.cache_write),
+    }));
   }
 
   // ───────────── assets ─────────────

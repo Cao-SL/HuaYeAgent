@@ -164,9 +164,46 @@ export const DEFAULT_SETTINGS: AppSettings = {
   compactRatio: COMPACT_RATIO_DEFAULT,
 };
 
-export interface UsageSummary {
+/**
+ * 一段时间 / 一个分组内的用量合计。口径同 Usage：inputTokens 不含缓存读写，
+ * 总输入 = inputTokens + cacheReadTokens + cacheWriteTokens。一条带 usage 的助手消息算一次请求。
+ */
+export interface UsageTotals {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  requests: number;
+}
+
+export interface UsageQuery {
+  /** 毫秒时间戳，含 */
+  since?: number;
+  /** 毫秒时间戳，不含 */
+  until?: number;
+  /** 按天分组用的本地时区偏移（分钟，东八区为 480）；由界面传入，结果不依赖主进程时区 */
+  tzOffsetMinutes?: number;
+}
+
+export interface UsageReport {
+  totals: UsageTotals;
+  /** day 为本地日期 YYYY-MM-DD，升序；没有请求的日子不出现 */
+  byDay: Array<UsageTotals & { day: string }>;
+  /** 按总 token 降序 */
+  byModel: Array<UsageTotals & { model: string }>;
+  /** 按总 token 降序，最多 USAGE_REPORT_CONVERSATION_LIMIT 个 */
+  byConversation: Array<UsageTotals & { conversationId: string; title: string; lastAt: number }>;
+}
+
+export const USAGE_REPORT_CONVERSATION_LIMIT = 50;
+
+/** 一次请求的明细 */
+export interface UsageRequestRecord {
+  messageId: string;
+  createdAt: number;
   model: string;
   inputTokens: number;
   outputTokens: number;
-  messages: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
 }

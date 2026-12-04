@@ -12,7 +12,7 @@ import { api } from '../lib/api';
 import { detectLanguage, setLanguage as syncI18nLanguage, type Language } from '../i18n/core';
 
 export type PanelTab = 'files' | 'changes' | 'git' | 'deck' | 'media' | 'terminal';
-export type SettingsTab = 'general' | 'models' | 'media' | 'permissions' | 'skills' | 'mcp' | 'about';
+export type SettingsTab = 'general' | 'models' | 'media' | 'permissions' | 'skills' | 'mcp' | 'usage' | 'about';
 
 export interface PanelState {
   open: boolean;

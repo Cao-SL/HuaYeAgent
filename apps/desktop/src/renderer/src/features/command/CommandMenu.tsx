@@ -1,5 +1,6 @@
 import { useMemo, type ReactElement } from 'react';
 import {
+  BarChart3,
   Brain,
   Gauge,
   Cpu,
@@ -130,6 +131,7 @@ export function CommandMenu(): ReactElement {
         { id: 'settings', label: t('common.settings'), icon: <Settings {...ICON} />, shortcut: 'Mod+,', onSelect: () => app().openSettings('general') },
         { id: 'models', label: t('settings.tab.models'), icon: <Cpu {...ICON} />, keywords: ['model', 'api key', 'provider'], onSelect: () => app().openSettings('models') },
         { id: 'mcp', label: t('command.mcp'), icon: <Plug {...ICON} />, keywords: ['mcp', 'plugin'], onSelect: () => app().openSettings('mcp') },
+        { id: 'usage', label: t('settings.tab.usage'), icon: <BarChart3 {...ICON} />, keywords: ['usage', 'token', 'cache', '用量', '缓存', '统计'], onSelect: () => app().openSettings('usage') },
         { id: 'shortcuts', label: t('shortcuts.title'), icon: <Keyboard {...ICON} />, shortcut: 'Mod+/', onSelect: () => runCommand('shortcuts') },
       ],
     });

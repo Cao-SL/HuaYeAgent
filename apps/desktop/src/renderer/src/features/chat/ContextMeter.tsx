@@ -7,6 +7,7 @@ import {
   type CompactionConfig,
   type ConversationRecord,
   type Usage,
+  type UsageTotals,
 } from '@huaye/shared';
 import {
   Popover,
@@ -23,6 +24,7 @@ import { useT } from '../../i18n';
 import { api } from '../../lib/api';
 import { contextTone, currentContextTokens, type ContextTone } from '../../lib/context-usage';
 import { formatTokens } from '../../lib/format';
+import { cacheHitRate, formatRate, totalTokens } from '../../lib/usage';
 import { CONTEXT_RANGE, limitInvalidMessage, limitsUnverified, saveModelLimits } from '../../lib/model-limits';
 import { TokenInput } from '../../components/TokenInput';
 import { useApp } from '../../stores/app';
@@ -139,6 +141,16 @@ export function ContextMeter({
             {compactedBefore ? <p className="text-xs text-tertiary">{t('context.compactedBefore')}</p> : null}
           </div>
 
+          <SessionUsage
+            conversationId={conversation.id}
+            open={open}
+            version={messages.length}
+            onViewAll={() => {
+              setOpen(false);
+              useApp.getState().openSettings('usage');
+            }}
+          />
+
           {modelRec ? (
             <div className="flex flex-col gap-1.5 border-t border-border pt-3">
               <label className="flex items-center justify-between gap-2 text-xs text-secondary">
@@ -224,5 +236,78 @@ export function MaxTokensInput({
       placeholder={placeholder}
       ariaLabel={t('context.maxTokens')}
     />
+  );
+}
+
+/**
+ * 本会话累计用量与缓存命中率。只在浮层打开时向主进程查询（会话可能很长，常驻计算没必要）；
+ * 消息数变化说明又有新请求落库，重新查一次。
+ */
+function SessionUsage({
+  conversationId,
+  open,
+  version,
+  onViewAll,
+}: {
+  conversationId: string;
+  open: boolean;
+  version: number;
+  onViewAll(): void;
+}): ReactElement | null {
+  const t = useT();
+  const [totals, setTotals] = useState<UsageTotals | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    void api.usage
+      .conversation(conversationId)
+      .then((u) => alive && setTotals(u))
+      .catch(() => alive && setTotals(null));
+    return () => {
+      alive = false;
+    };
+  }, [open, conversationId, version]);
+
+  if (!totals || totals.requests === 0) return null;
+  const rate = cacheHitRate(totals);
+  const cells: Array<[string, number]> = [
+    [t('usage.input'), totals.inputTokens],
+    [t('usage.cacheRead'), totals.cacheReadTokens],
+    [t('usage.cacheWrite'), totals.cacheWriteTokens],
+    [t('usage.output'), totals.outputTokens],
+  ];
+  return (
+    <div className="flex flex-col gap-2 border-t border-border pt-3">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-xs font-medium text-secondary">{t('usage.session')}</span>
+        <span className="text-xs tabular-nums text-tertiary">
+          {formatTokens(totalTokens(totals))} · {t('usage.requestCount', { count: totals.requests })}
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+        {cells.map(([label, value]) => (
+          <div key={label} className="flex items-baseline justify-between gap-2">
+            <span className="text-tertiary">{label}</span>
+            <span className="tabular-nums text-secondary" title={value.toLocaleString()}>
+              {formatTokens(value)}
+            </span>
+          </div>
+        ))}
+      </div>
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="text-tertiary" title={rate === null ? t('usage.noCache') : t('usage.hitRate.hint')}>
+          {t('usage.hitRate')}
+        </span>
+        <span className="font-medium tabular-nums text-primary">{formatRate(rate)}</span>
+      </div>
+      <button
+        type="button"
+        onClick={onViewAll}
+        className="self-start rounded-sm text-xs text-accent outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+      >
+        {t('usage.viewAll')}
+      </button>
+    </div>
   );
 }

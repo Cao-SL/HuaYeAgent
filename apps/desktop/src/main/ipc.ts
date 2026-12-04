@@ -183,7 +183,6 @@ const SCHEMAS: Schemas = {
     undoDelete: t(id),
     messages: t(id),
     exportMarkdown: t(id),
-    usage: t(id.optional()),
     branches: t(id),
   },
   chat: {
@@ -292,6 +291,20 @@ const SCHEMAS: Schemas = {
     check: none,
     status: none,
     install: none,
+  },
+  usage: {
+    report: t(
+      z
+        .object({
+          since: z.number().int().nonnegative().optional(),
+          until: z.number().int().nonnegative().optional(),
+          tzOffsetMinutes: z.number().int().min(-840).max(840).optional(),
+        })
+        .strict()
+        .optional(),
+    ),
+    conversation: t(id),
+    requests: t(id),
   },
 };
 
@@ -435,7 +448,6 @@ export function registerIpc(d: IpcDeps): void {
         await writeFile(r.filePath, toMarkdown(conv, store.listMessages(cid)), 'utf8');
         return true;
       },
-      usage: async (cid) => store.usageSummary(cid),
       branches: async (cid) => d.agent.branches(cid),
     },
     chat: {
@@ -642,6 +654,11 @@ export function registerIpc(d: IpcDeps): void {
       check: () => d.updates.check(),
       status: async () => d.updates.getStatus(),
       install: () => d.updates.install(),
+    },
+    usage: {
+      report: async (q) => store.usageReport(q),
+      conversation: async (cid) => store.conversationUsage(cid),
+      requests: async (cid) => store.usageRequests(cid),
     },
   };
 
