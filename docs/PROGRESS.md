@@ -35,8 +35,7 @@
 - 根因：agent-core 把整轮各步 usage 累加后写进每条助手消息；运行中圆环读实时单次值，结束后读到的是整轮累计。关于页的用量统计又把这些累计值相加，同样虚高。
 - 修复：`meta.usage` 改为本次请求自己的用量；存储层一次性把旧消息的累计值换算为逐次值。
 - 测试：新增单测 4 例；mock 实机多步运行后圆环与最后一次请求一致，亮色和暗色截图；`pnpm verify` 通过。
-- 环境：本机首次装依赖——pnpm 9.15.9 全局装在 `E:DevTools
-pm-global`（已加入用户 PATH），pnpm store、npm 缓存、`ELECTRON_CACHE` 都在 `E:DevTools`；Electron 解压失败时手动解压到 `node_modules/electron/dist` 并写 `path.txt`。
+- 环境：本机首次装依赖——pnpm 9.15.9 全局装在 `E:\DevTools\npm-global`（已加入用户 PATH），pnpm store、npm 缓存、`ELECTRON_CACHE` 都在 `E:\DevTools`；Electron 解压失败时手动解压到 `node_modules/electron/dist` 并写 `path.txt`。
 - 状态：REVIEW（分支 `feat/m6-17-request-usage`）。
 - 下一步：用户这次反馈拆成 M6-17~23（见 ROADMAP）；接着做 M6-18 文件预览翻页、M6-19 `@` 目录。
 
