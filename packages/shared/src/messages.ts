@@ -117,6 +117,8 @@ export interface TurnContext {
   deferredTools?: Array<[string, string]>;
   /** 可用技能：[名称, 说明] */
   skills?: Array<[string, string]>;
+  /** 用户用 /goal 设定的会话目标 */
+  goal?: string;
 }
 
 /** 取出消息中的纯文本（用于标题、搜索、导出）。 */

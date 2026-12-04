@@ -111,6 +111,15 @@ describe('reminders', () => {
     const lines = diffContext(ctx('d', 'ask', { deferredTools: [['generate_image', '生成图片']] }), undefined, ANTHROPIC_STYLE);
     expect(lines.join()).toContain('ToolSearch');
   });
+
+  it('会话目标：首条给出、变化时更新、清除时说明，不变时不重复', () => {
+    const g1 = ctx('d', 'ask', { goal: '写完 README' });
+    expect(diffContext(g1, undefined).join()).toContain('写完 README');
+    expect(diffContext(g1, g1)).toEqual([]);
+    expect(diffContext(ctx('d', 'ask', { goal: '加测试' }), g1).join()).toContain('加测试');
+    expect(diffContext(ctx('d', 'ask'), g1).join()).toContain('已清除会话目标');
+    expect(diffContext(ctx('d', 'ask'), ctx('d', 'ask')).join()).not.toContain('目标');
+  });
 });
 
 describe('tool_search', () => {

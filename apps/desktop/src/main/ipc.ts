@@ -184,6 +184,12 @@ const SCHEMAS: Schemas = {
     messages: t(id),
     exportMarkdown: t(id),
     branches: t(id),
+    compact: t(id),
+    goal: t(id),
+    // 超长的目标在主进程截断，这里只挡明显异常的输入
+    setGoal: t(id, z.string().max(100_000).nullable()),
+    contextStart: t(id),
+    setContextStart: t(id, id.nullable()),
   },
   chat: {
     send: t(
@@ -451,6 +457,11 @@ export function registerIpc(d: IpcDeps): void {
         return true;
       },
       branches: async (cid) => d.agent.branches(cid),
+      compact: async (cid) => d.agent.compact(cid),
+      goal: async (cid) => d.agent.goal(cid),
+      setGoal: async (cid, goal) => d.agent.setGoal(cid, goal),
+      contextStart: async (cid) => d.agent.contextStart(cid),
+      setContextStart: async (cid, mid) => d.agent.setContextStart(cid, mid),
     },
     chat: {
       send: (input) => d.agent.send(input),

@@ -210,6 +210,16 @@ export interface HuayeApi {
     exportMarkdown(id: string): Promise<boolean>;
     /** 当前线上的分叉点：anchor（分叉处前一条消息 ID，开头为 "^"）→ 版本数与当前版本 */
     branches(id: string): Promise<Record<string, BranchInfo>>;
+    /** /compact：立即把较早的历史压缩成摘要 */
+    compact(id: string): Promise<CompactResult>;
+    /** /goal：会话目标；null 表示没有 */
+    goal(id: string): Promise<string | null>;
+    /** 设置目标（空串或 null 清除），返回规范化后的目标 */
+    setGoal(id: string, goal: string | null): Promise<string | null>;
+    /** /clear：上下文起点（该消息及之前的内容不再发给模型）；null 表示没有清空过 */
+    contextStart(id: string): Promise<string | null>;
+    /** 设置上下文起点；运行中或消息不在会话里时返回 false */
+    setContextStart(id: string, messageId: string | null): Promise<boolean>;
   };
   chat: {
     /** 会话空闲时开始新一轮；运行中则排队，在下一个工具间隙或答完后交给模型 */
@@ -324,6 +334,13 @@ export interface HuayeApi {
   };
 }
 
+export type CompactResult =
+  | { status: 'compacted'; before: number; after: number }
+  /** 历史太短，没有可以压缩的部分 */
+  | { status: 'nothing' }
+  | { status: 'running' }
+  | { status: 'error'; message: string };
+
 export interface BranchInfo {
   count: number;
   active: number;
@@ -364,7 +381,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   system: ['info', 'openExternal', 'showItemInFolder', 'minimize', 'toggleMaximize', 'close', 'setTitleBarTheme', 'notify'],
   settings: ['get', 'update', 'setSecret', 'getKv', 'setKv'],
   providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelCapabilities', 'setModelLimits', 'catalog', 'addModels', 'addModel', 'deleteModel'],
-  conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'branches'],
+  conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'branches', 'compact', 'goal', 'setGoal', 'contextStart', 'setContextStart'],
   chat: ['send', 'unqueue', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
   projects: ['list', 'add', 'update', 'remove'],
   files: ['list', 'read', 'readPdf', 'write', 'create', 'rename', 'delete', 'reveal', 'open', 'search', 'openLink'],

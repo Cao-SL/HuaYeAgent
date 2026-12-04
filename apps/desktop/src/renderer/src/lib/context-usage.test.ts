@@ -1,6 +1,6 @@
 import type { CanonicalMessage } from '@huaye/shared';
 import { describe, expect, it } from 'vitest';
-import { contextTone, currentContextTokens, usageTokens } from './context-usage';
+import { baselineTokens, compactedTokens, contextTone, currentContextTokens, estimatedContextTokens, usageTokens } from './context-usage';
 
 const msg = (role: CanonicalMessage['role'], usage?: CanonicalMessage['meta']): CanonicalMessage => ({
   id: Math.random().toString(36),
@@ -34,5 +34,27 @@ describe('context usage', () => {
     expect(contextTone(70, 100)).toBe('normal');
     expect(contextTone(80, 100)).toBe('warning');
     expect(contextTone(100, 100)).toBe('danger');
+  });
+});
+
+describe('context estimate after /compact and /clear', () => {
+  const u = (n: number) => ({ usage: { inputTokens: n, outputTokens: 0 } });
+  const hist = [msg('user'), msg('assistant', u(3000)), msg('user'), msg('assistant', u(9000))];
+
+  it('baseline is the first request', () => {
+    expect(baselineTokens(hist)).toBe(3000);
+    expect(baselineTokens([msg('user')])).toBe(0);
+  });
+
+  it('compacted estimate subtracts the saved tokens but never drops below the summary', () => {
+    expect(compactedTokens(hist, 6000, 1000)).toBe(4000);
+    expect(compactedTokens(hist, 20000, 1000)).toBe(1000);
+  });
+
+  it('estimate only applies until the conversation moves on or a run reports usage', () => {
+    const est = { afterId: hist.at(-1)!.id, tokens: 123 };
+    expect(estimatedContextTokens(hist, undefined, est)).toBe(123);
+    expect(estimatedContextTokens([...hist, msg('user')], undefined, est)).toBe(9000);
+    expect(estimatedContextTokens(hist, { inputTokens: 50, outputTokens: 0 }, est)).toBe(50);
   });
 });

@@ -44,6 +44,11 @@ export function diffContext(cur: TurnContext, prev: TurnContext | undefined, pro
         cur.skills.map(([name, desc]) => `- ${name}：${desc}`).join('\n'),
     );
   }
+  if (cur.goal && (!prev || prev.goal !== cur.goal)) {
+    out.push(`用户为本会话设定的目标：\n${cur.goal}\n工作时围绕这个目标推进；目标达成或无法达成时明确告诉用户。`);
+  } else if (!cur.goal && prev?.goal) {
+    out.push('用户已清除会话目标，不必再以之前的目标为准。');
+  }
   return out;
 }
 

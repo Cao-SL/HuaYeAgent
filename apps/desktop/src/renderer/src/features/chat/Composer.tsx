@@ -14,15 +14,23 @@ import {
   X,
   ClipboardList,
   MessageSquarePlus,
+  Check,
+  Cpu,
+  Eraser,
+  Minimize2,
+  Sparkles,
+  Target,
 } from 'lucide-react';
 import { Badge, IconButton, Tooltip, cn, toast, toastUndo } from '@huaye/ui';
 import type { PermissionMode } from '@huaye/shared';
-import { QUEUE_LIMIT, TEXT_ATTACHMENT_MAX_CHARS, type Attachment } from '../../../../shared/api';
+import { QUEUE_LIMIT, TEXT_ATTACHMENT_MAX_CHARS, type Attachment, type SkillSummary } from '../../../../shared/api';
+import { filterByQuery, isGoalClear, matchCommands, parseSlash } from '../../lib/slash';
+import { DRAFT_GOAL, useSession } from '../../stores/session';
 import type { QueuedItem } from '../../stores/chat';
 import { api, modKey } from '../../lib/api';
 import { basename, fileToBase64, formatBytes } from '../../lib/format';
 import { useApp, useCurrentProject } from '../../stores/app';
-import { ModePicker, ModelPicker, ThinkingPicker, useModelRecord, type ModelChoice } from './pickers';
+import { ModePicker, ModelPicker, ThinkingPicker, useModelOptions, useModelRecord, type ModelChoice } from './pickers';
 import type { ThinkingLevel } from '../../lib/thinking';
 import { classifyPaste, nextPastedName, type PasteDecision } from '../../lib/paste';
 import { openProjectFolder } from '../sidebar/Sidebar';
@@ -63,6 +71,8 @@ interface Props {
   autoFocus?: boolean;
   /** 草稿持久化键（每个会话独立） */
   draftKey: string;
+  /** 当前会话；草稿（尚未创建）时为空。/compact、/clear、/goal 作用于它 */
+  conversationId?: string;
 }
 
 interface PendingFile extends Attachment {
@@ -94,7 +104,29 @@ const COMMANDS: ReadonlyArray<{
   { cmd: '/video', label: 'composer.cmd.video', icon: Video, template: 'composer.cmd.video.template' },
   { cmd: '/plan', label: 'composer.cmd.plan', icon: ClipboardList },
   { cmd: '/new', label: 'common.newChat', icon: MessageSquarePlus },
+  { cmd: '/compact', label: 'composer.cmd.compact', icon: Minimize2 },
+  { cmd: '/clear', label: 'composer.cmd.clear', icon: Eraser },
+  { cmd: '/model', label: 'composer.cmd.model', icon: Cpu },
+  { cmd: '/goal', label: 'composer.cmd.goal', icon: Target },
+  { cmd: '/skills', label: 'composer.cmd.skills', icon: Sparkles },
 ];
+
+/** 补全弹层的一行：命令名，或 /model、/skills、/goal 的参数候选 */
+interface SlashRow {
+  key: string;
+  icon: typeof Presentation;
+  title: string;
+  /** 命令名用等宽字体 */
+  mono?: boolean;
+  detail?: string;
+  /** 当前选中的值（如当前模型） */
+  current?: boolean;
+  /** 只是提示，不能选 */
+  disabled?: boolean;
+  run?(): void;
+}
+
+const MAX_ARG_ROWS = 40;
 
 /** 模板里待填写主题的位置：中文模板用「」，英文模板用 "" 标出，光标落在两者之间 */
 function caretSlot(s: string): number {
@@ -189,10 +221,110 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     if (item) toastUndo(translate('composer.queue.withdrawn'), () => restore([item]));
   };
 
-  const commands = useMemo(() => {
-    if (!/^\/\S*$/.test(text)) return [];
-    return COMMANDS.filter((c) => c.cmd.startsWith(text.toLowerCase()));
-  }, [text]);
+  const slash = useMemo(() => parseSlash(text), [text]);
+  const modelGroups = useModelOptions();
+  const goal = useSession((s) => s.goals[props.conversationId ?? DRAFT_GOAL]) ?? null;
+  const [skills, setSkills] = useState<SkillSummary[] | null>(null);
+  const wantSkills = !!slash?.spaced && slash.name === 'skills';
+  useEffect(() => {
+    if (!wantSkills) return setSkills(null);
+    let alive = true;
+    // 每次进入 /skills 现查：技能目录随时可能被用户改动
+    void api.skills.list(project?.id).then((list) => alive && setSkills(list));
+    return () => {
+      alive = false;
+    };
+  }, [wantSkills, project?.id]);
+
+  /** 把输入框换成 value，光标放到末尾（进入参数输入时用） */
+  const replaceText = (value: string) => {
+    setText(value);
+    requestAnimationFrame(() => {
+      taRef.current?.focus();
+      taRef.current?.setSelectionRange(value.length, value.length);
+    });
+  };
+
+  const argRows = (name: string, arg: string): SlashRow[] => {
+    if (name === 'model') {
+      const all = modelGroups.flatMap((g) => g.models.map((m) => ({ g, m })));
+      const hits = filterByQuery(all, arg, ({ g, m }) => `${m.displayName} ${m.id} ${g.providerName}`).slice(0, MAX_ARG_ROWS);
+      if (!hits.length) return [{ key: 'model-empty', icon: Cpu, title: translate('slash.model.empty'), disabled: true }];
+      return hits.map(({ g, m }) => ({
+        key: `model:${g.providerId}:${m.id}`,
+        icon: Cpu,
+        title: m.displayName,
+        detail: g.providerName,
+        current: model.providerId === g.providerId && model.model === m.id,
+        run: () => {
+          props.onModelChange({ providerId: g.providerId, model: m.id });
+          setText('');
+        },
+      }));
+    }
+    if (name === 'skills') {
+      if (!skills) return [];
+      if (!skills.length) {
+        return [
+          {
+            key: 'skills-none',
+            icon: Sparkles,
+            title: translate('slash.skills.none'),
+            run: () => {
+              setText('');
+              useApp.getState().openSettings('skills');
+            },
+          },
+        ];
+      }
+      const hits = filterByQuery(skills, arg, (s) => `${s.name} ${s.description}`).slice(0, MAX_ARG_ROWS);
+      if (!hits.length) return [{ key: 'skills-empty', icon: Sparkles, title: translate('slash.skills.empty'), disabled: true }];
+      return hits.map((s) => ({
+        key: `skill:${s.scope}:${s.name}`,
+        icon: Sparkles,
+        title: s.name,
+        detail: s.description,
+        // 模型从提醒里知道有哪些技能，点名后它会自己调用 skill 工具加载正文
+        run: () => replaceText(translate('composer.cmd.skills.template', { name: s.name })),
+      }));
+    }
+    if (name === 'goal') {
+      const setGoal = (g: string | null) => {
+        setText('');
+        void useSession.getState().setGoal(props.conversationId ?? null, g);
+      };
+      const out: SlashRow[] = [];
+      if (arg && !isGoalClear(arg)) {
+        out.push({ key: 'goal-set', icon: Target, title: translate('slash.goal.set'), detail: arg, run: () => setGoal(arg) });
+      } else if (!arg) {
+        out.push({ key: 'goal-hint', icon: Target, title: translate('slash.goal.hint'), disabled: true });
+      }
+      if (goal) out.push({ key: 'goal-clear', icon: Eraser, title: translate('slash.goal.clear'), detail: goal, run: () => setGoal(null) });
+      // 「/goal clear」而当前没有目标：没什么可做，只给提示
+      return out.length ? out : [{ key: 'goal-hint', icon: Target, title: translate('slash.goal.hint'), disabled: true }];
+    }
+    return [];
+  };
+
+  const rows: SlashRow[] = !slash
+    ? []
+    : slash.spaced
+      ? argRows(slash.name, slash.arg)
+      : matchCommands(COMMANDS, slash).map((c) => ({
+          key: c.cmd,
+          icon: c.icon,
+          title: c.cmd,
+          mono: true,
+          detail: translate(c.label),
+          run: () => applyCommand(c),
+        }));
+  const clampedRow = Math.min(cmdIndex, rows.length - 1);
+  // 提示行不能选：落在它上面时改为第一条可选项，回车才有事可做
+  const activeRow = rows[clampedRow]?.disabled ? rows.findIndex((r) => !r.disabled) : clampedRow;
+  const rowsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    rowsRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [activeRow]);
 
   const addFiles = async (list: FileList | File[]) => {
     const next: PendingFile[] = [];
@@ -287,6 +419,19 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
       useApp.getState().newConversation();
       return;
     }
+    if (c.cmd === '/compact' || c.cmd === '/clear') {
+      setText('');
+      const cid = props.conversationId;
+      if (!cid) return void toast(translate('slash.needChat'));
+      const session = useSession.getState();
+      void (c.cmd === '/compact' ? session.compact(cid) : session.clearContext(cid));
+      return;
+    }
+    if (c.cmd === '/model' || c.cmd === '/skills' || c.cmd === '/goal') {
+      // 进入参数输入；/goal 带上现有目标，直接改就行
+      replaceText(c.cmd === '/goal' && goal ? `/goal ${goal}` : `${c.cmd} `);
+      return;
+    }
     const template = c.template ? translate(c.template) : '';
     setText(template);
     requestAnimationFrame(() => {
@@ -344,29 +489,49 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
       }}
     >
       {/* 补全弹层：/ 命令 与 @ 文件 */}
-      {(commands.length > 0 || (mention && mention.items.length > 0)) && (
-        <div className="glass absolute bottom-full left-0 z-20 mb-2 w-[340px] overflow-hidden rounded-xl border border-border p-1 shadow-sm">
-          {commands.length > 0
-            ? commands.map((c, i) => (
-                <button
-                  key={c.cmd}
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    applyCommand(c);
-                  }}
-                  className={cn(
-                    'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-sm',
-                    i === cmdIndex ? 'bg-accent text-on-accent' : 'text-primary hover:bg-subtle',
-                  )}
-                >
-                  <c.icon className="size-4 shrink-0" strokeWidth={1.75} />
-                  <span className="font-mono text-xs">{c.cmd}</span>
-                  <span className={cn('text-sm', i === cmdIndex ? 'text-on-accent' : 'text-secondary')}>
-                    {t(c.label)}
-                  </span>
-                </button>
-              ))
+      {(rows.length > 0 || (mention && mention.items.length > 0)) && (
+        <div
+          ref={rowsRef}
+          role="listbox"
+          className="glass absolute bottom-full left-0 z-20 mb-2 max-h-[min(360px,50vh)] w-[380px] max-w-full overflow-y-auto rounded-xl border border-border p-1 shadow-sm"
+        >
+          {rows.length > 0
+            ? rows.map((r, i) => {
+                const active = i === activeRow && !r.disabled;
+                return (
+                  <button
+                    key={r.key}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    data-active={active}
+                    disabled={r.disabled}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      r.run?.();
+                    }}
+                    className={cn(
+                      'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-sm',
+                      active ? 'bg-accent text-on-accent' : 'text-primary hover:bg-subtle',
+                      r.disabled && 'cursor-default text-tertiary hover:bg-transparent',
+                    )}
+                  >
+                    <r.icon className="size-4 shrink-0" strokeWidth={1.75} />
+                    <span className={cn('shrink-0', r.mono ? 'font-mono text-xs' : 'max-w-[60%] truncate')}>{r.title}</span>
+                    {r.detail && (
+                      <span className={cn('min-w-0 flex-1 truncate', active ? 'text-on-accent' : 'text-secondary')} title={r.detail}>
+                        {r.detail}
+                      </span>
+                    )}
+                    {r.current && (
+                      <span className={cn('ml-auto flex shrink-0 items-center gap-1 text-xs', active ? 'text-on-accent' : 'text-accent')}>
+                        <Check className="size-3.5" strokeWidth={2} />
+                        {t('slash.model.current')}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
             : mention!.items.map((p, i) => (
                 <button
                   key={p}
@@ -495,15 +660,21 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
         }}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
-          if (commands.length > 0) {
+          if (rows.length > 0) {
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
               e.preventDefault();
-              setCmdIndex((i) => (i + (e.key === 'ArrowDown' ? 1 : commands.length - 1)) % commands.length);
+              setCmdIndex((i) => (Math.min(i, rows.length - 1) + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length);
               return;
             }
             if (e.key === 'Enter' || e.key === 'Tab') {
+              // 提示行（如「输入目标后按回车」）也要吞掉回车，否则 "/goal " 会被当成消息发出去
               e.preventDefault();
-              applyCommand(commands[cmdIndex] ?? commands[0]!);
+              rows[activeRow]?.run?.();
+              return;
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setText('');
               return;
             }
           }

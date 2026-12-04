@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ArrowDown, FolderTree, MoreHorizontal, PanelLeft, PanelRight, SquarePen, TerminalSquare, Download, Pin, Trash2 } from 'lucide-react';
 import {
   DropdownMenu,
@@ -25,6 +25,8 @@ import type { BranchInfo } from '../../../../shared/api';
 import { useModelOptions, type ModelChoice } from './pickers';
 import { thinkingLevelOf, thinkingLevelPatch } from '../../lib/thinking';
 import { Welcome } from './Welcome';
+import { ContextDivider, GoalBar } from './SessionBars';
+import { useSession } from '../../stores/session';
 import { TodoPanel, useCurrentTodos } from './TodoPanel';
 import { useT } from '../../i18n';
 
@@ -233,6 +235,13 @@ function MessageList({
   };
   const tools: ToolContextInfo = { results, durations, run };
   const visible = messages.filter((m) => !isToolResultMessage(m));
+  // /clear 的起点可能是一条不显示的工具结果，分隔线挂在它之前最后一条可见消息后面
+  const start = useSession((s) => s.starts[conversationId]);
+  const dividerAfter = useMemo(() => {
+    const idx = start ? messages.findIndex((m) => m.id === start) : -1;
+    for (let i = idx; i >= 0; i--) if (!isToolResultMessage(messages[i]!)) return messages[i]!.id;
+    return null;
+  }, [messages, start]);
   const lastAssistantId = [...visible].reverse().find((m) => m.role === 'assistant')?.id;
   const busy = !!run;
   const t = useT();
@@ -257,8 +266,9 @@ function MessageList({
             <Skeleton className="h-4 w-3/5" />
           </div>
         )}
-        {visible.map((m, i) =>
-          m.role === 'user' ? (
+        {visible.map((m, i) => (
+          <Fragment key={m.id}>
+          {m.role === 'user' ? (
             <UserMessage
               key={m.id}
               message={m}
@@ -283,8 +293,10 @@ function MessageList({
                   : undefined
               }
             />
-          ),
-        )}
+          )}
+          {m.id === dividerAfter && <ContextDivider conversationId={conversationId} disabled={busy} />}
+          </Fragment>
+        ))}
         {run?.compacted && <div className="text-center text-xs text-tertiary">{t('chat.compacted')}</div>}
         {run?.live && <LiveAssistant live={run.live} tools={tools} continuation={visible.at(-1)?.role === 'assistant'} />}
         {run?.approvals.map((a, i) => <ApprovalCard key={a.id} request={a} primary={i === 0} />)}
@@ -316,6 +328,7 @@ export function ChatView(): ReactElement {
 
   useEffect(() => {
     if (activeId) void useChat.getState().load(activeId);
+    if (activeId) void useSession.getState().load(activeId);
     setEditingId(null);
     if (!activeId) setDraftMode(useApp.getState().settings.defaultMode);
   }, [activeId]);
@@ -358,6 +371,7 @@ export function ChatView(): ReactElement {
         useChat.getState().setMessages(created.id, []);
         app.selectConversation(created.id);
         cid = created.id;
+        await useSession.getState().adoptDraftGoal(cid);
       }
       scroll.pin();
       const r = await api.chat.send({ conversationId: cid, text, attachments, providerId: model.providerId, model: model.model, mode, thinking: settings.thinkingEnabled, thinkingEffort: settings.thinkingEffort });
@@ -378,6 +392,7 @@ export function ChatView(): ReactElement {
     <Composer
       ref={composer}
       draftKey={activeId ?? `draft:${useApp.getState().draftProjectId ?? ''}`}
+      conversationId={conv?.id}
       running={!!run}
       model={model}
       onModelChange={changeModel}
@@ -414,6 +429,7 @@ export function ChatView(): ReactElement {
     return (
       <>
         <Header title={t('common.newChat')} />
+        <GoalBar conversationId={null} />
         <Welcome onPick={(p) => composer.current?.setText(p)} composer={composerEl} />
       </>
     );
@@ -422,6 +438,7 @@ export function ChatView(): ReactElement {
   return (
     <>
       <Header title={displayTitle(conv.title)} conversationId={conv.id} />
+      <GoalBar conversationId={conv.id} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <MessageList conversationId={conv.id} messages={messages} editingId={editingId} setEditingId={setEditingId} scroll={scroll} />
         {!scroll.atBottom && (
