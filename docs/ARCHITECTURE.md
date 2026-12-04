@@ -200,6 +200,7 @@ interface SandboxExecutor {
 - `ImageGenerator` / `VideoGenerator` 接口；视频为异步任务（提交 → 轮询 → 下载），进度以事件推给 UI。
 - 产物统一存入数据目录 `assets/<sha256>.<ext>`，数据库记录元数据；消息中只存 `assetId`。
 - 渲染进程通过自定义协议 `huaye-asset://<assetId>` 加载，不暴露文件路径。
+- 项目内图片（文件面板预览、Markdown / HTML 预览里的相对路径图片）走只读协议 `huaye-file://local/<projectId>/<相对路径>`：路径经 `resolveInProject` 校验，只放行图片扩展名，响应带禁止脚本的 CSP。PDF 字节走 `files.readPdf` IPC（M6-21）。
 
 ### 3.7 PPT（packages/pptx）
 

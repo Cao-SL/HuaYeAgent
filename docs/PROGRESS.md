@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-12-04 · M6-21 右侧文件面板富文本预览
+
+- Markdown 渲染预览（相对图片、相对链接在面板打开）；HTML / SVG 在沙箱 iframe 中预览，不执行脚本；md / html / svg 可切换「预览 / 源码」（`Ctrl+Shift+V`）。
+- 图片直接显示，可在适应面板和原始大小之间切换；PDF 用 pdf.js 查看，支持翻页、页码跳转、缩放、选中文字。
+- 新增只读协议 `huaye-file:`（只放行图片，路径必须在项目内），以及 IPC `files.readPdf` / `files.open`。新依赖 `pdfjs-dist`，理由见任务卡。
+- 踩坑：pdf.js 标准构建在 Electron 38 上白屏，改用 legacy 构建；file:// 页面里 fetch 读不了 CMap / 字体，改为打包成懒加载 chunk。
+- 测试：新增单测 18 例；实机亮色、暗色和 960×600 下逐类验证，包括外部修改后自动刷新；`pnpm verify` 通过。
+- 状态：REVIEW（分支 `feat/m6-21-rich-preview`）。
+- 遗留：未用需要 CMap 的中文 PDF 和加密 PDF 实测；协议不做 realpath，与 `files.read` 一致。
+
 ## 2026-12-04 · M6-19 `@` 引用支持目录
 
 - 目录参与 `@` 补全（以 / 结尾、文件夹图标），浅层优先。

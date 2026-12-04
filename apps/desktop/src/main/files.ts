@@ -176,3 +176,57 @@ export function watchProject(root: string, onChange: (paths: string[]) => void):
     if (timer) clearTimeout(timer);
   };
 }
+
+/**
+ * `huaye-file:` 协议只放行这些类型：给文件面板预览图片、给 Markdown / HTML 预览里的相对路径图片用。
+ * 白名单而不是黑名单，避免这个协议变成渲染进程读任意项目文件的通道。
+ */
+const PREVIEW_MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  avif: 'image/avif',
+  svg: 'image/svg+xml',
+};
+
+export function previewMime(path: string): string | undefined {
+  const m = /\.([^./\\]+)$/.exec(path);
+  return m ? PREVIEW_MIME[m[1]!.toLowerCase()] : undefined;
+}
+
+/**
+ * 解析 `huaye-file://local/<projectId>/<相对路径>`。项目 id 放在路径而不是主机名：
+ * standard scheme 会把主机名转成小写，id 一旦含大写就对不上。
+ */
+export function parseFileUrl(url: string): { projectId: string; path: string } | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'huaye-file:' || u.hostname !== 'local') return null;
+  const segs = u.pathname.split('/').filter(Boolean);
+  if (segs.length < 2) return null;
+  try {
+    const [pid, ...rest] = segs.map((s) => decodeURIComponent(s));
+    return { projectId: pid!, path: rest.join('/') };
+  } catch {
+    return null;
+  }
+}
+
+/** PDF 交给渲染进程的 pdf.js 解析；上限防止误开超大文件把内存吃满 */
+export const MAX_PDF_BYTES = 100 * 1024 * 1024;
+
+export async function readProjectPdf(root: string, rel: string): Promise<Uint8Array> {
+  if (!/\.pdf$/i.test(rel)) throw new Error(`不是 PDF 文件：${rel}`);
+  const abs = resolveInProject(root, rel);
+  const s = await stat(abs);
+  if (s.size > MAX_PDF_BYTES) throw new Error(`PDF 超过 ${MAX_PDF_BYTES / 1024 / 1024} MB，无法预览`);
+  return new Uint8Array(await readFile(abs));
+}

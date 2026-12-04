@@ -21,7 +21,7 @@ import { API_SHAPE, type CheckpointInfo, type HuayeApi } from '../shared/api';
 import type { AgentService } from './agent-service';
 import type { AssetStore } from './assets';
 import type { CheckpointManager } from './checkpoints';
-import { createEntry, listDir, readProjectFile, renameEntry, resolveInProject, searchFiles, writeProjectFile } from './files';
+import { createEntry, listDir, readProjectFile, readProjectPdf, renameEntry, resolveInProject, searchFiles, writeProjectFile } from './files';
 import { planLocalLink } from './local-link';
 import { gitBranches, gitCheckout, gitCommit, gitInit, gitShow, gitStage, gitStatus, gitUnstage } from './git';
 import type { McpService } from './mcp-service';
@@ -222,11 +222,13 @@ const SCHEMAS: Schemas = {
   files: {
     list: t(id, relPath),
     read: t(id, relPath),
+    readPdf: t(id, relPath),
     write: t(id, relPath, z.string().max(20_000_000)),
     create: t(id, relPath, z.enum(['file', 'dir'])),
     rename: t(id, relPath, relPath),
     delete: t(id, relPath),
     reveal: t(id, relPath),
+    open: t(id, relPath),
     search: t(id, z.string().max(500)),
     openLink: t(id, z.string().max(4096)),
   },
@@ -477,6 +479,7 @@ export function registerIpc(d: IpcDeps): void {
     files: {
       list: async (pid, dir) => listDir(projectRoot(pid), dir),
       read: async (pid, p) => readProjectFile(projectRoot(pid), p),
+      readPdf: async (pid, p) => readProjectPdf(projectRoot(pid), p),
       write: async (pid, p, content) => writeProjectFile(projectRoot(pid), p, content),
       create: async (pid, p, type) => createEntry(projectRoot(pid), p, type),
       rename: async (pid, from, to) => renameEntry(projectRoot(pid), from, to),
@@ -486,6 +489,11 @@ export function registerIpc(d: IpcDeps): void {
         await shell.trashItem(abs);
       },
       reveal: async (pid, p) => shell.showItemInFolder(resolveInProject(projectRoot(pid), p)),
+      open: async (pid, p) => {
+        const abs = resolveInProject(projectRoot(pid), p);
+        // 没有关联程序时 openPath 返回错误文本而不是抛错：退回到在文件夹中定位
+        if (await shell.openPath(abs)) shell.showItemInFolder(abs);
+      },
       search: async (pid, q) => searchFiles(projectRoot(pid), q),
       openLink: async (cid, href) => {
         const conv = store.getConversation(cid);
