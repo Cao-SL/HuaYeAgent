@@ -15,6 +15,7 @@ import {
   lastUserMessage,
   runAgent,
   selectProfile,
+  StepInterrupter,
   textResult,
   toolSummary,
   type AgentDeps,
@@ -83,6 +84,8 @@ interface ActiveRun {
   runId: string;
   conversationId: string;
   ctrl: AbortController;
+  /** 立即插话用：只打断当前步骤，不结束整轮 */
+  interrupter: StepInterrupter;
 }
 
 interface PendingApproval {
@@ -163,7 +166,11 @@ export class AgentService {
     if (Object.keys(patch).length) conv = store.updateConversation(conv.id, patch);
 
     const active = this.runs.get(conv.id);
-    if (active) return this.enqueue(conv.id, active.runId, input);
+    if (active) {
+      const r = this.enqueue(conv.id, active.runId, input);
+      if (input.steer) active.interrupter.interrupt();
+      return r;
+    }
 
     const content = await this.buildUserContent(input.text, input.attachments ?? [], conv.id);
     const userMsg: CanonicalMessage = { id: newId('msg'), role: 'user', content, createdAt: Date.now() };
@@ -310,6 +317,13 @@ export class AgentService {
     return true;
   }
 
+  steer(conversationId: string): boolean {
+    const active = this.runs.get(conversationId);
+    if (!active || !this.queue.size(conversationId)) return false;
+    active.interrupter.interrupt();
+    return true;
+  }
+
   stop(conversationId: string): void {
     this.runs.get(conversationId)?.ctrl.abort();
   }
@@ -427,9 +441,10 @@ export class AgentService {
   private start(conv: ConversationRecord, opts: RunOptions): RunState {
     const runId = newId('run');
     const ctrl = new AbortController();
-    this.runs.set(conv.id, { runId, conversationId: conv.id, ctrl });
+    const interrupter = new StepInterrupter();
+    this.runs.set(conv.id, { runId, conversationId: conv.id, ctrl, interrupter });
     let reason: RunReason | undefined;
-    void this.execute(conv, runId, ctrl, opts)
+    void this.execute(conv, runId, ctrl, interrupter, opts)
       .then((r) => {
         reason = r;
       })
@@ -448,7 +463,13 @@ export class AgentService {
     return { conversationId: conv.id, runId };
   }
 
-  private async execute(conv: ConversationRecord, runId: string, ctrl: AbortController, opts: RunOptions): Promise<RunReason> {
+  private async execute(
+    conv: ConversationRecord,
+    runId: string,
+    ctrl: AbortController,
+    interrupter: StepInterrupter,
+    opts: RunOptions,
+  ): Promise<RunReason> {
     const { store } = this.d;
     const emit = (e: AgentEvent) => this.d.broadcast({ ...e, conversationId: conv.id });
     if (opts.drainQueued) {
@@ -745,6 +766,7 @@ export class AgentService {
         toolsEnabled: info.capabilities.tools,
         signal: ctrl.signal,
         takeQueued: () => this.takeQueued(conv.id, runId),
+        interrupter,
         prepareHistory: async (all, signal) => {
           // 每步现读：/clear 设的起点从下一次请求起生效
           const h = afterContextStart(all, this.contextStart(conv.id));

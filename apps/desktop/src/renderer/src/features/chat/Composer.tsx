@@ -12,6 +12,7 @@ import {
   Square,
   Video,
   X,
+  Zap,
   ClipboardList,
   MessageSquarePlus,
   Check,
@@ -39,6 +40,8 @@ import { t as translate, useT, type MessageKey } from '../../i18n';
 export interface ComposerValue {
   text: string;
   attachments: Attachment[];
+  /** 运行中立即插话：打断当前步骤，马上交给 AI */
+  steer?: boolean;
 }
 
 export interface ComposerHandle {
@@ -64,6 +67,8 @@ interface Props {
   queued?: QueuedItem[];
   /** 撤回排队项；已交给模型时返回 null */
   onUnqueue?(id: string): Promise<QueuedItem | null>;
+  /** 把排队的消息立即插话（打断当前步骤） */
+  onSteer?(): void;
   /** 运行被停止后退回的排队项条数；变化时调用 takeReturned 取走并放回输入框 */
   returnedCount?: number;
   takeReturned?(): QueuedItem[];
@@ -158,6 +163,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   const project = useCurrentProject();
   const modelRec = useModelRecord(model);
   const sendOnEnter = useApp((s) => s.settings.sendOnEnter);
+  const steerKey = sendOnEnter ? `${modKey}+Enter` : `${modKey}+Shift+Enter`;
   const t = useT();
 
   useImperativeHandle(ref, () => ({
@@ -440,7 +446,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     });
   };
 
-  const send = async () => {
+  const send = async (steer = false) => {
     if (sending) return;
     const trimmed = text.trim();
     if (!trimmed && files.length === 0) return;
@@ -453,6 +459,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
       const ok = await props.onSend({
         text: trimmed,
         attachments: files.map(({ name, mimeType, data }) => ({ name, mimeType, data })),
+        ...(steer && running ? { steer: true } : {}),
       });
       if (ok) {
         setText('');
@@ -588,6 +595,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
                   </span>
                 ) : null}
                 <Badge className="shrink-0">{t('composer.queue.badge')}</Badge>
+                {props.onSteer && (
+                  <IconButton size="xs" label={t('composer.queue.steer')} shortcut={steerKey} icon={<Zap />} onClick={props.onSteer} />
+                )}
                 <IconButton size="xs" label={t('composer.queue.withdraw')} icon={<X />} onClick={() => void withdraw(q.id)} />
               </li>
             );
@@ -634,7 +644,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
         placeholder={
           props.placeholder ??
           (running
-            ? t('composer.placeholderRunning')
+            ? t('composer.placeholderRunning', { key: steerKey })
             : project
               ? t('composer.placeholderProject')
               : t('composer.placeholder'))
@@ -711,6 +721,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
             return;
           }
           const mod = e.ctrlKey || e.metaKey;
+          // 立即插话：在「发送」的组合键上再加一个修饰键，两种发送方式下都不和换行 / 发送冲突
+          if (e.key === 'Enter' && mod && (sendOnEnter ? !e.shiftKey : e.shiftKey)) {
+            e.preventDefault();
+            if (running && !text.trim() && files.length === 0) {
+              if (queued.length) props.onSteer?.();
+            } else void send(true);
+            return;
+          }
           if (e.key === 'Enter' && ((sendOnEnter && !e.shiftKey && !mod) || (!sendOnEnter && mod))) {
             e.preventDefault();
             void send();
