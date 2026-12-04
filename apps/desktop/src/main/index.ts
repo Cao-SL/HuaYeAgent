@@ -10,7 +10,7 @@ import { SkillsService } from './skills-service';
 import { AgentService } from './agent-service';
 import { AssetStore } from './assets';
 import { CheckpointManager } from './checkpoints';
-import { watchProject } from './files';
+import { parseFileUrl, previewMime, resolveInProject, watchProject } from './files';
 import { registerIpc } from './ipc';
 import { McpService } from './mcp-service';
 import { MediaService } from './media-service';
@@ -28,6 +28,8 @@ app.setAppUserModelId('com.huaye.agent');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'huaye-asset', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, bypassCSP: false } },
+  // 项目内图片（文件面板预览、Markdown / HTML 预览中的相对路径图片）。不开 supportFetchAPI：只给 <img> 用
+  { scheme: 'huaye-file', privileges: { standard: true, secure: true, bypassCSP: false } },
 ]);
 
 if (!app.requestSingleInstanceLock()) {
@@ -227,6 +229,41 @@ async function bootstrap(): Promise<void> {
     }
     const body = Readable.toWeb(createReadStream(file)) as ReadableStream;
     return new Response(body, { status: 200, headers: { ...headers, 'content-length': String(size) } });
+  });
+
+  protocol.handle('huaye-file', async (req) => {
+    const target = parseFileUrl(req.url);
+    const root = target ? store.getProject(target.projectId)?.path : undefined;
+    if (!target || !root) return new Response('not found', { status: 404 });
+    const mime = previewMime(target.path);
+    if (!mime) return new Response('forbidden', { status: 403 });
+    let file: string;
+    try {
+      file = resolveInProject(root, target.path);
+    } catch {
+      return new Response('forbidden', { status: 403 });
+    }
+    let size: number;
+    try {
+      const s = await stat(file);
+      if (!s.isFile()) return new Response('not found', { status: 404 });
+      size = s.size;
+    } catch {
+      return new Response('not found', { status: 404 });
+    }
+    const body = Readable.toWeb(createReadStream(file)) as ReadableStream;
+    return new Response(body, {
+      status: 200,
+      headers: {
+        'content-type': mime,
+        'content-length': String(size),
+        // 文件随时可能被 Agent 改写；渲染进程另在 URL 上带版本号刷新
+        'cache-control': 'no-cache',
+        // SVG 被当成文档直接打开时也不能执行脚本
+        'content-security-policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
+        'x-content-type-options': 'nosniff',
+      },
+    });
   });
 
   // 文件监听：只监听已打开的项目

@@ -29,6 +29,7 @@ import {
   type UsageSummary,
 } from '@huaye/shared';
 import { openDatabase, transaction, type Db } from './db';
+import { cumulativeToRequestUsage } from './usage-migration';
 
 /** 密钥加解密由宿主注入（Electron safeStorage），存储层只保存密文。 */
 export interface SecretCodec {
@@ -84,6 +85,34 @@ export class Store {
     private readonly codec: SecretCodec = plainCodec,
   ) {
     this.db = openDatabase(file);
+    this.migrateRequestUsage();
+  }
+
+  /**
+   * M6-17：旧消息的 meta.usage 是整轮累计，换算为单次请求。SQL 迁移表达不了相减，放在这里用 kv 标记只跑一次。
+   */
+  private migrateRequestUsage(): void {
+    const FLAG = 'migration:requestUsage';
+    if (this.getKv<boolean>(FLAG, false)) return;
+    const rows = this.db
+      .prepare('SELECT id, conversation_id, role, meta FROM messages ORDER BY conversation_id, seq')
+      .all() as Row[];
+    const update = this.db.prepare('UPDATE messages SET meta = ? WHERE id = ?');
+    transaction(this.db, () => {
+      let start = 0;
+      while (start < rows.length) {
+        let end = start;
+        while (end < rows.length && rows[end]!.conversation_id === rows[start]!.conversation_id) end++;
+        const group = rows.slice(start, end);
+        const metas = group.map((r) => json<CanonicalMessage['meta']>(r.meta, undefined));
+        const next = cumulativeToRequestUsage(group.map((r, i) => ({ role: String(r.role), usage: metas[i]?.usage })));
+        next.forEach((u, i) => {
+          if (u) update.run(JSON.stringify({ ...metas[i], usage: u }), String(group[i]!.id));
+        });
+        start = end;
+      }
+      this.setKv(FLAG, true);
+    });
   }
 
   private closed = false;

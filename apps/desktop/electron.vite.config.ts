@@ -1,8 +1,11 @@
-import { resolve } from 'node:path';
-import { builtinModules } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { builtinModules, createRequire } from 'node:module';
 import { defineConfig } from 'electron-vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+
+// pdf.js 的 CMap / 标准字体 / wasm 通过 import.meta.glob 按需打进懒加载 chunk（见 renderer 的 pdf-assets.ts）
+const pdfjsDir = dirname(createRequire(__filename).resolve('pdfjs-dist/package.json'));
 
 // 主进程 / preload 把全部依赖（含以 TS 源码导出的 workspace 包）打进产物：
 // 避免 pnpm workspace 依赖在打包时丢失；只有 electron、Node 内置模块与原生模块 node-pty 保持外部
@@ -29,7 +32,8 @@ export default defineConfig({
   renderer: {
     root: resolve(__dirname, 'src/renderer'),
     plugins: [react(), tailwindcss()],
-    resolve: { alias: { '@': resolve(__dirname, 'src/renderer/src') } },
+    resolve: { alias: { '@': resolve(__dirname, 'src/renderer/src'), '@pdfjs-data': pdfjsDir } },
+    assetsInclude: ['**/*.bcmap', '**/*.pfb', '**/pdfjs-dist/wasm/*.wasm'],
     build: {
       rollupOptions: { input: { index: resolve(__dirname, 'src/renderer/index.html') } },
       chunkSizeWarningLimit: 4000,

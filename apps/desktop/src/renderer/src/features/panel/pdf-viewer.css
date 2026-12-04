@@ -1,0 +1,72 @@
+/*
+ * pdf.js 文字层的最小样式（取自 pdfjs-dist/web/pdf_viewer.css 的 .textLayer 部分）。
+ * 不直接引入整份 pdf_viewer.css：那是完整阅读器的样式，会带进大量全局规则和图标资源。
+ * 文字透明叠在 canvas 上，只为了能选中复制。
+ */
+.huaye-pdf-page {
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+}
+
+.huaye-pdf-page .textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.huaye-pdf-page .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.huaye-pdf-page .textLayer > :not(.markedContent),
+.huaye-pdf-page .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.huaye-pdf-page .textLayer .markedContent {
+  display: contents;
+}
+
+.huaye-pdf-page .textLayer span[role='img'] {
+  user-select: none;
+  cursor: default;
+}
+
+.huaye-pdf-page .textLayer ::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.huaye-pdf-page .textLayer br::selection {
+  background: transparent;
+}
+
+.huaye-pdf-page .textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+}
+
+.huaye-pdf-page .textLayer.selecting .endOfContent {
+  top: 0;
+}

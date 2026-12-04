@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { ExternalLink, Save } from 'lucide-react';
-import { Button, CodeEditor, EmptyState, IconButton, Skeleton, Tooltip } from '@huaye/ui';
+import { Button, CodeEditor, EmptyState, IconButton, SegmentedControl, Skeleton, Tooltip } from '@huaye/ui';
 import { api, isMac, onEvent } from '../../lib/api';
 import { DetailHeader, FileIcon, attempt, baseName, errMsg, formatSize } from './shared';
+import { HtmlFilePreview, ImagePreview, MarkdownPreview } from './FilePreview';
+import { hasSourceView, previewKind } from './preview-kind';
 import { t as translate } from '../../i18n/core';
 import { useT } from '../../i18n';
+
+// pdf.js 约 1 MB（另有 worker），只在打开 PDF 时加载
+const PdfViewer = lazy(() => import('./PdfViewer'));
 
 /**
  * 未保存的编辑内容。放在模块级而不是组件 state：返回文件树、切换页签甚至关闭面板后草稿都还在，
@@ -35,6 +40,14 @@ export function dropDraft(projectId: string, path: string): void {
     if (k.startsWith(`${projectId}\n`) && (p === path || p.startsWith(`${path}/`))) drafts.delete(k);
   }
 }
+
+/**
+ * 每个文件上次选的是预览还是源码。与草稿同理放在模块级：返回文件树再点进来不会被重置回默认。
+ */
+const views = new Map<string, 'preview' | 'source'>();
+
+/** 与主进程 MAX_PDF_BYTES 一致：超过就不读进内存 */
+const MAX_PDF = 100 * 1024 * 1024;
 
 /** 超过这个大小 CodeMirror 明显卡顿，面板只是快速查看/小改，不值得硬开 */
 const MAX_EDITABLE = 4 * 1024 * 1024;
@@ -69,11 +82,23 @@ export function FileEditor({
   const [saving, setSaving] = useState(false);
   /** 磁盘内容在本地有未保存修改时被外部改动（常见于 Agent 同时在写） */
   const [diskConflict, setDiskConflict] = useState<string | null>(null);
+  const kind = previewKind(path);
+  const sourceable = hasSourceView(kind);
+  const [view, setViewState] = useState<'preview' | 'source'>(() => views.get(key) ?? 'preview');
+  const setView = useCallback(
+    (v: 'preview' | 'source') => {
+      views.set(key, v);
+      setViewState(v);
+    },
+    [key],
+  );
+  /** 图片、PDF 或 Markdown 引用的图片在磁盘上变了：换个 URL / 重新读取，绕开缓存 */
+  const [version, setVersion] = useState(0);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   const dirty = load.status === 'ready' && !load.binary && content !== saved;
   const latest = useRef({ content, saved, dirty });
   latest.current = { content, saved, dirty };
-
 
   useEffect(() => {
     let cancelled = false;
@@ -100,11 +125,17 @@ export function FileEditor({
     () =>
       onEvent('files:changed', (e) => {
         if (e.projectId !== projectId) return;
-        if (e.paths.length > 0 && !e.paths.some((p) => samePath(p, path))) return;
+        const self = e.paths.length === 0 || e.paths.some((p) => samePath(p, path));
+        if (self || (kind === 'markdown' && e.paths.some((p) => previewKind(p) === 'image'))) setVersion((v) => v + 1);
+        if (!self) return;
         api.files
           .read(projectId, path)
           .then((r) => {
             const cur = latest.current;
+            if (kind === 'image' || kind === 'pdf') {
+              setLoad({ status: 'ready', binary: r.binary, size: r.size });
+              return;
+            }
             if (r.binary || r.content === cur.saved) return;
             if (cur.dirty) {
               setDiskConflict(r.content);
@@ -117,7 +148,7 @@ export function FileEditor({
             // 文件被删除时由文件树负责关闭编辑器
           });
       }),
-    [projectId, path],
+    [projectId, path, kind],
   );
 
   const onChange = useCallback(
@@ -156,15 +187,32 @@ export function FileEditor({
           <span className="mx-1 size-2 shrink-0 rounded-full bg-accent" aria-label={t('editor.unsaved')} />
         </Tooltip>
       ) : null}
-      <IconButton
-        label={t('common.save')}
-        shortcut="Ctrl+S"
-        size="sm"
-        icon={<Save />}
-        disabled={!dirty}
-        loading={saving}
-        onClick={() => void save()}
-      />
+      {sourceable ? (
+        <SegmentedControl
+          size="sm"
+          className="mx-1 shrink-0"
+          aria-label={t('editor.view')}
+          value={view}
+          onValueChange={setView}
+          options={[
+            { value: 'preview', label: t('editor.preview') },
+            { value: 'source', label: t('editor.source') },
+          ]}
+        />
+      ) : null}
+      {kind === 'image' || kind === 'pdf' ? (
+        <IconButton label={t('preview.openDefault')} size="sm" icon={<ExternalLink />} onClick={() => void attempt(() => api.files.open(projectId, path))} />
+      ) : (
+        <IconButton
+          label={t('common.save')}
+          shortcut="Ctrl+S"
+          size="sm"
+          icon={<Save />}
+          disabled={!dirty}
+          loading={saving}
+          onClick={() => void save()}
+        />
+      )}
     </DetailHeader>
   );
 
@@ -196,6 +244,26 @@ export function FileEditor({
     );
   }
 
+  if (kind === 'image') {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        {header}
+        <ImagePreview key={version} projectId={projectId} path={path} size={load.size} version={version} />
+      </div>
+    );
+  }
+
+  if (kind === 'pdf' && load.size <= MAX_PDF) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        {header}
+        <Suspense fallback={<div className="min-h-0 flex-1 bg-subtle" />}>
+          <PdfViewer projectId={projectId} path={path} version={version} />
+        </Suspense>
+      </div>
+    );
+  }
+
   if (load.binary || load.size > MAX_EDITABLE) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -203,11 +271,13 @@ export function FileEditor({
         <EmptyState
           className="flex-1"
           icon={<FileIcon name={path} />}
-          title={load.binary ? t('editor.binary') : t('editor.tooLarge')}
+          title={load.binary && kind !== 'pdf' ? t('editor.binary') : t('editor.tooLarge')}
           description={
-            load.binary
-              ? `${baseName(path)} · ${formatSize(load.size)}`
-              : t('editor.tooLarge.desc', { name: baseName(path), size: formatSize(load.size) })
+            kind === 'pdf'
+              ? t('pdf.tooLarge', { name: baseName(path), size: formatSize(load.size) })
+              : load.binary
+                ? `${baseName(path)} · ${formatSize(load.size)}`
+                : t('editor.tooLarge.desc', { name: baseName(path), size: formatSize(load.size) })
           }
           action={
             <Button icon={<ExternalLink />} onClick={reveal}>
@@ -226,6 +296,16 @@ export function FileEditor({
         if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
           e.preventDefault();
           void save();
+        }
+        // 与 VS Code 的 Markdown 预览同一快捷键
+        if (sourceable && (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'v') {
+          e.preventDefault();
+          const next = view === 'preview' ? 'source' : 'preview';
+          // 原来聚焦的编辑器 / 预览会被卸载，焦点会掉到 document.body 上、快捷键再也收不到；
+          // 先同步把焦点交给不会卸载的外壳，切到源码后再交给编辑器
+          bodyRef.current?.focus();
+          setView(next);
+          if (next === 'source') requestAnimationFrame(() => bodyRef.current?.querySelector<HTMLElement>('.cm-content')?.focus());
         }
       }}
     >
@@ -259,10 +339,21 @@ export function FileEditor({
           </Button>
         </div>
       ) : null}
-      <div className="selectable relative min-h-0 flex-1">
-        <div className="absolute inset-0">
-          <CodeEditor value={content} onChange={onChange} language={baseName(path)} />
-        </div>
+      {/* 可聚焦的外壳：切换视图后焦点留在面板内，快捷键还能再切回来 */}
+      <div ref={bodyRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
+        {sourceable && view === 'preview' ? (
+          kind === 'markdown' ? (
+            <MarkdownPreview projectId={projectId} path={path} content={content} version={version} />
+          ) : (
+            <HtmlFilePreview projectId={projectId} path={path} content={content} kind={kind} />
+          )
+        ) : (
+          <div className="selectable relative min-h-0 flex-1">
+            <div className="absolute inset-0">
+              <CodeEditor value={content} onChange={onChange} language={baseName(path)} />
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -234,11 +234,15 @@ export interface HuayeApi {
   files: {
     list(projectId: string, dir: string): Promise<FileNode[]>;
     read(projectId: string, path: string): Promise<{ content: string; binary: boolean; size: number }>;
+    /** PDF 原始字节，交给渲染进程的 pdf.js；只接受项目内 .pdf */
+    readPdf(projectId: string, path: string): Promise<Uint8Array>;
     write(projectId: string, path: string, content: string): Promise<void>;
     create(projectId: string, path: string, type: 'file' | 'dir'): Promise<void>;
     rename(projectId: string, from: string, to: string): Promise<void>;
     delete(projectId: string, path: string): Promise<void>;
     reveal(projectId: string, path: string): Promise<void>;
+    /** 用系统默认程序打开项目内文件 */
+    open(projectId: string, path: string): Promise<void>;
     search(projectId: string, query: string): Promise<string[]>;
     /** 打开对话里的本地文件链接；相对路径按该会话的工作目录解析 */
     openLink(conversationId: string, href: string): Promise<LocalLinkResult>;
@@ -353,7 +357,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'usage', 'branches'],
   chat: ['send', 'unqueue', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
   projects: ['list', 'add', 'update', 'remove'],
-  files: ['list', 'read', 'write', 'create', 'rename', 'delete', 'reveal', 'search', 'openLink'],
+  files: ['list', 'read', 'readPdf', 'write', 'create', 'rename', 'delete', 'reveal', 'open', 'search', 'openLink'],
   assets: ['import', 'get', 'list', 'saveAs', 'delete'],
   decks: ['get', 'list', 'save', 'exportPptx'],
   permissions: ['rules', 'addRule', 'deleteRule', 'audit'],

@@ -17,6 +17,11 @@ export interface MarkdownProps {
   streaming?: boolean;
   /** 链接点击回调（交给宿主用外部浏览器打开）；组件本身从不在应用内跳转 */
   onLinkClick?: (href: string) => void;
+  /**
+   * 把图片地址换成可加载的地址（如文件预览把相对路径转成 huaye-file:）。返回 undefined 则不显示。
+   * 默认不处理：对话里的本地路径图片仍被拦下，避免渲染进程随意加载本地文件。
+   */
+  resolveImage?: (src: string) => string | undefined;
   className?: string;
 }
 
@@ -81,10 +86,12 @@ const rehypePlugins: Options['rehypePlugins'] = [
   [rehypeKatex, { throwOnError: false, strict: false, errorColor: 'var(--danger)' }],
 ];
 
-function useComponents(onLinkClick: MarkdownProps['onLinkClick']): Components {
+function useComponents(onLinkClick: MarkdownProps['onLinkClick'], resolveImage: MarkdownProps['resolveImage']): Components {
   // 回调放进 ref，components 对象保持稳定，换回调不会让所有块重渲染
   const linkRef = useRef(onLinkClick);
   linkRef.current = onLinkClick;
+  const imageRef = useRef(resolveImage);
+  imageRef.current = resolveImage;
 
   return useMemo<Components>(
     () => ({
@@ -112,7 +119,11 @@ function useComponents(onLinkClick: MarkdownProps['onLinkClick']): Components {
         </div>
       ),
       img: ({ node: _node, src, alt, title }) => (
-        <ZoomableImage src={typeof src === 'string' ? src : undefined} alt={alt} title={title} />
+        <ZoomableImage
+          src={typeof src === 'string' ? (imageRef.current ? imageRef.current(src) : src) : undefined}
+          alt={alt}
+          title={title}
+        />
       ),
       input: ({ node: _node, type, checked, ...rest }) =>
         type === 'checkbox' ? <TaskCheckbox checked={Boolean(checked)} /> : <input type={type} checked={checked} {...rest} />,
@@ -144,8 +155,8 @@ const MarkdownBlock = memo(function MarkdownBlock({ source, components, openFenc
  * 富文本 Markdown 渲染（GFM、KaTeX、Shiki、Mermaid、HTML/SVG 预览）。
  * 按顶层块拆分并逐块 memo：流式输出时只有最后一块重新解析与渲染。
  */
-export const Markdown = memo(function Markdown({ content, streaming = false, onLinkClick, className }: MarkdownProps) {
-  const components = useComponents(onLinkClick);
+export const Markdown = memo(function Markdown({ content, streaming = false, onLinkClick, resolveImage, className }: MarkdownProps) {
+  const components = useComponents(onLinkClick, resolveImage);
   const { blocks, tailOpen } = useMemo(() => {
     const normalized = normalizeMathDelimiters(content);
     const text = streaming ? closeOpenMarkdown(normalized) : normalized;

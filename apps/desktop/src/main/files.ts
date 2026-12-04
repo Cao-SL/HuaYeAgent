@@ -89,7 +89,10 @@ export async function renameEntry(root: string, from: string, to: string): Promi
   await rename(a, b);
 }
 
-/** 文件名模糊搜索（子序列匹配，按匹配紧凑度排序） */
+/**
+ * 文件名模糊搜索（子序列匹配，按匹配紧凑度排序）。目录也参与匹配，以 `/` 结尾返回，
+ * 这样 @ 引用可以把整个目录交给模型（"看看 src/api/ 下的实现"）。
+ */
 export async function searchFiles(root: string, query: string, limit = 50): Promise<string[]> {
   const q = query.toLowerCase().replace(/\\/g, '/');
   const results: Array<{ path: string; score: number }> = [];
@@ -105,22 +108,31 @@ export async function searchFiles(root: string, query: string, limit = 50): Prom
     for (const e of entries) {
       visited++;
       if (e.isDirectory()) {
-        if (!IGNORED_DIRS.has(e.name)) await walk(join(dir, e.name));
+        if (IGNORED_DIRS.has(e.name)) continue;
+        const rel = toRel(root, join(dir, e.name));
+        // 不带 / 计分才能拿到「命中最后一段」的加分；用户输入以 / 结尾时再按带 / 的形式匹配
+        const score = fuzzyScore(rel.toLowerCase(), q) ?? fuzzyScore(`${rel.toLowerCase()}/`, q);
+        if (score !== null) results.push({ path: `${rel}/`, score });
+        await walk(join(dir, e.name));
         continue;
       }
       const rel = toRel(root, join(dir, e.name));
       const score = fuzzyScore(rel.toLowerCase(), q);
-      if (score >= 0) results.push({ path: rel, score });
+      if (score !== null) results.push({ path: rel, score });
     }
   };
   await walk(root);
   return results
-    .sort((a, b) => a.score - b.score || a.path.length - b.path.length)
+    // 同分时浅层优先：空查询（刚敲下 @）先看到顶层文件和目录，而不是某个很短的深层路径
+    .sort((a, b) => a.score - b.score || depth(a.path) - depth(b.path) || a.path.length - b.path.length)
     .slice(0, limit)
     .map((r) => r.path);
 }
 
-export function fuzzyScore(text: string, q: string): number {
+const depth = (p: string): number => p.replace(/\/$/, '').split('/').length;
+
+/** 越小越好；命中文件名末尾 / 最后一段的分数是负数，所以「没匹配」只能用 null 表示 */
+export function fuzzyScore(text: string, q: string): number | null {
   if (!q) return 0;
   const direct = text.indexOf(q);
   if (direct >= 0) return direct - (text.endsWith(q) ? 1000 : 0) - (text.lastIndexOf('/') < direct ? 500 : 0);
@@ -128,7 +140,7 @@ export function fuzzyScore(text: string, q: string): number {
   let gaps = 0;
   for (const ch of q) {
     const idx = text.indexOf(ch, ti);
-    if (idx < 0) return -1;
+    if (idx < 0) return null;
     gaps += idx - ti;
     ti = idx + 1;
   }
@@ -163,4 +175,58 @@ export function watchProject(root: string, onChange: (paths: string[]) => void):
     watcher?.close();
     if (timer) clearTimeout(timer);
   };
+}
+
+/**
+ * `huaye-file:` 协议只放行这些类型：给文件面板预览图片、给 Markdown / HTML 预览里的相对路径图片用。
+ * 白名单而不是黑名单，避免这个协议变成渲染进程读任意项目文件的通道。
+ */
+const PREVIEW_MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  avif: 'image/avif',
+  svg: 'image/svg+xml',
+};
+
+export function previewMime(path: string): string | undefined {
+  const m = /\.([^./\\]+)$/.exec(path);
+  return m ? PREVIEW_MIME[m[1]!.toLowerCase()] : undefined;
+}
+
+/**
+ * 解析 `huaye-file://local/<projectId>/<相对路径>`。项目 id 放在路径而不是主机名：
+ * standard scheme 会把主机名转成小写，id 一旦含大写就对不上。
+ */
+export function parseFileUrl(url: string): { projectId: string; path: string } | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'huaye-file:' || u.hostname !== 'local') return null;
+  const segs = u.pathname.split('/').filter(Boolean);
+  if (segs.length < 2) return null;
+  try {
+    const [pid, ...rest] = segs.map((s) => decodeURIComponent(s));
+    return { projectId: pid!, path: rest.join('/') };
+  } catch {
+    return null;
+  }
+}
+
+/** PDF 交给渲染进程的 pdf.js 解析；上限防止误开超大文件把内存吃满 */
+export const MAX_PDF_BYTES = 100 * 1024 * 1024;
+
+export async function readProjectPdf(root: string, rel: string): Promise<Uint8Array> {
+  if (!/\.pdf$/i.test(rel)) throw new Error(`不是 PDF 文件：${rel}`);
+  const abs = resolveInProject(root, rel);
+  const s = await stat(abs);
+  if (s.size > MAX_PDF_BYTES) throw new Error(`PDF 超过 ${MAX_PDF_BYTES / 1024 / 1024} MB，无法预览`);
+  return new Uint8Array(await readFile(abs));
 }

@@ -73,7 +73,12 @@ export const CodeEditor = forwardRef<ReactCodeMirrorRef, CodeEditorProps>(functi
         tabSize: 2,
       }}
       extensions={extensions}
-      className={cn('huaye-cm min-h-0 overflow-hidden', className)}
+      className={cn(
+        'huaye-cm min-h-0 overflow-hidden',
+        // height 只作用在内部 .cm-editor 上；外层不跟着撑满时，编辑器会按全文高度展开并被父级裁掉，滚轮和翻页都失效
+        height === '100%' && 'h-full',
+        className,
+      )}
     />
   );
 });

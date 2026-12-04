@@ -101,13 +101,23 @@ function cancelledError(): Error {
   return e;
 }
 
+function addUsage(a: Usage, b: Usage): Usage {
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    cacheReadTokens: (a.cacheReadTokens ?? 0) + (b.cacheReadTokens ?? 0),
+    cacheWriteTokens: (a.cacheWriteTokens ?? 0) + (b.cacheWriteTokens ?? 0),
+  };
+}
+
 /** 对一次模型响应流做聚合，产出 assistant 消息。 */
 async function streamAssistant<S>(
   deps: AgentDeps<S>,
   params: AgentRunParams,
   runId: string,
   requestMessages: CanonicalMessage[],
-  usage: Usage,
+  /** 整轮合计，由本函数累加 */
+  total: Usage,
 ): Promise<{ message: CanonicalMessage; stopReason: StopReason; error?: string }> {
   const messageId = newId('msg');
   deps.emit({ type: 'message_start', runId, messageId, model: params.model });
@@ -117,6 +127,8 @@ async function streamAssistant<S>(
   const callOrder: string[] = [];
   let stopReason: StopReason = 'end';
   let error: string | undefined;
+  /** 本次请求自己的用量。写进消息的是它而不是整轮合计：上下文占用、按次统计都只认单次请求 */
+  let usage: Usage | undefined;
 
   const lastBlock = () => content[content.length - 1];
   const appendText = (text: string) => {
@@ -185,10 +197,8 @@ async function streamAssistant<S>(
         }
         break;
       case 'usage':
-        usage.inputTokens += ev.usage.inputTokens;
-        usage.outputTokens += ev.usage.outputTokens;
-        usage.cacheReadTokens = (usage.cacheReadTokens ?? 0) + (ev.usage.cacheReadTokens ?? 0);
-        usage.cacheWriteTokens = (usage.cacheWriteTokens ?? 0) + (ev.usage.cacheWriteTokens ?? 0);
+        usage = usage ? addUsage(usage, ev.usage) : { ...ev.usage };
+        Object.assign(total, addUsage(total, ev.usage));
         deps.emit({ type: 'usage', runId, usage: ev.usage });
         break;
       case 'done':
@@ -222,7 +232,13 @@ async function streamAssistant<S>(
     role: 'assistant',
     content,
     createdAt: Date.now(),
-    meta: { model: params.model, providerId: deps.provider.config.id, stopReason, ...(error ? { error } : {}) },
+    meta: {
+      model: params.model,
+      providerId: deps.provider.config.id,
+      stopReason,
+      ...(usage ? { usage } : {}),
+      ...(error ? { error } : {}),
+    },
   };
   return { message, stopReason, error };
 }
@@ -397,7 +413,6 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
       const { message, stopReason, error } = await streamAssistant(deps, params, runId, history, usage);
       const hasContent = message.content.length > 0;
       if (hasContent || error) {
-        message.meta = { ...message.meta, usage: { ...usage } };
         produced.push(message);
         deps.emit({ type: 'message_end', runId, message });
       }
