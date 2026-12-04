@@ -1,12 +1,11 @@
-import { CircleCheck, FolderOpen, RefreshCw, RotateCw } from 'lucide-react';
+import { BarChart3, CircleCheck, FolderOpen, RefreshCw, RotateCw } from 'lucide-react';
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
-import type { UsageSummary } from '@huaye/shared';
-import { Badge, Button, Kbd, Progress, Spinner, toast } from '@huaye/ui';
+import { Badge, Button, Kbd, Progress, toast } from '@huaye/ui';
 import type { UpdateStatus } from '../../../../shared/api';
 import { api, isMac } from '../../lib/api';
 import { formatTime } from '../../lib/format';
-import { formatTokens } from './constants';
 import { errorMessage, SettingsGroup, SettingsPage, SettingsRow } from './parts';
+import { useApp } from '../../stores/app';
 import { AppMark } from './AppMark';
 import { installUpdate, useUpdateStatus } from './use-update-status';
 import { t as translate } from '../../i18n/core';
@@ -25,7 +24,6 @@ const SHORTCUTS: Array<{ keys: string[]; label: MessageKey }> = [
 
 export function AboutPane(): ReactElement {
   const [info, setInfo] = useState<SystemInfo | null>(null);
-  const [usage, setUsage] = useState<UsageSummary[] | null>(null);
   const t = useT();
 
   useEffect(() => {
@@ -34,10 +32,6 @@ export function AboutPane(): ReactElement {
       .info()
       .then((i) => alive && setInfo(i))
       .catch(() => undefined);
-    api.conversations
-      .usage()
-      .then((u) => alive && setUsage([...u].sort((a, b) => b.inputTokens + b.outputTokens - (a.inputTokens + a.outputTokens))))
-      .catch(() => alive && setUsage([]));
     return () => {
       alive = false;
     };
@@ -51,11 +45,6 @@ export function AboutPane(): ReactElement {
       toast.error(t('about.openDirFailed'), { description: errorMessage(e) });
     }
   };
-
-  const total = usage?.reduce(
-    (acc, u) => ({ input: acc.input + u.inputTokens, output: acc.output + u.outputTokens, messages: acc.messages + u.messages }),
-    { input: 0, output: 0, messages: 0 },
-  );
 
   return (
     <SettingsPage title={t('settings.tab.about')}>
@@ -92,45 +81,12 @@ export function AboutPane(): ReactElement {
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title={t('about.usage')} footer={t('about.usage.footer')}>
-        {usage === null ? (
-          <div className="flex justify-center py-4">
-            <Spinner size="sm" />
-          </div>
-        ) : usage.length === 0 ? (
-          <p className="px-3.5 py-3 text-sm text-tertiary">{t('about.usage.empty')}</p>
-        ) : (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-xs text-tertiary">
-                <th className="px-3.5 py-2 text-left font-medium">{t('about.usage.model')}</th>
-                <th className="px-3.5 py-2 text-right font-medium">{t('about.usage.input')}</th>
-                <th className="px-3.5 py-2 text-right font-medium">{t('about.usage.output')}</th>
-                <th className="px-3.5 py-2 text-right font-medium">{t('about.usage.messages')}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border border-t border-border">
-              {usage.map((u) => (
-                <tr key={u.model}>
-                  <td className="max-w-60 truncate px-3.5 py-2 font-mono text-xs text-primary" title={u.model}>
-                    {u.model}
-                  </td>
-                  <td className="px-3.5 py-2 text-right text-secondary tabular-nums">{formatTokens(u.inputTokens)}</td>
-                  <td className="px-3.5 py-2 text-right text-secondary tabular-nums">{formatTokens(u.outputTokens)}</td>
-                  <td className="px-3.5 py-2 text-right text-secondary tabular-nums">{u.messages}</td>
-                </tr>
-              ))}
-              {total && usage.length > 1 ? (
-                <tr className="bg-subtle/50 font-medium">
-                  <td className="px-3.5 py-2 text-primary">{t('about.usage.total')}</td>
-                  <td className="px-3.5 py-2 text-right text-primary tabular-nums">{formatTokens(total.input)}</td>
-                  <td className="px-3.5 py-2 text-right text-primary tabular-nums">{formatTokens(total.output)}</td>
-                  <td className="px-3.5 py-2 text-right text-primary tabular-nums">{total.messages}</td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        )}
+      <SettingsGroup>
+        <SettingsRow label={t('about.usage')} description={t('about.usage.desc')} icon={<BarChart3 />}>
+          <Button size="sm" onClick={() => useApp.getState().openSettings('usage')}>
+            {t('about.usage.open')}
+          </Button>
+        </SettingsRow>
       </SettingsGroup>
 
       <SettingsGroup title={t('about.shortcuts')} footer={t('about.shortcuts.footer', { mod: isMac ? '⌘' : 'Ctrl' })}>

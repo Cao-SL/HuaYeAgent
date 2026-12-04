@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { newId, type CanonicalMessage } from '@huaye/shared';
+import { newId, type CanonicalMessage, type Usage } from '@huaye/shared';
 import { Store, type SecretCodec } from './store';
 import { migrate, schemaVersion } from './db';
 
@@ -172,9 +172,9 @@ describe('Store', () => {
     s.updateProject(proj.id, { providerId: p.id, model: 'off-project' });
     s.updateSettings({ defaultProviderId: p.id, defaultModel: 'off-default', titleModel: 'off-title' });
 
-    // 回退到 M6-13 那条之前再迁移；之后加的列先删掉，重放时才不会重复添加
+    // 回退到 M6-13 那条之前再迁移；之后加的列先删掉，重放时才不会重复添加（之后的索引迁移带 IF NOT EXISTS，可重放）
     s.db.exec('ALTER TABLE models DROP COLUMN limit_overrides; ALTER TABLE models DROP COLUMN limits_source;');
-    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 2}`);
+    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 3}`);
     migrate(s.db);
 
     expect(s.listModels(p.id).map((m) => m.id).sort()).toEqual(
@@ -238,11 +238,77 @@ describe('Store', () => {
     expect(s.getConversation(c.id)).not.toHaveProperty('compaction');
   });
 
-  it('usage summary aggregates by model', () => {
-    const c = s.createConversation();
-    s.appendMessage(c.id, msg('assistant', 'x', { meta: { model: 'gpt', usage: { inputTokens: 10, outputTokens: 5 } } }));
-    s.appendMessage(c.id, msg('assistant', 'y', { meta: { model: 'gpt', usage: { inputTokens: 1, outputTokens: 1 } } }));
-    expect(s.usageSummary(c.id)).toEqual([{ model: 'gpt', inputTokens: 11, outputTokens: 6, messages: 2 }]);
+  describe('usage', () => {
+    // 2026-12-01 23:30 UTC = 12-02 07:30 东八区
+    const T = Date.UTC(2026, 11, 1, 23, 30);
+    const HOUR = 3_600_000;
+    const reply = (createdAt: number, model: string | undefined, usage: Usage) =>
+      msg('assistant', 'r', { createdAt, meta: { ...(model ? { model } : {}), usage } });
+
+    let a: string;
+    let b: string;
+    beforeEach(() => {
+      a = s.createConversation({ title: '会话 A' }).id;
+      b = s.createConversation({ title: '会话 B' }).id;
+      s.appendMessage(a, msg('user', 'q', { createdAt: T }));
+      s.appendMessage(a, reply(T, 'claude', { inputTokens: 10, outputTokens: 5, cacheReadTokens: 100, cacheWriteTokens: 20 }));
+      s.appendMessage(a, reply(T + HOUR, 'claude', { inputTokens: 1, outputTokens: 2, cacheReadTokens: 130 }));
+      s.appendMessage(b, reply(T + 48 * HOUR, 'gpt', { inputTokens: 50, outputTokens: 50 }));
+      // 没有 usage 的助手消息、模型缺失、损坏的 meta 都不应让统计出错
+      s.appendMessage(b, msg('assistant', 'no usage', { createdAt: T }));
+      s.appendMessage(b, reply(T + 48 * HOUR, undefined, { inputTokens: 3, outputTokens: 0 }));
+      s.db.prepare("UPDATE messages SET meta = '{bad' WHERE id = (SELECT id FROM messages WHERE conversation_id = ? AND meta IS NULL AND role = 'assistant')").run(b);
+    });
+
+    it('reports totals, days, models and conversations', () => {
+      const r = s.usageReport({ tzOffsetMinutes: 480 });
+      expect(r.totals).toEqual({ inputTokens: 64, outputTokens: 57, cacheReadTokens: 230, cacheWriteTokens: 20, requests: 4 });
+      expect(r.byDay.map((d) => [d.day, d.requests])).toEqual([
+        ['2026-12-02', 2],
+        ['2026-12-04', 2],
+      ]);
+      expect(r.byModel.map((m) => [m.model, m.requests])).toEqual([
+        ['claude', 2],
+        ['gpt', 1],
+        ['unknown', 1],
+      ]);
+      expect(r.byConversation.map((c) => [c.title, c.requests, c.lastAt])).toEqual([
+        ['会话 A', 2, T + HOUR],
+        ['会话 B', 2, T + 48 * HOUR],
+      ]);
+    });
+
+    it('groups days by the given timezone and filters by time range', () => {
+      expect(s.usageReport({ tzOffsetMinutes: 0 }).byDay[0]!.day).toBe('2026-12-01');
+      const r = s.usageReport({ since: T + 24 * HOUR });
+      expect(r.totals.requests).toBe(2);
+      expect(r.byConversation.map((c) => c.title)).toEqual(['会话 B']);
+      expect(s.usageReport({ until: T + HOUR }).totals.requests).toBe(1);
+      expect(s.usageReport({ since: T + 100 * HOUR })).toEqual({
+        totals: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, requests: 0 },
+        byDay: [],
+        byModel: [],
+        byConversation: [],
+      });
+    });
+
+    it('sums a conversation and lists its requests newest first', () => {
+      expect(s.conversationUsage(a)).toEqual({ inputTokens: 11, outputTokens: 7, cacheReadTokens: 230, cacheWriteTokens: 20, requests: 2 });
+      const reqs = s.usageRequests(a);
+      expect(reqs.map((x) => [x.createdAt, x.cacheReadTokens, x.cacheWriteTokens])).toEqual([
+        [T + HOUR, 130, 0],
+        [T, 100, 20],
+      ]);
+      expect(s.usageRequests(b).map((x) => x.model)).toEqual(['unknown', 'gpt']);
+      expect(s.usageRequests(a, 1)).toHaveLength(1);
+    });
+
+    it('uses the partial index for time-range queries', () => {
+      const plan = s.db
+        .prepare("EXPLAIN QUERY PLAN SELECT COUNT(*) FROM messages m WHERE m.role = 'assistant' AND m.created_at >= ?")
+        .all(0) as Array<{ detail: string }>;
+      expect(plan.map((p) => p.detail).join(' ')).toContain('idx_msg_usage_time');
+    });
   });
 
   it('audit keeps structured refs and tolerates legacy / malformed rows', () => {

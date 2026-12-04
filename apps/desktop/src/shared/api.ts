@@ -26,7 +26,10 @@ import type {
   ProviderRecord,
   Protocol,
   ThinkingEffort,
-  UsageSummary,
+  UsageQuery,
+  UsageReport,
+  UsageRequestRecord,
+  UsageTotals,
 } from '@huaye/shared';
 
 export interface ProviderInput {
@@ -205,7 +208,6 @@ export interface HuayeApi {
     undoDelete(token: string): Promise<ConversationRecord | null>;
     messages(id: string): Promise<CanonicalMessage[]>;
     exportMarkdown(id: string): Promise<boolean>;
-    usage(id?: string): Promise<UsageSummary[]>;
     /** 当前线上的分叉点：anchor（分叉处前一条消息 ID，开头为 "^"）→ 版本数与当前版本 */
     branches(id: string): Promise<Record<string, BranchInfo>>;
   };
@@ -312,6 +314,14 @@ export interface HuayeApi {
     /** 仅在 ready 时生效：退出并安装 */
     install(): Promise<void>;
   };
+  usage: {
+    /** 时间范围内的用量报表（合计 / 按天 / 按模型 / 按会话） */
+    report(q?: UsageQuery): Promise<UsageReport>;
+    /** 单个会话的累计用量 */
+    conversation(id: string): Promise<UsageTotals>;
+    /** 单个会话的逐次请求明细，新的在前 */
+    requests(id: string): Promise<UsageRequestRecord[]>;
+  };
 }
 
 export interface BranchInfo {
@@ -354,7 +364,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   system: ['info', 'openExternal', 'showItemInFolder', 'minimize', 'toggleMaximize', 'close', 'setTitleBarTheme', 'notify'],
   settings: ['get', 'update', 'setSecret', 'getKv', 'setKv'],
   providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelCapabilities', 'setModelLimits', 'catalog', 'addModels', 'addModel', 'deleteModel'],
-  conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'usage', 'branches'],
+  conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'branches'],
   chat: ['send', 'unqueue', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
   projects: ['list', 'add', 'update', 'remove'],
   files: ['list', 'read', 'readPdf', 'write', 'create', 'rename', 'delete', 'reveal', 'open', 'search', 'openLink'],
@@ -368,4 +378,5 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   mcp: ['list', 'upsert', 'delete', 'status', 'reconnect'],
   skills: ['list', 'openDir'],
   updates: ['check', 'status', 'install'],
+  usage: ['report', 'conversation', 'requests'],
 };

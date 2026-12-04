@@ -166,6 +166,11 @@ const MIGRATIONS: string[] = [
   ALTER TABLE models ADD COLUMN limit_overrides TEXT;
   ALTER TABLE models ADD COLUMN limits_source TEXT;
   `,
+  // M6-20：使用记录按时间范围聚合助手消息；部分索引只收助手消息，避免时间范围查询全表扫。
+  // IF NOT EXISTS：并行分支合并时迁移顺序可能调整，重复执行也无害
+  `
+  CREATE INDEX IF NOT EXISTS idx_msg_usage_time ON messages(created_at) WHERE role = 'assistant';
+  `,
 ];
 
 export type Db = DatabaseSync;
