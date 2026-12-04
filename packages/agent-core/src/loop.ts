@@ -65,7 +65,36 @@ export interface AgentRunParams {
    * 子代理不传。
    */
   takeQueued?(): Promise<CanonicalMessage[]>;
+  /** 立即插话：打断当前这一步（不结束整轮），取走排队消息后马上重新请求。子代理不传 */
+  interrupter?: StepInterrupter;
   signal: AbortSignal;
+}
+
+/**
+ * 「立即插话」的打断开关，由调用方持有。和 run 的 signal 分开：signal 结束整轮，
+ * 这里只结束当前这一步（模型流式输出 / 工具执行 / 审批等待），循环随后取走排队消息继续。
+ */
+export class StepInterrupter {
+  private ctrl: AbortController | null = null;
+  /** 有打断请求还没被「取队列」消化；步与步之间到达的请求也要在下一步生效 */
+  private pending = false;
+
+  interrupt(): void {
+    this.pending = true;
+    this.ctrl?.abort();
+  }
+
+  /** 开始新的一步；之前的打断请求还没消化时，这一步一开始就是打断状态 */
+  begin(): AbortSignal {
+    this.ctrl = new AbortController();
+    if (this.pending) this.ctrl.abort();
+    return this.ctrl.signal;
+  }
+
+  /** 取队列前调用：此后才到的消息需要再打断一次 */
+  consume(): void {
+    this.pending = false;
+  }
 }
 
 export interface AgentRunResult {
@@ -118,6 +147,7 @@ async function streamAssistant<S>(
   requestMessages: CanonicalMessage[],
   /** 整轮合计，由本函数累加 */
   total: Usage,
+  signal: AbortSignal,
 ): Promise<{ message: CanonicalMessage; stopReason: StopReason; error?: string }> {
   const messageId = newId('msg');
   deps.emit({ type: 'message_start', runId, messageId, model: params.model });
@@ -156,7 +186,7 @@ async function streamAssistant<S>(
       temperature: params.temperature,
       thinking: params.thinking,
     },
-    params.signal,
+    signal,
   );
 
   for await (const ev of stream) {
@@ -274,6 +304,8 @@ async function runToolCall<S>(
   params: AgentRunParams,
   runId: string,
   call: ToolCallBlock,
+  /** 当前步的信号：整轮取消或立即插话都会触发 */
+  signal: AbortSignal,
 ): Promise<ToolResultBlock> {
   const started = Date.now();
   const result = (out: ToolOutput): ToolResultBlock => {
@@ -327,10 +359,13 @@ async function runToolCall<S>(
     deps.emit({ type: 'approval_request', runId, request });
     let resp: ApprovalResponse;
     try {
-      resp = await deps.requestApproval(request, params.signal);
+      resp = await deps.requestApproval(request, signal);
     } catch {
       if (auditId !== undefined) deps.auditOutcome?.(auditId, 'cancelled');
-      throw cancelledError();
+      if (params.signal.aborted) throw cancelledError();
+      // 立即插话打断了审批：等同拒绝，审批卡片随 approval_resolved 收起
+      deps.emit({ type: 'approval_resolved', runId, requestId: request.id, choice: 'deny' });
+      return fail(STEERED_TOOL);
     }
     deps.emit({ type: 'approval_resolved', runId, requestId: request.id, choice: resp.choice });
     if (resp.choice === 'deny') {
@@ -339,9 +374,14 @@ async function runToolCall<S>(
     }
   }
 
+  if (signal.aborted) {
+    if (params.signal.aborted) throw cancelledError();
+    if (auditId !== undefined) deps.auditOutcome?.(auditId, 'cancelled');
+    return fail(STEERED_TOOL);
+  }
   const ctrl = new AbortController();
   const onAbort = () => ctrl.abort();
-  params.signal.addEventListener('abort', onAbort, { once: true });
+  signal.addEventListener('abort', onAbort, { once: true });
   try {
     const ctx = deps.toolContext(call, ctrl.signal, (text) =>
       deps.emit({ type: 'tool_progress', runId, callId: call.id, text }),
@@ -355,12 +395,19 @@ async function runToolCall<S>(
       if (auditId !== undefined) deps.auditOutcome?.(auditId, 'cancelled');
       throw cancelledError();
     }
+    if (signal.aborted) {
+      if (auditId !== undefined) deps.auditOutcome?.(auditId, 'cancelled');
+      return fail(STEERED_TOOL);
+    }
     if (auditId !== undefined) deps.auditOutcome?.(auditId, 'error');
     return fail(`工具执行出错：${e instanceof Error ? e.message : String(e)}`);
   } finally {
-    params.signal.removeEventListener('abort', onAbort);
+    signal.removeEventListener('abort', onAbort);
   }
 }
+
+/** 被立即插话打断的工具结果：明确说没做完，避免模型以为已经生效 */
+const STEERED_TOOL = '用户插话，操作已中断（未完成）。请先阅读用户的新消息再决定下一步。';
 
 /** 空回复 / 截断后最多催促几次，避免模型持续空转耗尽步数 */
 const MAX_EMPTY_RETRIES = 2;
@@ -387,6 +434,8 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
   /** 把排队消息并入本轮；返回是否有新消息 */
   const drainQueued = async (): Promise<boolean> => {
     if (!params.takeQueued || params.signal.aborted) return false;
+    // 必须在取队列之前同步清掉：取走之后才到的消息需要再打断一次
+    params.interrupter?.consume();
     const queued = await params.takeQueued();
     for (const m of queued) {
       produced.push(m);
@@ -410,7 +459,27 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
       if (params.prepareHistory) history = await params.prepareHistory(history, params.signal);
       if (deps.resolveMedia) history = await deps.resolveMedia(history);
 
-      const { message, stopReason, error } = await streamAssistant(deps, params, runId, history, usage);
+      const stepSignal = params.interrupter
+        ? AbortSignal.any([params.signal, params.interrupter.begin()])
+        : params.signal;
+      const { message, stopReason, error } = await streamAssistant(deps, params, runId, history, usage, stepSignal);
+
+      if (stopReason === 'cancelled' && !params.signal.aborted && stepSignal.aborted) {
+        // 立即插话打断了流式输出：已输出的正文 / 思考保留；工具调用参数可能不完整、也没执行过，
+        // 直接丢弃，历史里就不会出现没有结果的 tool_call
+        message.content = message.content.filter((b) => b.type !== 'tool_call');
+        // 只有半截思考时不留：没签名的思考回传不了，留下会变成一条空的助手消息
+        if (message.content.some((b) => (b.type === 'text' && b.text.trim()) || b.type === 'media_output')) {
+          message.meta = { ...message.meta, interrupted: true };
+          produced.push(message);
+          deps.emit({ type: 'message_end', runId, message });
+        }
+        nudge = null;
+        retries = 0;
+        await drainQueued();
+        continue;
+      }
+
       const hasContent = message.content.length > 0;
       if (hasContent || error) {
         produced.push(message);
@@ -451,9 +520,10 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
       results = [];
       const allReadOnly = calls.every((c) => deps.tools.get(c.name)?.readOnly);
       if (allReadOnly && calls.length > 1) {
-        results.push(...(await Promise.all(calls.map((c) => runToolCall(deps, params, runId, c)))));
+        results.push(...(await Promise.all(calls.map((c) => runToolCall(deps, params, runId, c, stepSignal)))));
       } else {
-        for (const c of calls) results.push(await runToolCall(deps, params, runId, c));
+        // 插话打断后剩下的调用不再执行，runToolCall 直接给出「已中断」结果
+        for (const c of calls) results.push(await runToolCall(deps, params, runId, c, stepSignal));
       }
 
       const toolMsg: CanonicalMessage = { id: newId('msg'), role: 'tool', content: results, createdAt: Date.now() };

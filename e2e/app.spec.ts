@@ -87,6 +87,19 @@ test('运行中发送进入排队，工具结束后作为插话交给 AI', async
   await waitIdle();
 });
 
+test('运行中 Ctrl+Enter 立即插话：打断等待中的审批，马上交给 AI', async () => {
+  await waitIdle();
+  await send('/tool web_fetch {"url":"https://example.com"}');
+  await expect(win.getByText('需要你的批准')).toBeVisible();
+  const box = win.locator('textarea').last();
+  await box.fill('先别抓了');
+  await box.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
+  // 审批按拒绝收起，不用再点
+  await expect(win.getByText('需要你的批准')).toHaveCount(0);
+  await expect(win.getByText('你的问题是：「先别抓了」')).toBeVisible();
+  await waitIdle();
+});
+
 test('生成演示文稿并在工作区预览', async () => {
   const deck = {
     title: 'E2E 演示',

@@ -75,6 +75,8 @@ export interface SendInput {
   mode?: PermissionMode;
   thinking?: boolean;
   thinkingEffort?: ThinkingEffort;
+  /** 运行中发送时立即插话：打断当前步骤，马上交给模型；空闲时与普通发送相同 */
+  steer?: boolean;
 }
 
 export interface FileNode {
@@ -214,6 +216,8 @@ export interface HuayeApi {
     send(input: SendInput): Promise<SendResult>;
     /** 撤回排队项；已被取走（已交给模型）时返回 false */
     unqueue(conversationId: string, id: string): Promise<boolean>;
+    /** 把已排队的输入立即插话（打断当前步骤）；没有运行或队列为空时返回 false */
+    steer(conversationId: string): Promise<boolean>;
     stop(conversationId: string): Promise<void>;
     /** 从某条 assistant 消息处重新生成（不传则最后一条） */
     regenerate(conversationId: string, fromMessageId?: string): Promise<RunState | null>;
@@ -351,7 +355,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   settings: ['get', 'update', 'setSecret', 'getKv', 'setKv'],
   providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelCapabilities', 'setModelLimits', 'catalog', 'addModels', 'addModel', 'deleteModel'],
   conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'usage', 'branches'],
-  chat: ['send', 'unqueue', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
+  chat: ['send', 'unqueue', 'steer', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
   projects: ['list', 'add', 'update', 'remove'],
   files: ['list', 'read', 'write', 'create', 'rename', 'delete', 'reveal', 'search', 'openLink'],
   assets: ['import', 'get', 'list', 'saveAs', 'delete'],

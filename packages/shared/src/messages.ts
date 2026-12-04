@@ -96,6 +96,8 @@ export interface CanonicalMessage {
     usage?: Usage;
     stopReason?: StopReason;
     error?: string;
+    /** 输出途中被「立即插话」打断：只保留了已输出的部分 */
+    interrupted?: boolean;
     /** 编辑重发产生的分支：同一 parent 下的兄弟版本 */
     parentId?: string | null;
     /** 用户消息发出时的环境快照；请求时与上一条用户消息对比，变化部分渲染为 system-reminder（ADR 0002 §4） */

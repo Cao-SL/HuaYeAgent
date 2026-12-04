@@ -21,6 +21,7 @@ import {
   TerminalSquare,
   ImagePlus,
   Languages,
+  Zap,
 } from 'lucide-react';
 import { CommandPalette, type CommandActionGroup } from '@huaye/ui';
 import { MODES } from '../../lib/modes';
@@ -28,6 +29,7 @@ import { THINKING_LEVELS, thinkingLevelPatch } from '../../lib/thinking';
 import { displayTitle } from '../../lib/format';
 import { api } from '../../lib/api';
 import { useActiveConversation, useApp } from '../../stores/app';
+import { useChat } from '../../stores/chat';
 import { runCommand, focusComposer } from './use-shortcuts';
 import { OPEN_CONTEXT_METER_EVENT } from '../chat/ContextMeter';
 import { LANGUAGES, useT } from '../../i18n';
@@ -40,6 +42,8 @@ export function CommandMenu(): ReactElement {
   const projects = useApp((s) => s.projects);
   const conv = useActiveConversation();
   const language = useApp((s) => s.settings.language);
+  // 只在当前会话运行中且有排队消息时出现：其余时候这条命令没有意义
+  const canSteer = useChat((s) => !!conv && !!s.runs[conv.id] && (s.queued[conv.id]?.length ?? 0) > 0);
   const t = useT();
 
   const groups = useMemo<CommandActionGroup[]>(() => {
@@ -110,6 +114,17 @@ export function CommandMenu(): ReactElement {
       },
     ];
 
+    if (conv && canSteer) {
+      result[0]!.items.unshift({
+        id: 'steer',
+        label: t('command.steer'),
+        icon: <Zap {...ICON} />,
+        shortcut: 'Mod+Enter',
+        keywords: ['steer', 'interrupt', 'chahua', '插话', '打断'],
+        onSelect: () => void api.chat.steer(conv.id),
+      });
+    }
+
     if (conv) {
       result.push({
         heading: t('command.group.mode'),
@@ -162,7 +177,7 @@ export function CommandMenu(): ReactElement {
       });
     }
     return result;
-  }, [conv, conversations, projects, language, t]);
+  }, [conv, conversations, projects, language, canSteer, t]);
 
   return (
     <CommandPalette

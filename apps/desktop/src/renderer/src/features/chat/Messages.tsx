@@ -10,6 +10,7 @@ import {
   Pencil,
   RefreshCw,
   Settings2,
+  Zap,
 } from 'lucide-react';
 import { Button, IconButton, Markdown, Textarea, ZoomableImage, copyText, cn, toast } from '@huaye/ui';
 import type { CanonicalMessage, ContentBlock, ToolResultBlock } from '@huaye/shared';
@@ -336,6 +337,12 @@ export const AssistantMessage = memo(function AssistantMessage({
         />
       )}
       {message.meta?.error && <ErrorCard error={message.meta.error} onRetry={onRegenerate} />}
+      {message.meta?.interrupted && (
+        <div className="my-1 flex items-center gap-1 text-xs text-tertiary">
+          <Zap className="size-3" strokeWidth={1.75} />
+          {t('message.interrupted')}
+        </div>
+      )}
       {message.meta?.stopReason === 'max_tokens' && (
         <div className="my-1 text-xs text-warning">{t('message.truncated')}</div>
       )}

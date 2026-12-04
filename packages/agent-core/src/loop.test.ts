@@ -12,7 +12,7 @@ import {
   type PermissionChecker,
   type StreamEvent,
 } from '@huaye/shared';
-import { runAgent, type AgentDeps } from './loop';
+import { runAgent, StepInterrupter, type AgentDeps } from './loop';
 import { defineTool, textResult, ToolRegistry, toToolSpec } from './tool';
 import { compactIfNeeded, estimateTokens, findCutIndex } from './context';
 import { buildSystemPrompt } from './prompt';
@@ -299,6 +299,158 @@ describe('runAgent', () => {
     expect(r.reason).toBe('cancelled');
     expect(takeQueued).not.toHaveBeenCalled();
     expect(r.messages.map((m) => m.role)).toEqual(['assistant', 'tool']);
+  });
+
+  describe('steer (立即插话)', () => {
+    it('interrupts streaming output, keeps the partial text and drops unfinished tool calls', async () => {
+      const interrupter = new StepInterrupter();
+      const queue: CanonicalMessage[] = [];
+      const requests: ChatRequest[] = [];
+      const provider: ModelProvider = {
+        config: { id: 'fake', name: 'fake', protocol: 'mock', apiKey: '', enabled: true },
+        listModels: async () => [],
+        async *stream(req, signal) {
+          requests.push(structuredClone(req));
+          if (requests.length === 1) {
+            yield { type: 'text_delta', text: '写到一半' };
+            yield { type: 'tool_call_start', id: 't1', name: 'write' };
+            yield { type: 'tool_call_delta', id: 't1', argsJson: '{"pa' };
+            queue.push(user('换个方向'));
+            interrupter.interrupt();
+            await Promise.resolve();
+            if (signal.aborted) {
+              yield { type: 'error', error: { kind: 'cancelled', message: 'cancelled', retryable: false } };
+              return;
+            }
+          }
+          yield { type: 'text_delta', text: '好的，换方向' };
+          yield { type: 'done', stopReason: 'end' };
+        },
+      };
+      const { deps, events } = makeDeps(provider, () => 'allow');
+      const r = await runAgent(deps, {
+        conversationId: 'c',
+        model: 'm',
+        history: [user('写文件')],
+        takeQueued: async () => queue.splice(0),
+        interrupter,
+        signal: new AbortController().signal,
+      });
+      expect(r.reason).toBe('done');
+      expect(r.messages.map((m) => m.role)).toEqual(['assistant', 'user', 'assistant']);
+      const partial = r.messages[0]!;
+      expect(partial.meta?.interrupted).toBe(true);
+      expect(partial.content).toEqual([{ type: 'text', text: '写到一半' }]);
+      expect(requests[1]!.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+      // 同一轮：只有一对 run_start / run_end
+      expect(events.filter((e) => e.type === 'run_end')).toHaveLength(1);
+    });
+
+    it('interrupts a running tool and gives every tool call a result', async () => {
+      const interrupter = new StepInterrupter();
+      const queue: CanonicalMessage[] = [];
+      const slow = defineTool({
+        name: 'slow',
+        title: '慢',
+        description: 'slow',
+        inputSchema: z.object({}),
+        kind: 'execute',
+        describe: () => ({ tool: 'slow', kind: 'execute', summary: 'slow' }),
+        execute: (_i, ctx) =>
+          new Promise((_, reject) => {
+            ctx.signal.addEventListener('abort', () => reject(new Error('aborted')));
+            queue.push(user('别跑了'));
+            interrupter.interrupt();
+          }),
+      });
+      const p = fakeProvider((_r, n) =>
+        n === 0
+          ? [...toolCall('t1', 'slow', '{}'), ...toolCall('t2', 'echo', '{"text":"x"}'), { type: 'done', stopReason: 'tool_use' }]
+          : [{ type: 'text_delta', text: '已停' }, { type: 'done', stopReason: 'end' }],
+      );
+      const { deps } = makeDeps(p, () => 'allow');
+      deps.tools.register(slow);
+      const r = await runAgent(deps, {
+        conversationId: 'c',
+        model: 'm',
+        history: [user('跑')],
+        takeQueued: async () => queue.splice(0),
+        interrupter,
+        signal: new AbortController().signal,
+      });
+      expect(r.reason).toBe('done');
+      expect(r.messages.map((m) => m.role)).toEqual(['assistant', 'tool', 'user', 'assistant']);
+      const results = r.messages[1]!.content;
+      expect(results).toHaveLength(2);
+      for (const b of results) {
+        expect(b.type === 'tool_result' && b.isError).toBe(true);
+        expect(JSON.stringify(b)).toContain('用户插话');
+      }
+    });
+
+    it('treats an interrupted approval as denied', async () => {
+      const interrupter = new StepInterrupter();
+      const queue: CanonicalMessage[] = [];
+      const p = fakeProvider((_r, n) =>
+        n === 0
+          ? [...toolCall('t1', 'write', '{"path":"a"}'), { type: 'done', stopReason: 'tool_use' }]
+          : [{ type: 'text_delta', text: '收到' }, { type: 'done', stopReason: 'end' }],
+      );
+      const { deps, events } = makeDeps(
+        p,
+        () => 'ask',
+        (signal) =>
+          new Promise((_, reject) => {
+            signal.addEventListener('abort', () => reject(new Error('aborted')));
+            queue.push(user('先别写'));
+            interrupter.interrupt();
+          }),
+      );
+      const r = await runAgent(deps, {
+        conversationId: 'c',
+        model: 'm',
+        history: [user('写')],
+        takeQueued: async () => queue.splice(0),
+        interrupter,
+        signal: new AbortController().signal,
+      });
+      expect(r.reason).toBe('done');
+      expect(r.messages.map((m) => m.role)).toEqual(['assistant', 'tool', 'user', 'assistant']);
+      expect(JSON.stringify(r.messages[1]!.content)).toContain('用户插话');
+      expect(events.some((e) => e.type === 'approval_resolved' && e.choice === 'deny')).toBe(true);
+    });
+
+    it('applies an interrupt that arrives between steps to the next step', async () => {
+      const interrupter = new StepInterrupter();
+      const queue: CanonicalMessage[] = [user('插话')];
+      interrupter.interrupt();
+      const p = fakeProvider(() => [{ type: 'text_delta', text: '答' }, { type: 'done', stopReason: 'end' }]);
+      const { deps } = makeDeps(p, () => 'allow');
+      const r = await runAgent(deps, {
+        conversationId: 'c',
+        model: 'm',
+        history: [user('问')],
+        takeQueued: async () => queue.splice(0),
+        interrupter,
+        signal: new AbortController().signal,
+      });
+      expect(r.reason).toBe('done');
+      // 第一次请求一开始就被打断、没有内容，不落库
+      expect(r.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+      expect(p.requests).toHaveLength(2);
+    });
+
+    it('still cancels the whole run on the run signal', async () => {
+      const interrupter = new StepInterrupter();
+      const ctrl = new AbortController();
+      const p = fakeProvider(() => {
+        ctrl.abort();
+        return [{ type: 'text_delta', text: '答' }, { type: 'done', stopReason: 'end' }];
+      });
+      const { deps } = makeDeps(p, () => 'allow');
+      const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('问')], interrupter, signal: ctrl.signal });
+      expect(r.reason).toBe('cancelled');
+    });
   });
 
   it('stops at max steps', async () => {

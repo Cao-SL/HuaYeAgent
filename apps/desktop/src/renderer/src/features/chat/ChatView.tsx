@@ -338,7 +338,7 @@ export function ChatView(): ReactElement {
     else setDraftMode(m);
   };
 
-  const send = async ({ text, attachments }: ComposerValue): Promise<boolean> => {
+  const send = async ({ text, attachments, steer }: ComposerValue): Promise<boolean> => {
     if (!model.providerId || !model.model) {
       toast.error(t('chat.noModel'));
       useApp.getState().openSettings('models');
@@ -360,7 +360,7 @@ export function ChatView(): ReactElement {
         cid = created.id;
       }
       scroll.pin();
-      const r = await api.chat.send({ conversationId: cid, text, attachments, providerId: model.providerId, model: model.model, mode, thinking: settings.thinkingEnabled, thinkingEffort: settings.thinkingEffort });
+      const r = await api.chat.send({ conversationId: cid, text, attachments, providerId: model.providerId, model: model.model, mode, thinking: settings.thinkingEnabled, thinkingEffort: settings.thinkingEffort, ...(steer ? { steer } : {}) });
       if (r.queuedId) useChat.getState().addQueued(cid, { id: r.queuedId, text, attachments });
       return true;
     } catch (e) {
@@ -390,6 +390,7 @@ export function ChatView(): ReactElement {
       onEditLast={editLast}
       queued={queued}
       onUnqueue={(id) => (activeId ? useChat.getState().unqueue(activeId, id) : Promise.resolve(null))}
+      onSteer={() => void (activeId && api.chat.steer(activeId))}
       returnedCount={returnedCount}
       takeReturned={() => (activeId ? useChat.getState().takeReturned(activeId) : [])}
       contextMeter={conv ? <ContextMeter conversation={conv} messages={messages} liveUsage={run?.usage} model={model} /> : null}
