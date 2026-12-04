@@ -148,7 +148,13 @@ export interface AppSettings {
   compactRatio: number;
   /** 自动压缩的绝对上限（tokens），不填表示只看比例 */
   compactMaxTokens?: number;
+  /** 单轮最多请求模型几次（每批工具调用算一次），不填用 MAX_STEPS_DEFAULT */
+  maxSteps?: number;
 }
+
+/** 单轮最大步数：默认值与设置里可选的档位。编程任务一次只调一个工具很常见，50 步不够用 */
+export const MAX_STEPS_DEFAULT = 100;
+export const MAX_STEPS_OPTIONS = [30, 50, 100, 200, 500] as const;
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',

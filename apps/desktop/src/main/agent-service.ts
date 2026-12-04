@@ -27,6 +27,7 @@ import { createPermissionChecker, suggestPattern } from '@huaye/permissions';
 import { createExecutor, createGuardedFs, detectShell } from '@huaye/sandbox';
 import { createBuiltinTools, type ToolServices } from '@huaye/tools';
 import {
+  MAX_STEPS_DEFAULT,
   messageText,
   newId,
   resolveCompactionTrigger,
@@ -57,6 +58,7 @@ import type { WebService } from './web-service';
 import type { SkillsService } from './skills-service';
 import { gitSnapshot } from './git';
 import { InputQueue, type RunReason } from './input-queue';
+import { placeRunEnd, type RunEndEvent } from './run-end';
 import { mt, mtText } from './i18n';
 import { anchorAt, fork, startOf, summarize, switchTo, type BranchBook } from './branches';
 import type { BranchInfo } from '../shared/api';
@@ -649,11 +651,16 @@ export class AgentService {
     };
     if (projectRoot && info.capabilities.tools) tools.register(createTaskTool(runSubagent));
 
+    let lastAssistant: CanonicalMessage | undefined;
     const result = await runAgent<ToolServices>(
       makeDeps(
         readState,
         (e) => {
-          if (e.type === 'message_end') store.appendMessage(conv.id, e.message);
+          if (e.type === 'message_end') {
+            store.appendMessage(conv.id, e.message);
+            if (e.message.role === 'assistant') lastAssistant = e.message;
+          }
+          if (e.type === 'run_end') this.recordRunEnd(conv.id, runId, lastAssistant, e, emit);
           emit(e);
         },
         tools,
@@ -665,6 +672,7 @@ export class AgentService {
         system,
         profile,
         history,
+        maxSteps: settings.maxSteps ?? MAX_STEPS_DEFAULT,
         maxTokens,
         thinking: thinkingOn ? { enabled: true, effort: thinkingEffort } : undefined,
         toolsEnabled: info.capabilities.tools,
@@ -718,13 +726,27 @@ export class AgentService {
     return result.reason;
   }
 
+  /** 结束原因先落库再广播 run_end：界面收到 run_end 时消息上已经带着原因 */
+  private recordRunEnd(
+    conversationId: string,
+    runId: string,
+    last: CanonicalMessage | undefined,
+    end: RunEndEvent,
+    emit: (e: AgentEvent) => void,
+  ): void {
+    const placed = placeRunEnd(last, end);
+    if ('update' in placed) this.d.store.updateMessage(placed.update);
+    else this.d.store.appendMessage(conversationId, placed.append);
+    emit({ type: 'message_end', runId, message: 'update' in placed ? placed.update : placed.append });
+  }
+
   private saveError(conversationId: string, runId: string, error: string, emit: (e: AgentEvent) => void): void {
     const msg: CanonicalMessage = {
       id: newId('msg'),
       role: 'assistant',
       content: [],
       createdAt: Date.now(),
-      meta: { error, stopReason: 'error' },
+      meta: { error, stopReason: 'error', runEnd: { reason: 'error', error, steps: 0 } },
     };
     this.d.store.appendMessage(conversationId, msg);
     emit({ type: 'message_end', runId, message: msg });

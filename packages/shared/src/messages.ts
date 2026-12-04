@@ -83,7 +83,19 @@ export interface Usage {
   cacheWriteTokens?: number;
 }
 
-export type StopReason = 'end' | 'tool_use' | 'max_tokens' | 'stop' | 'refusal' | 'error' | 'cancelled';
+/** incomplete：流结束了却没收到结束标记（网关提前关闭连接等），回复可能只有半截 */
+export type StopReason = 'end' | 'tool_use' | 'max_tokens' | 'stop' | 'refusal' | 'error' | 'cancelled' | 'incomplete';
+
+/** 一轮 Agent 运行的结局。incomplete：回复不完整（流中断、多次截断），需要用户决定是否继续 */
+export type RunEndReason = 'done' | 'cancelled' | 'error' | 'max_steps' | 'incomplete';
+
+/** 写在本轮最后一条助手消息上，让结束原因在重启后仍可见 */
+export interface RunEndInfo {
+  reason: RunEndReason;
+  error?: string;
+  /** 本轮请求模型的次数 */
+  steps: number;
+}
 
 export interface CanonicalMessage {
   id: string;
@@ -96,6 +108,8 @@ export interface CanonicalMessage {
     usage?: Usage;
     stopReason?: StopReason;
     error?: string;
+    /** 本轮在这条消息之后结束（仅本轮最后一条助手消息带） */
+    runEnd?: RunEndInfo;
     /** 编辑重发产生的分支：同一 parent 下的兄弟版本 */
     parentId?: string | null;
     /** 用户消息发出时的环境快照；请求时与上一条用户消息对比，变化部分渲染为 system-reminder（ADR 0002 §4） */

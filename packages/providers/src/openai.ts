@@ -306,7 +306,8 @@ export async function* parseChatStream(chunks: AsyncIterable<ChatCompletionChunk
   }
   yield* tools.finishAll();
   if (usage) yield { type: 'usage', usage };
-  yield { type: 'done', stopReason: chatStopReason(finish, tools.anyCall) };
+  // 没有 finish_reason 说明流被提前关闭（网关断开但没报错）：不能当作正常结束，否则半句话会被当成完成
+  yield { type: 'done', stopReason: finish ? chatStopReason(finish, tools.anyCall) : tools.anyCall ? 'tool_use' : 'incomplete' };
 }
 
 // ───────────────────────── Responses API ─────────────────────────
@@ -483,7 +484,8 @@ export async function* parseResponsesStream(events: AsyncIterable<ResponseStream
     }
   }
   if (usage) yield { type: 'usage', usage };
-  yield { type: 'done', stopReason: stop ?? (anyCall ? 'tool_use' : 'end') };
+  // 没收到 response.completed / incomplete：流被提前关闭
+  yield { type: 'done', stopReason: stop ?? (anyCall ? 'tool_use' : 'incomplete') };
 }
 
 // ───────────────────────── Provider ─────────────────────────

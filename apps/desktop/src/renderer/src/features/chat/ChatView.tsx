@@ -209,12 +209,14 @@ function MessageList({
   editingId,
   setEditingId,
   scroll,
+  onContinue,
 }: {
   conversationId: string;
   messages: CanonicalMessage[];
   editingId: string | null;
   setEditingId(id: string | null): void;
   scroll: ReturnType<typeof useAutoScroll>;
+  onContinue(): void;
 }): ReactElement {
   const run = useChat((s) => s.runs[conversationId]);
   const durations = useChat((s) => s.durations);
@@ -282,6 +284,7 @@ function MessageList({
                   ? () => void api.chat.regenerate(conversationId).catch((e: Error) => toast.error(e.message))
                   : undefined
               }
+              onContinue={!busy && m.id === lastAssistantId ? onContinue : undefined}
             />
           ),
         )}
@@ -423,7 +426,9 @@ export function ChatView(): ReactElement {
     <>
       <Header title={displayTitle(conv.title)} conversationId={conv.id} />
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <MessageList conversationId={conv.id} messages={messages} editingId={editingId} setEditingId={setEditingId} scroll={scroll} />
+        <MessageList conversationId={conv.id} messages={messages} editingId={editingId} setEditingId={setEditingId} scroll={scroll}
+          onContinue={() => void send({ text: t('runEnd.continueText'), attachments: [] })}
+        />
         {!scroll.atBottom && (
           <button
             type="button"

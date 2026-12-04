@@ -10,9 +10,10 @@ import {
   type GuardedFs,
   type ModelProvider,
   type PermissionChecker,
+  type StopReason,
   type StreamEvent,
 } from '@huaye/shared';
-import { runAgent, type AgentDeps } from './loop';
+import { looksLikeUnfinishedAnnouncement, runAgent, type AgentDeps } from './loop';
 import { defineTool, textResult, ToolRegistry, toToolSpec } from './tool';
 import { compactIfNeeded, estimateTokens, findCutIndex } from './context';
 import { buildSystemPrompt } from './prompt';
@@ -432,5 +433,112 @@ describe('misc', () => {
     expect(cleanTitle('## **演示回复**')).toBe('演示回复');
     expect(fallbackTitle('  ')).toBe('新对话');
     expect(fallbackTitle('a'.repeat(30))).toHaveLength(21);
+  });
+});
+
+describe('runAgent 结束原因（M6-23）', () => {
+  const run = (deps: AgentDeps<unknown>, extra: Partial<Parameters<typeof runAgent>[1]> = {}) =>
+    runAgent(deps, { conversationId: 'c', model: 'm', history: [user('hi')], signal: new AbortController().signal, ...extra });
+  const tool = (): StreamEvent[] => [...toolCall(newId('t'), 'echo', '{"text":"a"}'), { type: 'done', stopReason: 'tool_use' }];
+  const say = (text: string, stopReason: StopReason = 'end'): StreamEvent[] => [
+    { type: 'text_delta', text },
+    { type: 'done', stopReason },
+  ];
+  const nudgeText = (req: ChatRequest) => JSON.stringify(req.messages.at(-1));
+
+  it('run_end 与结果带本轮请求次数', async () => {
+    const p = fakeProvider((_r, i) => (i === 0 ? tool() : say('好了')));
+    const { deps, events } = makeDeps(p, () => 'allow');
+    const r = await run(deps);
+    expect(r).toMatchObject({ reason: 'done', steps: 2 });
+    expect(events.at(-1)).toMatchObject({ type: 'run_end', reason: 'done', steps: 2 });
+  });
+
+  it('用过工具后说「接下来我会…」却没调工具：催促一次，模型接着调工具', async () => {
+    const seq = [tool(), say('读完了。接下来我会修改 foo.ts。'), tool(), say('已经完成修改。')];
+    const p = fakeProvider((_r, i) => seq[i]!);
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await run(deps);
+    expect(r.reason).toBe('done');
+    expect(p.requests).toHaveLength(4);
+    expect(nudgeText(p.requests[2]!)).toContain('没有调用任何工具');
+    // 催促不入库
+    expect(r.messages.some((m) => m.role === 'user')).toBe(false);
+  });
+
+  it('宣告催促每轮只催一次', async () => {
+    const seq = [tool(), say('接下来我会修改 foo.ts。'), say('接下来我会修改 foo.ts。')];
+    const p = fakeProvider((_r, i) => seq[i]!);
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await run(deps);
+    expect(r.reason).toBe('done');
+    expect(p.requests).toHaveLength(3);
+  });
+
+  it('没用过工具的纯聊天不催促', async () => {
+    const p = fakeProvider(() => say('我会尽力帮你。接下来我会解释一下。'));
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await run(deps);
+    expect(r.reason).toBe('done');
+    expect(p.requests).toHaveLength(1);
+  });
+
+  it('流没有 done 就结束：按中断处理，催促后恢复', async () => {
+    const seq: StreamEvent[][] = [[{ type: 'text_delta', text: '我先看一下目录，然' }], say('目录看完了，结论如下。')];
+    const p = fakeProvider((_r, i) => seq[i]!);
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await run(deps);
+    expect(r.reason).toBe('done');
+    expect(r.messages[0]!.meta?.stopReason).toBe('incomplete');
+    expect(nudgeText(p.requests[1]!)).toContain('连接中断');
+  });
+
+  it('一直中断：重试用尽后以 incomplete 结束而不是 done', async () => {
+    const p = fakeProvider(() => say('写到一半', 'incomplete'));
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await run(deps);
+    expect(r.reason).toBe('incomplete');
+    expect(r.error).toContain('中途断开');
+    expect(p.requests).toHaveLength(3);
+  });
+
+  it('连续截断重试用尽 → incomplete', async () => {
+    const p = fakeProvider(() => say('写到一半', 'max_tokens'));
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await run(deps);
+    expect(r.reason).toBe('incomplete');
+    expect(r.error).toContain('截断');
+  });
+
+  it('重试计数为「连续」：中间有工具步时不累计', async () => {
+    const trunc = say('写到一半', 'max_tokens');
+    const seq = [trunc, tool(), trunc, tool(), trunc, tool(), say('都完成了。')];
+    const p = fakeProvider((_r, i) => seq[i]!);
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await run(deps);
+    expect(r.reason).toBe('done');
+    expect(p.requests).toHaveLength(7);
+  });
+
+  it('内容策略中止且带文字 → incomplete', async () => {
+    const p = fakeProvider(() => say('部分内容', 'refusal'));
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await run(deps);
+    expect(r.reason).toBe('incomplete');
+  });
+});
+
+describe('looksLikeUnfinishedAnnouncement', () => {
+  it.each([
+    ['读完了。接下来我会修改 foo.ts。', true],
+    ['改完了，接下来我会运行测试。', true],
+    ['好的，让我先看看配置文件：', true],
+    ["Found it. Let me fix the import.", true],
+    ['已经完成修改，测试全部通过。', false],
+    ['接下来我会运行测试。如有需要请告诉我。', false],
+    ['要我接下来修改 foo.ts 吗？', false],
+    ['这是结果。', false],
+  ])('%s → %s', (text, expected) => {
+    expect(looksLikeUnfinishedAnnouncement(text)).toBe(expected);
   });
 });

@@ -1,12 +1,12 @@
-import { newId } from '@huaye/shared';
+import { newId, type RunEndReason } from '@huaye/shared';
 
-export type RunReason = 'done' | 'cancelled' | 'error' | 'max_steps';
+export type RunReason = RunEndReason;
 
 export type Settlement<T> =
   | { action: 'none' }
   /** 正常答完后才到的排队项：接着开一轮，用最后一条的运行选项 */
   | { action: 'restart'; last: T }
-  /** 被停止 / 出错 / 步数用尽：退回输入框，不自动发送 */
+  /** 被停止 / 出错 / 步数用尽 / 回复不完整：退回输入框，不自动发送 */
   | { action: 'return'; ids: string[] };
 
 /**

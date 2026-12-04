@@ -67,8 +67,8 @@ export async function* withRetry(
         yield cancelled();
         return;
       }
-      // 适配器漏发 done 时兜底，保证消费方的状态机能结束
-      yield { type: 'done', stopReason: 'end' };
+      // 适配器漏发 done 时兜底，保证消费方的状态机能结束；没有结束标记就不能算正常完成
+      yield { type: 'done', stopReason: 'incomplete' };
       return;
     } catch (e) {
       if (signal?.aborted) {

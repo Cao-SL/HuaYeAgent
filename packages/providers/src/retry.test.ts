@@ -119,13 +119,13 @@ describe('withRetry', () => {
     expect(events).toEqual([{ type: 'error', error: { kind: 'invalid_request', message: 'bad', status: 400, retryable: false } }]);
   });
 
-  it('适配器漏发 done 时补 done', async () => {
+  it('适配器漏发 done 时补 done{incomplete}', async () => {
     const events = await collect(
       withRetry(async function* () {
         yield { type: 'text_delta', text: 'x' } as StreamEvent;
       }, noSleep),
     );
-    expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'end' });
+    expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'incomplete' });
   });
 });
 
