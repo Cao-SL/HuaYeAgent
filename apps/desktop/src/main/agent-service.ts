@@ -505,7 +505,8 @@ export class AgentService {
     // info 来自存储时已合并用户的手动修正，所以手动开启「思考」的模型也会带上思考参数
     const thinkingOn = (opts.thinking ?? settings.thinkingEnabled) && info.capabilities.thinking;
     const thinkingEffort = opts.thinkingEffort ?? settings.thinkingEffort ?? 'medium';
-    const maxTokens = Math.min(info.maxOutputTokens || 8192, thinkingOn ? 32000 : 16000);
+    // 用户手动设过最大输出就照用（那是他们确认过网关能接受的值）；自动值再按是否思考封顶，避免默认预留过多
+    const maxTokens = info.limitOverrides?.maxOutputTokens ?? Math.min(info.maxOutputTokens || 8192, thinkingOn ? 32000 : 16000);
     const compactionKey = `compaction:${conv.id}`;
     const history = store.listMessages(conv.id);
     const isFirstExchange = history.filter((m) => m.role === 'user').length === 1;

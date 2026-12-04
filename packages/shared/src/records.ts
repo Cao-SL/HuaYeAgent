@@ -1,5 +1,6 @@
 import { COMPACT_RATIO_DEFAULT, type CompactionConfig } from './compaction';
 import type { LocalizedText } from './localized';
+import type { ModelLimitOverrides } from './model-limits';
 import type { ModelCapabilityOverrides, ModelInfo, Protocol, ThinkingEffort } from './models';
 import type { PermissionMode, Verdict } from './permissions';
 import type { SandboxLevel } from './runtime';
@@ -25,6 +26,10 @@ export interface ModelRecord extends ModelInfo {
   sort: number;
   /** 用户手动修正过的能力；没有修正时不存在 */
   capabilityOverrides?: ModelCapabilityOverrides;
+  /** 用户手动修正过的上下文 / 最大输出；contextWindow、maxOutputTokens 已是叠加后的生效值 */
+  limitOverrides?: ModelLimitOverrides;
+  /** 未叠加修正的自动值，界面用作「自动（…）」提示；旧调用方构造的记录可能没有 */
+  autoLimits?: { contextWindow: number; maxOutputTokens: number };
 }
 
 export interface ProjectRecord {

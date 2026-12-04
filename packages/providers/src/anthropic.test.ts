@@ -259,6 +259,7 @@ describe('Anthropic 适配器', () => {
         displayName: 'Claude Sonnet 5.5',
         contextWindow: 1_000_000,
         maxOutputTokens: 128_000,
+        limitsSource: 'provider',
         capabilities: { vision: true, tools: true, thinking: true },
         pricing: { input: 2, output: 10 },
       },

@@ -1,4 +1,5 @@
 import type { CanonicalMessage, StopReason, Usage } from './messages';
+import type { ModelLimitSource } from './model-limits';
 
 export type Protocol = 'openai' | 'anthropic' | 'gemini' | 'mock';
 
@@ -40,6 +41,8 @@ export interface ModelInfo {
   displayName: string;
   contextWindow: number;
   maxOutputTokens: number;
+  /** contextWindow / maxOutputTokens 自动值的来源；旧数据可能没有 */
+  limitsSource?: ModelLimitSource;
   capabilities: ModelCapabilities;
   /** 美元 / 百万 token，用于费用估算，可选 */
   pricing?: { input: number; output: number };

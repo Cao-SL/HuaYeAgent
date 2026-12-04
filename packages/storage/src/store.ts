@@ -2,6 +2,8 @@ import {
   DEFAULT_SETTINGS,
   compactionConfigSchema,
   localizedTextSchema,
+  MODEL_LIMIT_SOURCES,
+  modelLimitOverridesSchema,
   newId,
   type AppSettings,
   type Asset,
@@ -16,8 +18,11 @@ import {
   type ModelCapabilities,
   type ModelCapabilityOverrides,
   type ModelInfo,
+  type ModelLimitOverrides,
+  type ModelLimitSource,
   type ModelRecord,
   type PermissionRule,
+  type Protocol,
   type ProjectRecord,
   type ProviderConfig,
   type ProviderRecord,
@@ -49,6 +54,15 @@ const json = <T>(v: unknown, fallback: T): T => {
 /** 结构化文案引用来自数据库，格式不对（被手改、版本错乱）时当作没有，界面会退回中文原文 */
 const localizedRef = (v: unknown): LocalizedText | undefined => {
   const r = localizedTextSchema.safeParse(json<unknown>(v, undefined));
+  return r.success ? r.data : undefined;
+};
+
+const limitSource = (v: unknown): ModelLimitSource | undefined =>
+  MODEL_LIMIT_SOURCES.find((s) => s === v);
+
+/** 上限修正直接决定请求的 max_tokens 和压缩时机，格式不对时宁可当作没修正，也不把坏值带进请求 */
+const limitOverrides = (v: unknown): ModelLimitOverrides | undefined => {
+  const r = modelLimitOverridesSchema.safeParse(json<unknown>(v, undefined));
   return r.success ? r.data : undefined;
 };
 
@@ -235,17 +249,22 @@ export class Store {
   private toModel(r: Row): ModelRecord {
     const detected = json<ModelCapabilities>(r.capabilities, { vision: false, tools: false, thinking: false });
     const overrides = json<ModelCapabilityOverrides | undefined>(r.capability_overrides, undefined);
+    const limits = limitOverrides(r.limit_overrides);
     const rec: ModelRecord = {
       id: String(r.id),
       providerId: String(r.provider_id),
       displayName: String(r.display_name),
-      contextWindow: num(r.context_window),
-      maxOutputTokens: num(r.max_output_tokens),
+      contextWindow: limits?.contextWindow ?? num(r.context_window),
+      maxOutputTokens: limits?.maxOutputTokens ?? num(r.max_output_tokens),
       capabilities: { ...detected, ...overrides },
       pricing: json(r.pricing, undefined),
       sort: num(r.sort),
+      autoLimits: { contextWindow: num(r.context_window), maxOutputTokens: num(r.max_output_tokens) },
     };
+    const source = limitSource(r.limits_source);
+    if (source) rec.limitsSource = source;
     if (overrides && Object.keys(overrides).length) rec.capabilityOverrides = overrides;
+    if (limits && Object.keys(limits).length) rec.limitOverrides = limits;
     return rec;
   }
 
@@ -270,7 +289,7 @@ export class Store {
    */
   refreshModelMetadata(providerId: string, fetched: readonly ModelInfo[]): number {
     const stmt = this.db.prepare(
-      `UPDATE models SET display_name = ?, context_window = ?, max_output_tokens = ?, capabilities = ?, pricing = ?
+      `UPDATE models SET display_name = ?, context_window = ?, max_output_tokens = ?, limits_source = ?, capabilities = ?, pricing = ?
        WHERE provider_id = ? AND id = ?`,
     );
     let changed = 0;
@@ -280,6 +299,7 @@ export class Store {
           m.displayName,
           m.contextWindow,
           m.maxOutputTokens,
+          m.limitsSource ?? null,
           JSON.stringify(m.capabilities),
           m.pricing ? JSON.stringify(m.pricing) : null,
           providerId,
@@ -298,8 +318,8 @@ export class Store {
       const max = this.db.prepare('SELECT MAX(sort) AS s FROM models WHERE provider_id = ?').get(providerId) as Row | undefined;
       let sort = max?.s == null ? 0 : num(max.s) + 1;
       const stmt = this.db.prepare(
-        `INSERT INTO models(provider_id, id, display_name, context_window, max_output_tokens, capabilities, pricing, enabled, sort)
-         VALUES(?, ?, ?, ?, ?, ?, ?, 1, ?)
+        `INSERT INTO models(provider_id, id, display_name, context_window, max_output_tokens, limits_source, capabilities, pricing, enabled, sort)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
          ON CONFLICT(provider_id, id) DO NOTHING`,
       );
       for (const m of models) {
@@ -309,6 +329,7 @@ export class Store {
           m.displayName,
           m.contextWindow,
           m.maxOutputTokens,
+          m.limitsSource ?? null,
           JSON.stringify(m.capabilities),
           m.pricing ? JSON.stringify(m.pricing) : null,
           sort,
@@ -328,6 +349,56 @@ export class Store {
     this.db
       .prepare('UPDATE models SET capability_overrides = ? WHERE provider_id = ? AND id = ?')
       .run(Object.keys(clean).length ? JSON.stringify(clean) : null, providerId, id);
+  }
+
+  /** 设置上下文 / 最大输出修正；传 null 或空对象表示恢复自动值。 */
+  setModelLimitOverrides(providerId: string, id: string, overrides: ModelLimitOverrides | null): void {
+    const clean = modelLimitOverridesSchema.parse(overrides ?? {});
+    this.db
+      .prepare('UPDATE models SET limit_overrides = ? WHERE provider_id = ? AND id = ?')
+      .run(Object.keys(clean).length ? JSON.stringify(clean) : null, providerId, id);
+  }
+
+  /**
+   * 按最新推断规则重算已添加模型的自动上限，让旧数据（如 `@300k` 曾被当成 1M）和内置表的更新生效。
+   * - 服务商清单给的值保留，等下次获取清单再刷新；但名称后缀写明的上下文始终优先。
+   * - 来源未知的旧数据：推断结果与库里一致就只补上来源；不一致时，OpenAI 兼容 / mock 协议拿不到服务商数据，
+   *   说明是旧规则推断的，直接重算；其余协议的旧值多半来自服务商清单，保留并标为 provider。
+   * 修正值存在单独的列，不受影响。返回更新的行数。
+   */
+  reinferModelLimits(infer: (protocol: Protocol, modelId: string) => Pick<ModelInfo, 'contextWindow' | 'maxOutputTokens' | 'limitsSource'>): number {
+    const rows = this.db
+      .prepare(
+        `SELECT m.provider_id, m.id, m.context_window, m.max_output_tokens, m.limits_source, p.protocol
+         FROM models m JOIN providers p ON p.id = m.provider_id`,
+      )
+      .all() as Row[];
+    const stmt = this.db.prepare(
+      'UPDATE models SET context_window = ?, max_output_tokens = ?, limits_source = ? WHERE provider_id = ? AND id = ?',
+    );
+    let changed = 0;
+    transaction(this.db, () => {
+      for (const r of rows) {
+        const protocol = String(r.protocol) as Protocol;
+        const stored = { contextWindow: num(r.context_window), maxOutputTokens: num(r.max_output_tokens), limitsSource: limitSource(r.limits_source) };
+        const next = infer(protocol, String(r.id));
+        const same = next.contextWindow === stored.contextWindow && next.maxOutputTokens === stored.maxOutputTokens;
+        const legacyFromProvider = !stored.limitsSource && !same && protocol !== 'openai' && protocol !== 'mock';
+        const keepProvider = next.limitsSource !== 'suffix' && (stored.limitsSource === 'provider' || legacyFromProvider);
+        const target: Pick<ModelInfo, 'contextWindow' | 'maxOutputTokens' | 'limitsSource'> = keepProvider
+          ? { ...stored, limitsSource: 'provider' }
+          : next;
+        if (
+          target.contextWindow === stored.contextWindow &&
+          target.maxOutputTokens === stored.maxOutputTokens &&
+          target.limitsSource === stored.limitsSource
+        )
+          continue;
+        stmt.run(target.contextWindow, target.maxOutputTokens, target.limitsSource ?? null, String(r.provider_id), String(r.id));
+        changed++;
+      }
+    });
+    return changed;
   }
 
   deleteModel(providerId: string, id: string): void {

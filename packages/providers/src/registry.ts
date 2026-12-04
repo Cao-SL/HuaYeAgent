@@ -1,4 +1,4 @@
-import type { ModelCapabilities, ModelInfo, Protocol } from '@huaye/shared';
+import { contextWindowFromModelId, type ModelCapabilities, type ModelInfo, type ModelLimitSource, type Protocol } from '@huaye/shared';
 import { normalizeModelId } from './util';
 
 /**
@@ -146,12 +146,16 @@ function inferFamily(protocol: Protocol, id: string): Omit<BuiltinModel, 'protoc
   return null;
 }
 
-/** 精确匹配 → 内置表最长前缀 → 命名规律推断；不返回兜底值，供内部区分"认得/不认得"。 */
-export function findModelSpec(protocol: Protocol, modelId: string): BuiltinModel | undefined {
+interface ResolvedSpec extends BuiltinModel {
+  limitsSource: ModelLimitSource;
+}
+
+/** 精确匹配 → 内置表最长前缀 → 命名规律推断。 */
+function lookupSpec(protocol: Protocol, modelId: string): ResolvedSpec | undefined {
   const id = normalizeModelId(modelId);
   const sameProtocol = BUILTIN_MODELS.filter((m) => m.protocol === protocol);
   const exact = sameProtocol.find((m) => m.id === id);
-  if (exact) return { ...exact, id: modelId };
+  if (exact) return { ...exact, id: modelId, limitsSource: 'builtin' };
   let best: BuiltinModel | undefined;
   for (const m of sameProtocol) {
     // 前缀之后必须是分隔符（避免 gpt-4 误匹配 gpt-40），且不能是又一级短版本号
@@ -160,27 +164,44 @@ export function findModelSpec(protocol: Protocol, modelId: string): BuiltinModel
     if (!id.startsWith(m.id) || !/^[-.@:_]|^$/.test(rest) || /^-\d{1,2}(?!\d)/.test(rest)) continue;
     if (!best || m.id.length > best.id.length) best = m;
   }
-  if (best) return { ...best, id: modelId, displayName: modelId };
+  if (best) return { ...best, id: modelId, displayName: modelId, limitsSource: 'builtin' };
   const fam = inferFamily(protocol, id);
-  if (fam) return { protocol, id: modelId, displayName: modelId, ...fam };
+  if (fam) return { protocol, id: modelId, displayName: modelId, ...fam, limitsSource: 'inferred' };
   return undefined;
 }
 
+/**
+ * 网关常把实际限制写进路由名（`claude-opus-5-5@300k`），这比按模型家族推断的官方上限更可信：
+ * 官方 1M、网关只给 300K 时，按 1M 算会在压缩前先被网关拒绝。
+ */
+function applyIdSuffix(spec: ResolvedSpec): ResolvedSpec {
+  const ctx = contextWindowFromModelId(spec.id);
+  if (ctx === undefined) return spec;
+  return { ...spec, contextWindow: ctx, maxOutputTokens: Math.min(spec.maxOutputTokens, ctx), limitsSource: 'suffix' };
+}
+
+/** 认得的模型才返回规格；不返回兜底值，供内部区分"认得/不认得"。 */
+export function findModelSpec(protocol: Protocol, modelId: string): ResolvedSpec | undefined {
+  const spec = lookupSpec(protocol, modelId);
+  return spec && applyIdSuffix(spec);
+}
+
 /** 内部使用：总能拿到一份完整规格（含兜底）。 */
-export function resolveModelSpec(protocol: Protocol, modelId: string): BuiltinModel {
-  return (
-    findModelSpec(protocol, modelId) ?? {
+export function resolveModelSpec(protocol: Protocol, modelId: string): ResolvedSpec {
+  return applyIdSuffix(
+    lookupSpec(protocol, modelId) ?? {
       protocol,
       id: modelId,
       displayName: modelId,
       contextWindow: K128,
       maxOutputTokens: 8_192,
       capabilities: { ...DEFAULT_CAPS },
-    }
+      limitsSource: 'default',
+    },
   );
 }
 
-/** 查询模型信息：未知模型按前缀推断，最后兜底为 128K 上下文 / 8K 输出 / 仅工具能力。 */
+/** 查询模型信息：名称后缀 → 内置表 → 前缀推断，最后兜底为 128K 上下文 / 8K 输出 / 仅工具能力。 */
 export function getModelInfo(protocol: Protocol, modelId: string, providerId = ''): ModelInfo {
   const spec = resolveModelSpec(protocol, modelId);
   const info: ModelInfo = {
@@ -189,22 +210,33 @@ export function getModelInfo(protocol: Protocol, modelId: string, providerId = '
     displayName: spec.displayName,
     contextWindow: spec.contextWindow,
     maxOutputTokens: spec.maxOutputTokens,
+    limitsSource: spec.limitsSource,
     capabilities: { ...spec.capabilities },
   };
   if (spec.pricing) info.pricing = { ...spec.pricing };
   return info;
 }
 
-/** 把服务端模型列表返回的字段（可能只有一部分）合并到注册表推断结果上，服务端数据优先。 */
+/**
+ * 把服务商模型清单返回的字段（可能只有一部分）合并到注册表推断结果上，服务商数据优先；
+ * 只有名称后缀写明的上下文大小比服务商数据更优先（那是网关自己声明的限制）。
+ */
 export function mergeModelInfo(
   protocol: Protocol,
   providerId: string,
   remote: { id: string; displayName?: string; contextWindow?: number; maxOutputTokens?: number; capabilities?: Partial<ModelCapabilities> },
 ): ModelInfo {
   const base = getModelInfo(protocol, remote.id, providerId);
+  const fromSuffix = base.limitsSource === 'suffix';
   if (remote.displayName) base.displayName = remote.displayName;
-  if (remote.contextWindow && remote.contextWindow > 0) base.contextWindow = remote.contextWindow;
-  if (remote.maxOutputTokens && remote.maxOutputTokens > 0) base.maxOutputTokens = remote.maxOutputTokens;
+  if (!fromSuffix && remote.contextWindow && remote.contextWindow > 0) {
+    base.contextWindow = remote.contextWindow;
+    base.limitsSource = 'provider';
+  }
+  if (remote.maxOutputTokens && remote.maxOutputTokens > 0) {
+    base.maxOutputTokens = fromSuffix ? Math.min(remote.maxOutputTokens, base.contextWindow) : remote.maxOutputTokens;
+    if (!fromSuffix) base.limitsSource = 'provider';
+  }
   if (remote.capabilities) base.capabilities = { ...base.capabilities, ...stripUndefined(remote.capabilities) };
   return base;
 }

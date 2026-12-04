@@ -153,6 +153,12 @@ async function bootstrap(): Promise<void> {
   const assets = new AssetStore(dataDir, store);
   const checkpoints = new CheckpointManager(dataDir, store);
   const providers = new ProviderService(store);
+  try {
+    providers.reinferLimits();
+  } catch (e) {
+    // 只影响显示与压缩时机的默认值，失败了也照常启动
+    console.error('[models] reinfer limits failed', e);
+  }
   const media = new MediaService(store);
   const web = new WebService(store);
   const skills = new SkillsService(dataDir);
