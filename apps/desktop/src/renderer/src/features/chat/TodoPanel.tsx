@@ -1,57 +1,43 @@
 import { useMemo, useState, type ReactElement } from 'react';
-import { Check, ChevronDown, Circle, ListTodo } from 'lucide-react';
+import { Check, ChevronDown, Circle, ListTodo, Target } from 'lucide-react';
 import { Spinner, cn } from '@huaye/ui';
-import type { CanonicalMessage, ToolCallBlock } from '@huaye/shared';
+import type { CanonicalMessage } from '@huaye/shared';
 import type { LiveRun } from '../../stores/chat';
 import { useT } from '../../i18n';
+import { currentTodoPlan, type TodoPlan, type TodoView } from '../../lib/todo-plan';
 
-export interface TodoView {
-  content: string;
-  status: 'pending' | 'in_progress' | 'completed';
-  activeForm?: string;
-}
-
-function parseTodos(input: unknown): TodoView[] | null {
-  const list = input && typeof input === 'object' ? (input as { todos?: unknown }).todos : undefined;
-  if (!Array.isArray(list)) return null;
-  const out: TodoView[] = [];
-  for (const t of list) {
-    if (!t || typeof t !== 'object') return null;
-    const { content, status, activeForm } = t as Record<string, unknown>;
-    if (typeof content !== 'string' || (status !== 'pending' && status !== 'in_progress' && status !== 'completed')) return null;
-    out.push({ content, status, activeForm: typeof activeForm === 'string' ? activeForm : undefined });
-  }
-  return out;
-}
-
-/**
- * 当前任务清单：取最近一次 todo_write 的入参。清单只活在历史里，
- * 所以撤销、重新生成、切换分支后面板自然回到对应状态。
- * 上一轮留下的、已全部完成的清单不再显示，避免长期占位。
- */
-export function useCurrentTodos(messages: CanonicalMessage[], run: LiveRun | undefined): TodoView[] | null {
+export function useCurrentTodos(messages: CanonicalMessage[], run: LiveRun | undefined): TodoPlan | null {
   return useMemo(() => {
-    const live = run?.live?.toolCalls.filter((c) => c.name === 'todo_write') ?? [];
-    const liveTodos = live.length ? parseTodos(live[live.length - 1]!.input) : null;
-    if (liveTodos) return liveTodos;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i]!;
-      if (m.role === 'user' && !m.content.some((b) => b.type === 'tool_result')) {
-        // 越过了本轮用户消息：只在运行中沿用上一轮未完成的清单
-        if (!run) return null;
-      }
-      const call = [...m.content].reverse().find((b): b is ToolCallBlock => b.type === 'tool_call' && b.name === 'todo_write');
-      if (call) {
-        const todos = parseTodos(call.input);
-        if (todos && (run || todos.some((t) => t.status !== 'completed'))) return todos;
-        return null;
-      }
-    }
-    return null;
+    const live = run?.live?.toolCalls.filter((c) => c.name === 'todo_write').map((c) => c.input) ?? [];
+    return currentTodoPlan(messages, live, !!run);
   }, [messages, run]);
 }
 
-export function TodoPanel({ todos, running }: { todos: TodoView[]; running: boolean }): ReactElement {
+/** 目标默认最多显示两行，点击展开全文；让用户一眼核对 AI 对任务的理解 */
+function GoalLine({ goal }: { goal: string }): ReactElement {
+  const [expanded, setExpanded] = useState(false);
+  const tr = useT();
+  return (
+    <div className="px-3 pb-1.5">
+      <button
+        type="button"
+        onClick={() => setExpanded(!expanded)}
+        aria-expanded={expanded}
+        title={expanded ? undefined : goal}
+        className="flex w-full items-start gap-2 rounded-lg bg-subtle px-2 py-1.5 text-left text-xs leading-5 text-secondary transition-colors duration-fast hover:text-primary"
+      >
+        <Target className="mt-0.5 size-3.5 shrink-0 text-accent" strokeWidth={1.75} />
+        <span className={cn('min-w-0', !expanded && 'line-clamp-2')}>
+          <span className="font-medium text-primary">{tr('todo.goal')}</span>
+          <span className="mx-1 text-tertiary">·</span>
+          {goal}
+        </span>
+      </button>
+    </div>
+  );
+}
+
+export function TodoPanel({ todos, goal, running }: { todos: TodoView[]; goal?: string; running: boolean }): ReactElement {
   const [open, setOpen] = useState(true);
   const tr = useT();
   const done = todos.filter((t) => t.status === 'completed').length;
@@ -76,6 +62,7 @@ export function TodoPanel({ todos, running }: { todos: TodoView[]; running: bool
         </span>
         <ChevronDown className={cn('size-3.5 shrink-0 transition-transform duration-fast', !open && '-rotate-90')} strokeWidth={1.75} />
       </button>
+      {open && goal && <GoalLine goal={goal} />}
       {open && (
         <ul className="max-h-48 space-y-0.5 overflow-y-auto px-3 pb-2.5">
           {todos.map((t, i) => (

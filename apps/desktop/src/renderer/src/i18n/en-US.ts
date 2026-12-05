@@ -259,6 +259,7 @@ export const enUS: Messages = {
   'approval.moreOptions': 'More allow options',
   'approval.allowAlways': 'Always Allow',
   'todo.title': 'Tasks',
+  'todo.goal': 'Goal',
   'display.generatedImage': 'Generated image',
   'display.openDeck': 'Open presentation preview',
   'display.previewFailed': 'Couldn’t load preview',

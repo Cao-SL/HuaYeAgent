@@ -21,6 +21,7 @@ import {
 import type { Tool, ToolContext, ToolDescribeContext, ToolOutput, ToolRegistry } from './tool';
 import { exposeTools, externalName, internalInput, internalName, toExternalHistory, type HarnessProfile } from './profile';
 import { renderReminders } from './reminders';
+import { renderProgressReminders } from './progress-reminders';
 import { loadedDeferredTools } from './tool-search';
 
 export interface AgentDeps<S> {
@@ -61,6 +62,8 @@ export interface AgentRunParams {
   toolsEnabled?: boolean;
   /** 工具对外外观；缺省时直接使用内部 ID（测试与无 profile 场景） */
   profile?: HarnessProfile;
+  /** 运行中提醒用的兜底目标：历史里没有 /goal、清单也没写目标时使用（如子代理的任务描述） */
+  goal?: string;
   /**
    * 取走用户在运行中补充的消息（通常是 user 消息）。在每批工具结果之后、以及模型本该结束时调用：
    * 前者让模型在下一步就看到「插话」，后者让答完后的追问接着在同一轮里处理，不用重开。
@@ -185,7 +188,10 @@ async function streamAssistant<S>(
     {
       model: params.model,
       system: params.system,
-      messages: toExternalHistory(renderReminders(requestMessages, params.profile), params.profile),
+      messages: toExternalHistory(
+        renderReminders(renderProgressReminders(requestMessages, { profile: params.profile, goal: params.goal }), params.profile),
+        params.profile,
+      ),
       tools: tools && tools.length ? tools : undefined,
       maxTokens: params.maxTokens,
       temperature: params.temperature,

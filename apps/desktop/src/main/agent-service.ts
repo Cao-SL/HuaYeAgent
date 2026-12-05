@@ -725,6 +725,7 @@ export class AgentService {
           system: subSystem,
           profile,
           history: [subUser],
+          goal: input.description,
           maxSteps: 40,
           maxTokens,
           toolsEnabled: true,
