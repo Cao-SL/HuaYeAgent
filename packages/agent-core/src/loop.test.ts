@@ -17,9 +17,11 @@ import { looksLikeUnfinishedAnnouncement, runAgent, StepInterrupter, trimCutOff,
 import { defineTool, textResult, ToolRegistry, toToolSpec } from './tool';
 import { compactIfNeeded, estimateTokens, findCutIndex } from './context';
 import { buildSystemPrompt } from './prompt';
-import { ANTHROPIC_STYLE } from './profile';
+import { ANTHROPIC_STYLE, CODEX_STYLE } from './profile';
+import { createTodoWriteTool, parseTodoInput, TODO_GOAL_MAX } from './harness-tools';
 import { cleanTitle, fallbackTitle } from './title';
 import { FileReadState } from './read-state';
+import { GOAL_REMIND_EVERY } from './progress-reminders';
 
 type Script = (req: ChatRequest, call: number) => StreamEvent[];
 
@@ -126,6 +128,22 @@ describe('runAgent', () => {
     expect(r.messages[0]!.content).toEqual([{ type: 'text', text: '你好' }]);
     expect(r.usage).toMatchObject({ inputTokens: 3, outputTokens: 2 });
     expect(events.map((e) => e.type)).toEqual(['run_start', 'message_start', 'text_delta', 'text_delta', 'usage', 'message_end', 'run_end']);
+  });
+
+  it('long runs carry the goal reminder inside the tool result sent to the model (M6-25)', async () => {
+    const p = fakeProvider((_req, n) =>
+      n < GOAL_REMIND_EVERY
+        ? [...toolCall(`t${n}`, 'echo', `{"text":"${n}"}`), { type: 'done', stopReason: 'tool_use' }]
+        : [{ type: 'text_delta', text: '完成' }, { type: 'done', stopReason: 'end' }],
+    );
+    const { deps } = makeDeps(p, () => 'allow');
+    const r = await runAgent(deps, { conversationId: 'c', model: 'm', history: [user('go')], goal: '查清 echo 的行为', signal: new AbortController().signal });
+    expect(r.reason).toBe('done');
+    const sent = JSON.stringify(p.requests[GOAL_REMIND_EVERY]!.messages);
+    expect(sent).toContain('本次目标：查清 echo 的行为');
+    expect(JSON.stringify(p.requests[GOAL_REMIND_EVERY - 1]!.messages)).not.toContain('本次目标');
+    // 提醒只在请求里，不写进会话记录
+    expect(JSON.stringify(r.messages)).not.toContain('本次目标');
   });
 
   it('records each request own usage on its message and the run total on the result', async () => {
@@ -586,6 +604,23 @@ describe('misc', () => {
     expect(s).toContain('TodoWrite');
     expect(s.trim().endsWith('使用 pnpm')).toBe(true);
     expect(buildSystemPrompt({ platform: 'linux' })).toContain('没有打开项目');
+  });
+
+  it('work boundary section only appears with a project, and names the todo tool per profile (M6-25)', () => {
+    const s = buildSystemPrompt({ platform: 'win32', projectRoot: 'D:/p', projectName: 'p', profile: ANTHROPIC_STYLE });
+    expect(s).toContain('## 工作边界');
+    expect(s).toMatch(/TodoWrite 的 goal/);
+    expect(buildSystemPrompt({ platform: 'win32', projectRoot: 'D:/p', projectName: 'p', profile: CODEX_STYLE })).toMatch(/update_plan 的 goal/);
+    expect(buildSystemPrompt({ platform: 'linux' })).not.toContain('工作边界');
+  });
+
+  it('todo_write accepts an optional goal, trims it and caps its length (M6-25)', async () => {
+    const tool = createTodoWriteTool<unknown>();
+    const todos = [{ content: '改解析器', status: 'in_progress' as const }];
+    expect(tool.inputSchema.safeParse({ todos }).success).toBe(true);
+    expect(tool.inputSchema.safeParse({ todos, goal: 'x'.repeat(TODO_GOAL_MAX + 1) }).success).toBe(false);
+    expect(parseTodoInput({ todos, goal: '  支持\n注释  ' })).toEqual({ todos, goal: '支持 注释' });
+    expect(parseTodoInput({ todos, goal: '   ' })).toEqual({ todos });
   });
 
   it('title helpers', () => {

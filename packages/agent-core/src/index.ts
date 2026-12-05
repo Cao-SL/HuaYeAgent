@@ -6,5 +6,6 @@ export * from './title';
 export * from './read-state';
 export * from './profile';
 export * from './reminders';
+export * from './progress-reminders';
 export * from './tool-search';
 export * from './harness-tools';

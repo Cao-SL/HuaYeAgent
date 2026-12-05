@@ -12,6 +12,15 @@ export interface TodoItem {
   activeForm?: string;
 }
 
+/** 目标的长度上限：一两句话足够，太长说明是在复述讨论而不是归纳 */
+export const TODO_GOAL_MAX = 500;
+
+export interface TodoInput {
+  todos: TodoItem[];
+  /** 模型把讨论结论归纳成的本次目标；运行中的提醒和清单面板都用它 */
+  goal?: string;
+}
+
 const todoSchema = z.object({
   todos: z
     .array(
@@ -22,20 +31,28 @@ const todoSchema = z.object({
       }),
     )
     .describe('完整的任务列表（每次传入全部任务，会整体替换旧列表）'),
+  goal: z
+    .string()
+    .max(TODO_GOAL_MAX)
+    .optional()
+    .describe(
+      '本次要达成的目标，一两句话：要交付什么、做到什么程度算完成。任务是多轮讨论定下来的，就按讨论的最终结论写，必要时注明已否定、不要做的方案。需求变化时更新；之后每次提交清单都带上。',
+    ),
 });
 
 /**
  * 任务清单不落独立存储：UI 和提醒都从历史里最近一次 todo_write 调用推导，
  * 撤销 / 分支切换 / 重新生成时自然回到对应状态。
  */
-export function createTodoWriteTool<S>(): Tool<{ todos: TodoItem[] }, S> {
-  return defineTool<{ todos: TodoItem[] }, S>({
+export function createTodoWriteTool<S>(): Tool<TodoInput, S> {
+  return defineTool<TodoInput, S>({
     name: 'todo_write',
     title: '任务清单',
     description:
       '创建和更新本次工作的任务清单，让用户看到进度。适用于 3 步以上的任务或用户一次提出多个要求时；单步的简单任务不要用。' +
       '每次传入完整列表；同一时间只能有一个 in_progress；开始某一步时标记 in_progress，做完立即标记 completed，不要攒到最后一起标记；' +
-      '遇到阻碍时保持 in_progress 并新增一条描述需要解决的问题。',
+      '遇到阻碍时保持 in_progress 并新增一条描述需要解决的问题。' +
+      '用 goal 写明本次目标，用户会在清单顶部看到它，可以借此确认你理解得对不对。',
     inputSchema: todoSchema,
     kind: 'read',
     readOnly: true,
@@ -54,18 +71,37 @@ export function createTodoWriteTool<S>(): Tool<{ todos: TodoItem[] }, S> {
 
 /** 历史中最近一次成功的 todo_write 的任务列表 */
 export function latestTodos(history: CanonicalMessage[]): TodoItem[] | null {
+  return latestPlan(history)?.todos ?? null;
+}
+
+/**
+ * 历史中最近一次成功的 todo_write：清单取最近一次；目标取最近一次写了 goal 的，
+ * 因为模型更新进度时常常省略 goal，不能因此当作目标被清空。
+ */
+export function latestPlan(history: CanonicalMessage[]): TodoInput | null {
   const failed = new Set<string>();
   for (const m of history) for (const b of m.content) if (b.type === 'tool_result' && b.isError) failed.add(b.callId);
+  let plan: TodoInput | null = null;
   for (let i = history.length - 1; i >= 0; i--) {
     const blocks = history[i]!.content;
     for (let j = blocks.length - 1; j >= 0; j--) {
       const b = blocks[j]!;
       if (b.type !== 'tool_call' || b.name !== 'todo_write' || failed.has(b.id)) continue;
-      const parsed = todoSchema.safeParse(b.input);
-      if (parsed.success) return parsed.data.todos;
+      const parsed = parseTodoInput(b.input);
+      if (!parsed) continue;
+      if (!plan) plan = parsed;
+      if (parsed.goal) return { ...plan, goal: parsed.goal };
     }
   }
-  return null;
+  return plan;
+}
+
+/** 校验 todo_write 入参；目标去掉多余空白，空字符串视为没写 */
+export function parseTodoInput(input: unknown): TodoInput | null {
+  const parsed = todoSchema.safeParse(input);
+  if (!parsed.success) return null;
+  const goal = parsed.data.goal?.replace(/\s+/g, ' ').trim();
+  return { todos: parsed.data.todos, ...(goal ? { goal } : {}) };
 }
 
 // ───────────────────────── Task 子代理（ADR 0002 §7） ─────────────────────────

@@ -263,6 +263,7 @@ export const zhCN = {
   'approval.moreOptions': '更多允许选项',
   'approval.allowAlways': '总是允许',
   'todo.title': '任务',
+  'todo.goal': '目标',
   'display.generatedImage': '生成的图片',
   'display.openDeck': '打开演示文稿预览',
   'display.previewFailed': '无法加载预览',

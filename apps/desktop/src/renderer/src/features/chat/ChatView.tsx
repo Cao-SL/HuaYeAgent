@@ -321,7 +321,7 @@ export function ChatView(): ReactElement {
   const queued = useChat((s) => (activeId ? s.queued[activeId] : undefined));
   const returnedCount = useChat((s) => (activeId ? (s.returned[activeId]?.length ?? 0) : 0));
   const composer = useRef<ComposerHandle>(null);
-  const todos = useCurrentTodos(messages, run);
+  const plan = useCurrentTodos(messages, run);
   const [editingId, setEditingId] = useState<string | null>(null);
   const t = useT();
 
@@ -459,7 +459,7 @@ export function ChatView(): ReactElement {
         )}
       </div>
       <div className="mx-auto w-full max-w-[760px] shrink-0 px-6 pb-4">
-        {todos && <TodoPanel todos={todos} running={!!run} />}
+        {plan && <TodoPanel todos={plan.todos} goal={plan.goal} running={!!run} />}
         {composerEl}
         <div className="mt-1.5 text-center text-2xs text-tertiary">{t('chat.disclaimer')}</div>
       </div>
