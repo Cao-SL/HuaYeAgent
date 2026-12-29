@@ -77,12 +77,15 @@ export class CheckpointManager {
     let ck = this.active.get(ctx.runId);
     const norm = pathKey(absPath);
     if (ck?.files.some((f) => pathKey(f.path) === norm)) return;
-    let blob: string | null = null;
+    let data: Buffer | null = null;
     try {
-      blob = await this.saveBlob(await readFile(absPath));
-    } catch {
-      blob = null;
+      data = await readFile(absPath);
+    } catch (e) {
+      // 只有确实不存在才能记成 null：撤销时 null 会删除文件。
+      // 被占用、没权限时宁可让这次修改失败，也不能留下一条「撤销 = 删除」的错误记录
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
+    const blob = data && (await this.saveBlob(data));
     if (!ck) {
       ck = {
         id: newId('ckpt'),

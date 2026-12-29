@@ -1,7 +1,9 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GuardedFs } from '@huaye/shared';
 import { Store } from '@huaye/storage';
 import { CheckpointManager } from './checkpoints';
 
@@ -30,6 +32,30 @@ async function change(runId: string, p: string, content: string | Buffer | null,
   if (content === null) await rm(abs(p));
   else await writeFile(abs(p), content);
 }
+
+describe('CheckpointManager.snapshot', () => {
+  const ctx = { conversationId: C, runId: 'r1', projectRoot: '' };
+
+  it('原本不存在的文件撤销时删除，存在的恢复', async () => {
+    await writeFile(abs('old.txt'), 'old\n');
+    await change('r1', 'old.txt', 'x\n');
+    await change('r1', 'new.txt', 'x\n');
+    await ck.revert(store.listCheckpoints(C)[0]!.id);
+    expect(await readFile(abs('old.txt'), 'utf8')).toBe('old\n');
+    expect(existsSync(abs('new.txt'))).toBe(false);
+  });
+
+  it('读不了时报错，不记成「原本不存在」；经包装的写入也不会执行', async () => {
+    // 目录读不出内容（EISDIR），效果与文件被占用、没权限一样，但在各系统上都能稳定复现
+    await expect(ck.snapshot(ctx, abs('src'))).rejects.toThrow(/EISDIR|EPERM|EACCES/);
+    expect(store.listCheckpoints(C)).toEqual([]);
+
+    const writeText = vi.fn(async () => undefined);
+    const fs = ck.wrapFs({ resolve: async (p: string) => p, writeText } as unknown as GuardedFs, ctx);
+    await expect(fs.writeText(abs('src'), 'x')).rejects.toThrow();
+    expect(writeText).not.toHaveBeenCalled();
+  });
+});
 
 describe('CheckpointManager.summary', () => {
   it('没有检查点时为空', async () => {

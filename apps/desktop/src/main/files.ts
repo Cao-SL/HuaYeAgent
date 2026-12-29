@@ -1,7 +1,12 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { FileNode } from '../shared/api';
+
+/** 独立副本放在项目的 .huaye/worktrees 下，是整个项目的另一份拷贝：文件树和 @ 搜索里出现只会带来重复结果 */
+function isWorktreesDir(parent: string, name: string): boolean {
+  return name === 'worktrees' && basename(parent) === '.huaye';
+}
 
 export const IGNORED_DIRS = new Set([
   'node_modules',
@@ -41,7 +46,7 @@ export async function listDir(root: string, dir: string): Promise<FileNode[]> {
   const entries = await readdir(abs, { withFileTypes: true });
   const nodes: FileNode[] = [];
   for (const e of entries) {
-    if (e.isDirectory() && IGNORED_DIRS.has(e.name)) continue;
+    if (e.isDirectory() && (IGNORED_DIRS.has(e.name) || isWorktreesDir(abs, e.name))) continue;
     if (e.name === '.DS_Store' || e.name === 'Thumbs.db') continue;
     const type = e.isDirectory() ? 'dir' : 'file';
     nodes.push({ name: e.name, path: toRel(root, join(abs, e.name)), type });
@@ -108,7 +113,7 @@ export async function searchFiles(root: string, query: string, limit = 50): Prom
     for (const e of entries) {
       visited++;
       if (e.isDirectory()) {
-        if (IGNORED_DIRS.has(e.name)) continue;
+        if (IGNORED_DIRS.has(e.name) || isWorktreesDir(dir, e.name)) continue;
         const rel = toRel(root, join(dir, e.name));
         // 不带 / 计分才能拿到「命中最后一段」的加分；用户输入以 / 结尾时再按带 / 的形式匹配
         const score = fuzzyScore(rel.toLowerCase(), q) ?? fuzzyScore(`${rel.toLowerCase()}/`, q);
@@ -157,7 +162,7 @@ export function watchProject(root: string, onChange: (paths: string[]) => void):
       if (!filename) return;
       const rel = filename.toString().split(sep).join('/');
       const first = rel.split('/')[0] ?? '';
-      if (IGNORED_DIRS.has(first) || rel.includes('/node_modules/') || rel.includes('/.git/')) return;
+      if (IGNORED_DIRS.has(first) || rel.includes('/node_modules/') || rel.includes('/.git/') || rel.startsWith('.huaye/worktrees/')) return;
       pending.add(rel);
       if (!timer)
         timer = setTimeout(() => {
