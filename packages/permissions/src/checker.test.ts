@@ -133,7 +133,7 @@ describe('工作区内外', () => {
     expect(checker.check(outside, ctx('auto')).verdict).toBe('ask');
     const d = checker.check(outside, ctx('auto', { extraWritableRoots: ['/tmp'] }));
     expect(d.verdict).toBe('allow');
-    expect(d.reason).toBe('自动模式：工作区内文件修改自动允许');
+    expect(d.reason).toBe('接受编辑模式：工作区内文件修改自动允许');
   });
   it('ask：工作区外读取询问，工作区内读取允许', () => {
     expect(checker.check({ tool: 'read_file', kind: 'read', summary: '', paths: ['/opt/x'] }, ctx('ask')).verdict).toBe('ask');
@@ -257,13 +257,13 @@ describe('结构化原因（界面按语言渲染）', () => {
 
   it('英文原因：模式名、命令、主机列表、重定向与黑名单', () => {
     expect(en(checker.check(sh('npm install lodash'), ctx('auto')))).toBe(
-      'Auto edit: “npm install lodash” isn’t on the auto-allow list, so it needs confirmation',
+      'Accept edits mode: “npm install lodash” isn’t on the auto-allow list, so it needs confirmation',
     );
     expect(en(checker.check({ tool: 'web_fetch', kind: 'network', summary: '', hosts: ['a.com', 'b.com'] }, ctx('ask')))).toBe(
-      'Ask first: network access (a.com, b.com) needs confirmation',
+      'Manual mode: network access (a.com, b.com) needs confirmation',
     );
     expect(en(checker.check(sh('echo hi > /tmp/out.txt'), ctx('auto')))).toBe(
-      'Auto edit: modifying files outside the workspace needs confirmation (redirects to /tmp/out.txt)',
+      'Accept edits mode: modifying files outside the workspace needs confirmation (redirects to /tmp/out.txt)',
     );
     expect(en(checker.check({ tool: 'read_file', kind: 'read', summary: '', paths: ['/home/alice/.ssh/id_rsa'] }, ctx('full')))).toBe(
       'Blocked for safety: reading the SSH key folder isn’t allowed (/home/alice/.ssh/id_rsa)',

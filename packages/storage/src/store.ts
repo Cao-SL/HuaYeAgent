@@ -565,6 +565,8 @@ export class Store {
       systemPrompt: str(r.system_prompt),
       ...compactionField(r.compaction),
       pinned: num(r.pinned) === 1,
+      ...(r.archived_at == null ? {} : { archivedAt: num(r.archived_at) }),
+      unread: num(r.unread) === 1,
       createdAt: num(r.created_at),
       updatedAt: num(r.updated_at),
     };
@@ -603,8 +605,8 @@ export class Store {
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO conversations(id, title, project_id, provider_id, model, mode, system_prompt, compaction, pinned, created_at, updated_at)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO conversations(id, title, project_id, provider_id, model, mode, system_prompt, compaction, pinned, archived_at, unread, created_at, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -616,6 +618,8 @@ export class Store {
         input.systemPrompt ?? null,
         compactionColumn(input.compaction),
         input.pinned ? 1 : 0,
+        input.archivedAt ?? null,
+        input.unread ? 1 : 0,
         now,
         now,
       );
@@ -632,7 +636,7 @@ export class Store {
     const n = { ...cur, ...patch };
     this.db
       .prepare(
-        'UPDATE conversations SET title=?, project_id=?, provider_id=?, model=?, mode=?, system_prompt=?, compaction=?, pinned=?, updated_at=? WHERE id=?',
+        'UPDATE conversations SET title=?, project_id=?, provider_id=?, model=?, mode=?, system_prompt=?, compaction=?, pinned=?, archived_at=?, unread=?, updated_at=? WHERE id=?',
       )
       .run(
         n.title,
@@ -643,10 +647,29 @@ export class Store {
         n.systemPrompt ?? null,
         compactionColumn(n.compaction),
         n.pinned ? 1 : 0,
+        n.archivedAt ?? null,
+        n.unread ? 1 : 0,
         opts.touch ? Date.now() : n.updatedAt,
         id,
       );
     return this.getConversation(id)!;
+  }
+
+  /** 归档 / 取消归档。不动 updated_at：归档不是新活动，取消后应回到原来的位置 */
+  setConversationArchived(id: string, archived: boolean): ConversationRecord {
+    return this.setConversationColumn(id, 'archived_at', archived ? Date.now() : null);
+  }
+
+  /** 标为未读 / 已读。不动 updated_at：打开看一眼不该改变列表顺序 */
+  setConversationUnread(id: string, unread: boolean): ConversationRecord {
+    return this.setConversationColumn(id, 'unread', unread ? 1 : 0);
+  }
+
+  private setConversationColumn(id: string, column: 'archived_at' | 'unread', value: number | null): ConversationRecord {
+    this.db.prepare(`UPDATE conversations SET ${column} = ? WHERE id = ?`).run(value, id);
+    const conv = this.getConversation(id);
+    if (!conv) throw new Error(`会话不存在：${id}`);
+    return conv;
   }
 
   deleteConversation(id: string): void {
@@ -658,8 +681,8 @@ export class Store {
     transaction(this.db, () => {
       this.db
         .prepare(
-          `INSERT INTO conversations(id, title, project_id, provider_id, model, mode, system_prompt, compaction, pinned, created_at, updated_at)
-           VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO conversations(id, title, project_id, provider_id, model, mode, system_prompt, compaction, pinned, archived_at, unread, created_at, updated_at)
+           VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           conv.id,
@@ -671,6 +694,8 @@ export class Store {
           conv.systemPrompt ?? null,
           compactionColumn(conv.compaction),
           conv.pinned ? 1 : 0,
+          conv.archivedAt ?? null,
+          conv.unread ? 1 : 0,
           conv.createdAt,
           conv.updatedAt,
         );

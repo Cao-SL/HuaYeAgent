@@ -29,9 +29,9 @@ describe('formatLocalized', () => {
   });
 
   it('renders nested refs and lists with the language separator', () => {
-    expect(actionText(reason)).toBe('请求模式：命令包含 heredoc、引号未闭合，无法安全判定，需要确认');
+    expect(actionText(reason)).toBe('手动模式：命令包含 heredoc、引号未闭合，无法安全判定，需要确认');
     expect(localizeAction(reason, 'en-US')).toBe(
-      'Ask first: the command contains a heredoc, has an unclosed quote, so it can’t be checked safely and needs confirmation',
+      'Manual mode: the command contains a heredoc, has an unclosed quote, so it can’t be checked safely and needs confirmation',
     );
   });
 

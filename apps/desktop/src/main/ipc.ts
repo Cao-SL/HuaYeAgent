@@ -50,6 +50,8 @@ export interface IpcDeps {
   getWindow(): BrowserWindow | null;
   systemInfo(): { platform: string; version: string; dataDir: string; dockerAvailable: boolean; shell: string };
   onProjectsChanged(): void;
+  /** 广播 conversation:updated，让侧栏等处同步 */
+  conversationUpdated(c: ConversationRecord): void;
   /** 界面语言变化：主进程据此重建 macOS 菜单 */
   onLanguageChanged(): void;
 }
@@ -184,6 +186,8 @@ const SCHEMAS: Schemas = {
     get: t(id),
     create: t(convPatch.optional()),
     update: t(id, convPatch),
+    setArchived: t(id, z.boolean()),
+    setUnread: t(id, z.boolean()),
     delete: t(id),
     undoDelete: t(id),
     messages: t(id),
@@ -271,6 +275,7 @@ const SCHEMAS: Schemas = {
     list: t(id),
     revert: t(id),
     diff: t(id, z.string().max(4096)),
+    summary: t(id, id.optional()),
   },
   git: {
     status: t(id),
@@ -439,6 +444,16 @@ export function registerIpc(d: IpcDeps): void {
           compaction === undefined ? rest : { ...rest, compaction: compaction ?? undefined },
           { touch: false },
         ),
+      setArchived: async (cid, archived) => {
+        const conv = store.setConversationArchived(cid, archived);
+        d.conversationUpdated(conv);
+        return conv;
+      },
+      setUnread: async (cid, unread) => {
+        const conv = store.setConversationUnread(cid, unread);
+        d.conversationUpdated(conv);
+        return conv;
+      },
       delete: async (cid) => {
         const conv = store.getConversation(cid);
         if (!conv) return '';
@@ -631,6 +646,7 @@ export function registerIpc(d: IpcDeps): void {
           .map((c) => ({ ...c, relFiles: c.files.map((f) => relative(c.projectRoot, f.path).replace(/\\/g, '/')) })),
       revert: (cpid) => d.checkpoints.revert(cpid),
       diff: (cpid, p) => d.checkpoints.diff(cpid, p),
+      summary: (cid, runId) => d.checkpoints.summary(cid, runId),
     },
     git: {
       status: async (pid) => gitStatus(projectRoot(pid)),

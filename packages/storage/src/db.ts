@@ -175,6 +175,11 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE models ADD COLUMN engine TEXT;
   `,
+  // M6-29：侧栏的归档与未读。已有会话一律算未归档、已读，免得升级后满屏未读标记
+  `
+  ALTER TABLE conversations ADD COLUMN archived_at INTEGER;
+  ALTER TABLE conversations ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 export type Db = DatabaseSync;

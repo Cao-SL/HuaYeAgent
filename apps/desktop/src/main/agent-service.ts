@@ -473,6 +473,7 @@ export class AgentService {
     void this.execute(conv, runId, ctrl, interrupter, opts)
       .then((r) => {
         reason = r;
+        if (r !== 'cancelled') this.markUnread(conv.id);
       })
       .finally(() => {
         this.runs.delete(conv.id);
@@ -487,6 +488,14 @@ export class AgentService {
         this.settleQueue(conv.id, runId, reason);
       });
     return { conversationId: conv.id, runId };
+  }
+
+  /** 主进程不知道用户在看哪个会话，一律标未读；正看着的话界面会立刻标回已读 */
+  private markUnread(conversationId: string): void {
+    const { store } = this.d;
+    // 运行期间会话可能已被删除
+    if (!store.getConversation(conversationId)) return;
+    this.d.conversationUpdated(store.setConversationUnread(conversationId, true));
   }
 
   private async execute(

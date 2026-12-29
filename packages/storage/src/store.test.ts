@@ -186,7 +186,8 @@ describe('Store', () => {
 
     // 回退到 M6-13 那条之前再迁移；之后加的列先删掉，重放时才不会重复添加（之后的索引迁移带 IF NOT EXISTS，可重放）
     s.db.exec('ALTER TABLE models DROP COLUMN limit_overrides; ALTER TABLE models DROP COLUMN limits_source; ALTER TABLE models DROP COLUMN engine;');
-    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 4}`);
+    s.db.exec('ALTER TABLE conversations DROP COLUMN archived_at; ALTER TABLE conversations DROP COLUMN unread;');
+    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 5}`);
     migrate(s.db);
 
     expect(s.listModels(p.id).map((m) => m.id).sort()).toEqual(
@@ -236,6 +237,46 @@ describe('Store', () => {
     expect(s.listConversations({ projectId: null }).map((c) => c.id)).toEqual([a.id]);
     // 同路径重复添加返回同一项目
     expect(s.addProject({ name: 'p2', path: 'D:/p' }).id).toBe(prj.id);
+  });
+
+  it('archive and unread change neither updatedAt nor other fields', () => {
+    const c = s.createConversation({ title: 'a', pinned: true });
+    expect(c.unread).toBe(false);
+    expect(c).not.toHaveProperty('archivedAt');
+    s.db.prepare('UPDATE conversations SET updated_at = 1000 WHERE id = ?').run(c.id);
+
+    const before = Date.now();
+    const archived = s.setConversationArchived(c.id, true);
+    expect(archived.archivedAt).toBeGreaterThanOrEqual(before);
+    expect(s.setConversationUnread(c.id, true)).toEqual({ ...archived, unread: true });
+    expect(archived).toMatchObject({ title: 'a', pinned: true, updatedAt: 1000 });
+    // 归档的仍在列表里，由界面过滤
+    expect(s.listConversations().map((x) => x.id)).toEqual([c.id]);
+
+    // 改名等普通更新不能把这两个字段冲掉
+    expect(s.updateConversation(c.id, { title: 'b' })).toMatchObject({ archivedAt: archived.archivedAt, unread: true });
+
+    expect(s.setConversationArchived(c.id, false)).not.toHaveProperty('archivedAt');
+    expect(s.setConversationUnread(c.id, false)).toMatchObject({ unread: false, updatedAt: 1000 });
+    expect(() => s.setConversationArchived('nope', true)).toThrow('会话不存在');
+    expect(() => s.setConversationUnread('nope', true)).toThrow('会话不存在');
+  });
+
+  it('undo delete restores archive and unread state', () => {
+    const c = s.createConversation({ title: 'a' });
+    s.setConversationArchived(c.id, true);
+    const full = s.setConversationUnread(c.id, true);
+    s.deleteConversation(c.id);
+    s.restoreConversation(full, []);
+    expect(s.getConversation(c.id)).toEqual(full);
+  });
+
+  it('migration treats existing conversations as read and not archived', () => {
+    const c = s.createConversation({ title: 'old' });
+    s.db.exec('ALTER TABLE conversations DROP COLUMN archived_at; ALTER TABLE conversations DROP COLUMN unread;');
+    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 1}`);
+    migrate(s.db);
+    expect(s.getConversation(c.id)).toEqual(c);
   });
 
   it('stores per-conversation compaction overrides and clears them', () => {

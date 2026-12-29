@@ -111,6 +111,23 @@ export interface GitStatus {
   files: Array<{ path: string; index: string; worktree: string }>;
 }
 
+export interface ChangeSummaryFile {
+  /** 绝对路径 */
+  path: string;
+  /** 相对项目根，/ 分隔；不在项目内时等于 path */
+  relPath: string;
+  added: number;
+  removed: number;
+  status: 'added' | 'modified' | 'deleted';
+}
+
+/** 二进制或过大的文件也列在 files 里，但行数记 0 */
+export interface ChangeSummary {
+  files: ChangeSummaryFile[];
+  added: number;
+  removed: number;
+}
+
 export interface CheckpointInfo extends CheckpointRecord {
   /** 相对项目根的文件列表 */
   relFiles: string[];
@@ -225,6 +242,10 @@ export interface HuayeApi {
     create(input?: Partial<ConversationRecord>): Promise<ConversationRecord>;
     /** compaction 传 null 表示恢复跟随全局 */
     update(id: string, patch: ConversationPatch): Promise<ConversationRecord>;
+    /** 归档 / 取消归档；不改 updatedAt */
+    setArchived(id: string, archived: boolean): Promise<ConversationRecord>;
+    /** 标为未读 / 已读；不改 updatedAt */
+    setUnread(id: string, unread: boolean): Promise<ConversationRecord>;
     /** 返回撤销令牌 */
     delete(id: string): Promise<string>;
     undoDelete(token: string): Promise<ConversationRecord | null>;
@@ -307,6 +328,8 @@ export interface HuayeApi {
     /** 回滚到该检查点之前的状态（撤销此检查点及其后的所有改动） */
     revert(checkpointId: string): Promise<{ restored: number }>;
     diff(checkpointId: string, path: string): Promise<{ before: string; after: string }>;
+    /** 本会话的改动合计：每个文件拿「第一次被改之前的内容」和「现在磁盘上的内容」比。给 runId 时只算那一轮 */
+    summary(conversationId: string, runId?: string): Promise<ChangeSummary>;
   };
   git: {
     status(projectId: string): Promise<GitStatus>;
@@ -405,14 +428,14 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   system: ['info', 'openExternal', 'showItemInFolder', 'minimize', 'toggleMaximize', 'close', 'setTitleBarTheme', 'notify'],
   settings: ['get', 'update', 'setSecret', 'getKv', 'setKv'],
   providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelCapabilities', 'setModelEngine', 'cliStatus', 'setModelLimits', 'catalog', 'addModels', 'addModel', 'deleteModel'],
-  conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'branches', 'compact', 'goal', 'setGoal', 'contextStart', 'setContextStart'],
+  conversations: ['list', 'get', 'create', 'update', 'setArchived', 'setUnread', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'branches', 'compact', 'goal', 'setGoal', 'contextStart', 'setContextStart'],
   chat: ['send', 'unqueue', 'steer', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
   projects: ['list', 'add', 'update', 'remove'],
   files: ['list', 'read', 'readPdf', 'write', 'create', 'rename', 'delete', 'reveal', 'open', 'search', 'openLink'],
   assets: ['import', 'get', 'list', 'saveAs', 'delete'],
   decks: ['get', 'list', 'save', 'exportPptx'],
   permissions: ['rules', 'addRule', 'deleteRule', 'audit'],
-  checkpoints: ['list', 'revert', 'diff'],
+  checkpoints: ['list', 'revert', 'diff', 'summary'],
   git: ['status', 'diff', 'stage', 'unstage', 'commit', 'branches', 'checkout', 'init'],
   terminal: ['create', 'write', 'resize', 'kill'],
   media: ['options'],

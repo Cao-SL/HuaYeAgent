@@ -59,6 +59,10 @@ export interface ConversationRecord {
   /** 覆盖全局的压缩设置；没有则完全跟随全局 */
   compaction?: CompactionConfig;
   pinned: boolean;
+  /** 归档时间（毫秒）；没有表示未归档。归档只是从侧栏收起，不删除任何内容 */
+  archivedAt?: number;
+  /** 有回复在用户没看着的时候完成，还没被打开过 */
+  unread: boolean;
   createdAt: number;
   updatedAt: number;
 }

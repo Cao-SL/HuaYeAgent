@@ -88,7 +88,7 @@ function buildAppMenu(sendEvent: typeof send): void {
         label: mt('menu.file'),
         submenu: [
           { label: mt('menu.newChat'), accelerator: 'Cmd+N', click: cmd('new') },
-          { label: mt('menu.openFolder'), accelerator: 'Cmd+O', click: cmd('open-folder') },
+          { label: mt('menu.openFolder'), accelerator: 'Cmd+Shift+O', click: cmd('open-folder') },
           { type: 'separator' },
           { role: 'close' },
         ],
@@ -319,6 +319,7 @@ async function bootstrap(): Promise<void> {
       shell: shellInfo.kind,
     }),
     onProjectsChanged: syncWatchers,
+    conversationUpdated: (c) => send('conversation:updated', c),
     onLanguageChanged: () => buildAppMenu(send),
   });
 
