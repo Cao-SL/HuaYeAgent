@@ -180,6 +180,40 @@ const MIGRATIONS: string[] = [
   ALTER TABLE conversations ADD COLUMN archived_at INTEGER;
   ALTER TABLE conversations ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;
   `,
+  // 独立副本（git worktree）登记为带 parent_id 的项目：文件、终端、Git、权限都按项目工作，不用另一套路径逻辑。
+  // extra_dirs 是会话额外可以读写的文件夹（JSON 数组，绝对路径）
+  `
+  ALTER TABLE projects ADD COLUMN parent_id TEXT;
+  ALTER TABLE projects ADD COLUMN branch TEXT;
+  ALTER TABLE conversations ADD COLUMN extra_dirs TEXT;
+  `,
+  // 本地定时任务与运行历史。schedule 为 TaskSchedule JSON；跳过的运行也记一条（status = skipped，reason 说明原因）
+  `
+  CREATE TABLE scheduled_tasks (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    project_id TEXT,
+    provider_id TEXT,
+    model TEXT,
+    mode TEXT NOT NULL DEFAULT 'auto',
+    schedule TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_run_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE scheduled_runs (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+    conversation_id TEXT,
+    status TEXT NOT NULL,
+    reason TEXT,
+    scheduled_for INTEGER,
+    started_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_sched_runs_task ON scheduled_runs(task_id, started_at DESC);
+  `,
 ];
 
 export type Db = DatabaseSync;

@@ -5,6 +5,7 @@ export {
   detectDocker,
   DEFAULT_DOCKER_IMAGE,
   CONTAINER_WORKSPACE,
+  containerExtraPath,
   type DockerExecutorOptions,
   type DetectDockerOptions,
 } from './docker-executor';

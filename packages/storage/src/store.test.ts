@@ -186,8 +186,9 @@ describe('Store', () => {
 
     // 回退到 M6-13 那条之前再迁移；之后加的列先删掉，重放时才不会重复添加（之后的索引迁移带 IF NOT EXISTS，可重放）
     s.db.exec('ALTER TABLE models DROP COLUMN limit_overrides; ALTER TABLE models DROP COLUMN limits_source; ALTER TABLE models DROP COLUMN engine;');
+    s.db.exec('DROP TABLE scheduled_runs; DROP TABLE scheduled_tasks; ALTER TABLE conversations DROP COLUMN extra_dirs; ALTER TABLE projects DROP COLUMN branch; ALTER TABLE projects DROP COLUMN parent_id;');
     s.db.exec('ALTER TABLE conversations DROP COLUMN archived_at; ALTER TABLE conversations DROP COLUMN unread;');
-    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 5}`);
+    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 7}`);
     migrate(s.db);
 
     expect(s.listModels(p.id).map((m) => m.id).sort()).toEqual(
@@ -239,6 +240,25 @@ describe('Store', () => {
     expect(s.addProject({ name: 'p2', path: 'D:/p' }).id).toBe(prj.id);
   });
 
+  it('worktree projects inherit run settings, point to their parent and go away with it', () => {
+    const parent = s.addProject({ name: 'p', path: 'D:/p', mode: 'plan' });
+    expect(parent).not.toHaveProperty('parentId');
+    s.updateProject(parent.id, { sandbox: 'docker', network: false, providerId: 'prv', model: 'm' });
+    const input = { name: 'fix', path: 'D:/p/.huaye/worktrees/fix', branch: 'huaye/fix' };
+    const wt = s.addWorktreeProject(parent.id, input);
+    expect(wt).toMatchObject({ ...input, parentId: parent.id, mode: 'plan', sandbox: 'docker', network: false, providerId: 'prv', model: 'm' });
+    expect(s.updateProject(wt.id, { name: 'renamed' })).toMatchObject({ parentId: parent.id, branch: 'huaye/fix' });
+    // 同一路径的旧记录被重新登记，不会报唯一约束错误
+    expect(s.addWorktreeProject(parent.id, { ...input, branch: 'huaye/fix-2' })).toMatchObject({ id: wt.id, name: 'fix', branch: 'huaye/fix-2' });
+    expect(() => s.addWorktreeProject('gone', input)).toThrow();
+
+    const other = s.addProject({ name: 'other', path: 'D:/other' });
+    const conv = s.createConversation({ projectId: wt.id });
+    s.removeProject(parent.id);
+    expect(s.listProjects().map((p) => p.id)).toEqual([other.id]);
+    expect(s.getConversation(conv.id)?.projectId).toBeUndefined();
+  });
+
   it('archive and unread change neither updatedAt nor other fields', () => {
     const c = s.createConversation({ title: 'a', pinned: true });
     expect(c.unread).toBe(false);
@@ -273,8 +293,9 @@ describe('Store', () => {
 
   it('migration treats existing conversations as read and not archived', () => {
     const c = s.createConversation({ title: 'old' });
+    s.db.exec('DROP TABLE scheduled_runs; DROP TABLE scheduled_tasks; ALTER TABLE conversations DROP COLUMN extra_dirs; ALTER TABLE projects DROP COLUMN branch; ALTER TABLE projects DROP COLUMN parent_id;');
     s.db.exec('ALTER TABLE conversations DROP COLUMN archived_at; ALTER TABLE conversations DROP COLUMN unread;');
-    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 1}`);
+    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 3}`);
     migrate(s.db);
     expect(s.getConversation(c.id)).toEqual(c);
   });
@@ -400,5 +421,82 @@ describe('Store', () => {
     expect(s.getSecret('tavily')).toBe('tv-secret');
     s.setSecret('tavily', null);
     expect(s.getSecret('tavily')).toBeUndefined();
+  });
+
+  it('scheduled tasks: create, overwrite, last run, delete cascades runs', () => {
+    const task = s.upsertScheduledTask({
+      name: '日报',
+      prompt: '整理昨天的提交',
+      projectId: 'prj_1',
+      providerId: 'p',
+      model: 'm',
+      mode: 'auto',
+      schedule: { kind: 'daily', hour: 9, minute: 0 },
+      enabled: true,
+    });
+    expect(task).toMatchObject({ name: '日报', projectId: 'prj_1', enabled: true, schedule: { kind: 'daily', hour: 9, minute: 0 } });
+    expect(task.lastRunAt).toBeUndefined();
+
+    s.setScheduledTaskLastRun(task.id, 123);
+    // 整体覆盖：没给的可选字段清空，上次运行时间和创建时间不受影响
+    const edited = s.upsertScheduledTask({ id: task.id, name: '周报', prompt: 'x', mode: 'plan', schedule: { kind: 'cron', expr: '0 9 * * 1' }, enabled: false });
+    expect(edited).toMatchObject({ id: task.id, name: '周报', mode: 'plan', enabled: false, lastRunAt: 123, createdAt: task.createdAt });
+    expect(edited.projectId).toBeUndefined();
+    expect(edited.model).toBeUndefined();
+    expect(s.listScheduledTasks()).toEqual([edited]);
+
+    s.addScheduledRun({ taskId: task.id, status: 'started', conversationId: 'c1', scheduledFor: 5, startedAt: 10 });
+    s.addScheduledRun({ taskId: task.id, status: 'skipped', reason: 'previous-running', startedAt: 20 });
+    // 同一毫秒写入的两条也要新的在前
+    s.addScheduledRun({ taskId: task.id, status: 'failed', reason: 'boom', startedAt: 20 });
+    const runs = s.listScheduledRuns(task.id);
+    expect(runs.map((r) => r.status)).toEqual(['failed', 'skipped', 'started']);
+    expect(runs[2]).toMatchObject({ conversationId: 'c1', scheduledFor: 5 });
+    expect(runs[1]!.scheduledFor).toBeUndefined();
+    expect(s.listScheduledRuns(task.id, 1)).toHaveLength(1);
+
+    s.deleteScheduledTask(task.id);
+    expect(s.getScheduledTask(task.id)).toBeUndefined();
+    expect(s.db.prepare('SELECT COUNT(*) AS n FROM scheduled_runs').get()).toMatchObject({ n: 0 });
+  });
+
+  it('conversation extra dirs: create, replace, clear, damaged value, survives update and undo delete', () => {
+    expect(s.createConversation({ title: 'a' })).not.toHaveProperty('extraDirs');
+
+    const c = s.createConversation({ title: 'b', extraDirs: ['D:/lib'] });
+    expect(c.extraDirs).toEqual(['D:/lib']);
+    const changed = s.setConversationExtraDirs(c.id, ['D:/lib', 'D:/docs']);
+    expect(changed.extraDirs).toEqual(['D:/lib', 'D:/docs']);
+    expect(changed.updatedAt).toBe(c.updatedAt);
+    expect(s.updateConversation(c.id, { title: 'c' }).extraDirs).toEqual(['D:/lib', 'D:/docs']);
+
+    s.deleteConversation(c.id);
+    s.restoreConversation(changed, []);
+    expect(s.getConversation(c.id)?.extraDirs).toEqual(['D:/lib', 'D:/docs']);
+    expect(s.setConversationExtraDirs(c.id, [])).not.toHaveProperty('extraDirs');
+
+    for (const bad of ['{oops', '"D:/x"', '[1]', '[""]']) {
+      s.db.prepare('UPDATE conversations SET extra_dirs = ? WHERE id = ?').run(bad, c.id);
+      expect(s.getConversation(c.id)).not.toHaveProperty('extraDirs');
+    }
+    expect(() => s.setConversationExtraDirs('nope', [])).toThrow();
+  });
+
+  it('scheduled runs: last started by write order, last handled schedule up to a time', () => {
+    const task = s.upsertScheduledTask({ name: 'a', prompt: 'b', mode: 'ask', schedule: { kind: 'manual' }, enabled: true });
+    expect(s.lastStartedRun(task.id)).toBeUndefined();
+    expect(s.lastHandledSchedule(task.id, 1000)).toBeUndefined();
+    s.addScheduledRun({ taskId: task.id, status: 'started', conversationId: 'future', scheduledFor: 900, startedAt: 900 });
+    s.addScheduledRun({ taskId: task.id, status: 'started', conversationId: 'now', scheduledFor: 100, startedAt: 100 });
+    s.addScheduledRun({ taskId: task.id, status: 'skipped', scheduledFor: 200, startedAt: 200 });
+    expect(s.lastStartedRun(task.id)?.conversationId).toBe('now');
+    expect(s.lastHandledSchedule(task.id, 500)).toBe(200);
+    expect(s.lastHandledSchedule(task.id, 900)).toBe(900);
+  });
+
+  it('scheduled task with a damaged schedule degrades to manual', () => {
+    const task = s.upsertScheduledTask({ name: 'a', prompt: 'b', mode: 'ask', schedule: { kind: 'hourly', minute: 1 }, enabled: true });
+    s.db.prepare(`UPDATE scheduled_tasks SET schedule = '{"kind":"hourly","minute":99}' WHERE id = ?`).run(task.id);
+    expect(s.getScheduledTask(task.id)!.schedule).toEqual({ kind: 'manual' });
   });
 });

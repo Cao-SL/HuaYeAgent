@@ -126,6 +126,25 @@ describe('DockerExecutor（注入 spawn）', () => {
     delete process.env.HUAYE_TEST_SECRET_TOKEN;
   });
 
+  it('额外文件夹各自挂载，也可以作为 cwd', async () => {
+    const extra = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), 'huaye-extra-')));
+    await fsp.mkdir(path.join(extra, 'a'));
+    await fsp.mkdir(path.join(extra, 'b', 'sub'), { recursive: true });
+    try {
+      const ex = createExecutor('docker', { workspaceRoot: ws, extraRoots: [path.join(extra, 'a'), path.join(extra, 'b')] }) as DockerExecutor;
+      const args = await ex.buildRunArgs('ls', opts(), 'n');
+      expect(args.filter((_, i) => args[i - 1] === '-v')).toEqual([
+        `${ws}:/workspace`,
+        `${path.join(extra, 'a')}:/extra/1`,
+        `${path.join(extra, 'b')}:/extra/2`,
+      ]);
+      expect(await ex.containerCwd(path.join(extra, 'b', 'sub'))).toBe('/extra/2/sub');
+      await expect(ex.containerCwd(extra)).rejects.toThrow(PathViolationError);
+    } finally {
+      await fsp.rm(extra, { recursive: true, force: true });
+    }
+  });
+
   it('cwd 在工作区外时拒绝', async () => {
     const { spawn, calls } = fakeSpawn(() => ({}));
     const ex = new DockerExecutor({ workspaceRoot: path.join(ws, 'pkg'), spawn });

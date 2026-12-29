@@ -1,5 +1,11 @@
 import { externalName, type HarnessProfile } from './profile';
 
+export interface ExtraDirInfo {
+  path: string;
+  /** 命令里看到的路径与宿主机不同时（Docker 挂载）才给 */
+  commandPath?: string;
+}
+
 /**
  * 静态 system prompt（ADR 0002 §4）。
  *
@@ -12,6 +18,8 @@ export interface SystemPromptInput {
   /** 有项目时的根目录 */
   projectRoot?: string | null;
   projectName?: string;
+  /** 主文件夹之外，用户加到会话里的文件夹 */
+  extraDirs?: readonly ExtraDirInfo[];
   /** 项目说明（AGENTS.md / CLAUDE.md 内容） */
   projectMemory?: string;
   shell?: { kind: string; path: string } | null;
@@ -21,6 +29,17 @@ export interface SystemPromptInput {
   /** 会话级自定义系统提示词 / 角色预设 */
   custom?: string;
   profile?: HarnessProfile;
+}
+
+/** 说明额外的文件夹；没有时为空串。两种引擎共用，保证模型得到的说法一致 */
+export function extraDirsSection(dirs: readonly ExtraDirInfo[] | undefined): string {
+  if (!dirs?.length) return '';
+  const list = dirs.map((d) => `- ${d.path}${d.commandPath ? `（在命令里的路径是 ${d.commandPath}）` : ''}`).join('\n');
+  const cdTarget = dirs.some((d) => d.commandPath) ? '它在命令里的路径' : '它的绝对路径';
+  return `## 额外的文件夹
+除了项目根目录，用户还把下面的文件夹加到了本会话，读写文件和执行命令的权限与项目相同：
+${list}
+其中的文件一律用绝对路径访问；搜索和列目录默认只看项目根目录，要查这些文件夹时把 path 设为它的绝对路径。要在其中执行命令，在命令开头先 cd 到${cdTarget}。`;
 }
 
 export function buildSystemPrompt(i: SystemPromptInput): string {
@@ -61,6 +80,8 @@ export function buildSystemPrompt(i: SystemPromptInput): string {
 - 同一个办法试了两三次仍然不行，先停下来重新分析原因、换一种思路；需要用户提供信息或做决定时，说明情况并提问。不要反复微调后重试。
 - 目标达成、验证通过就结束并汇报结果，不要为了「更完美」继续打磨。`);
     if (i.profile) parts.push(...i.profile.systemPromptSections);
+    const extraDirs = extraDirsSection(i.extraDirs);
+    if (extraDirs) parts.push(extraDirs);
   } else {
     parts.push(`## 环境
 当前没有打开项目，你处于通用对话模式。如需读写文件或执行命令，可建议用户在左侧"项目"中打开一个文件夹。`);

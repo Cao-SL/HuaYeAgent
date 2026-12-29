@@ -46,6 +46,10 @@ export interface ProjectRecord {
   model?: string;
   createdAt: number;
   lastOpenedAt: number;
+  /** 独立副本所属的项目；有值表示这条记录是一个 git worktree */
+  parentId?: string;
+  /** 独立副本所在的分支 */
+  branch?: string;
 }
 
 export interface ConversationRecord {
@@ -56,6 +60,8 @@ export interface ConversationRecord {
   model?: string;
   mode: PermissionMode;
   systemPrompt?: string;
+  /** 主文件夹之外，这个会话还可以读写的文件夹（绝对路径） */
+  extraDirs?: string[];
   /** 覆盖全局的压缩设置；没有则完全跟随全局 */
   compaction?: CompactionConfig;
   pinned: boolean;
@@ -157,6 +163,10 @@ export interface AppSettings {
   compactMaxTokens?: number;
   /** 单轮最多请求模型几次（每批工具调用算一次），不填用 MAX_STEPS_DEFAULT */
   maxSteps?: number;
+  /** 独立副本（git worktree）的分支名前缀，可以为空 */
+  worktreeBranchPrefix: string;
+  /** 每轮结束后在空输入框里给出建议的下一步；会额外发起一次很小的请求 */
+  inputSuggestions: boolean;
 }
 
 /** 单轮最大步数：默认值与设置里可选的档位。编程任务一次只调一个工具很常见，50 步不够用 */
@@ -175,6 +185,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   searchProvider: 'none',
   notifications: true,
   compactRatio: COMPACT_RATIO_DEFAULT,
+  worktreeBranchPrefix: 'huaye/',
+  inputSuggestions: true,
 };
 
 /**

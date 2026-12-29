@@ -156,6 +156,59 @@ describe('工作区内外', () => {
   });
 });
 
+describe('额外的文件夹（extraWritableRoots）', () => {
+  // 与项目同级，比项目浅一层：相对路径按错目录解析时结论会不同
+  const LIB = '/srv/lib';
+  const extra = (mode: PermissionMode, more: Partial<PermissionContext> = {}) => ctx(mode, { extraWritableRoots: [LIB, '/home/alice/docs'], ...more });
+  const verdict = (cmd: string, mode: PermissionMode = 'auto') => checker.check(sh(cmd), extra(mode)).verdict;
+
+  it('读写与主文件夹同等对待，外面仍按原规则', () => {
+    const read = (p: string): ActionDescriptor => ({ tool: 'read_file', kind: 'read', summary: '', paths: [p] });
+    const write = (p: string): ActionDescriptor => ({ tool: 'write_file', kind: 'write', summary: '', paths: [p] });
+    expect(checker.check(read(`${LIB}/a`), extra('ask')).verdict).toBe('allow');
+    expect(checker.check(write(`${LIB}/a`), extra('auto')).verdict).toBe('allow');
+    expect(checker.check(write(`${LIB}/a`), extra('ask')).verdict).toBe('ask');
+    expect(checker.check(write(`${LIB}/a`), extra('plan')).verdict).toBe('deny');
+    expect(checker.check(write(`${LIB}-other/a`), extra('auto')).verdict).toBe('ask');
+  });
+
+  it('敏感目录即使在额外文件夹里也拒绝', () => {
+    const a: ActionDescriptor = { tool: 'read_file', kind: 'read', summary: '', paths: ['/home/alice/.ssh/id_rsa'] };
+    expect(checker.check(a, ctx('full', { extraWritableRoots: ['/home/alice/.ssh'] })).verdict).toBe('deny');
+  });
+
+  it.each([
+    [`cd ${LIB} && npm test`, 'allow'],
+    [`cd "${LIB}/pkg" && git status`, 'allow'],
+    ['cd ../docs && ls', 'allow'],
+    [`cd ${LIB} && echo x > out.txt`, 'allow'],
+    [`cd ${LIB} && npm install`, 'ask'],
+    [`cd ${LIB}/.. && npm test`, 'ask'],
+    ['cd /tmp && npm test', 'ask'],
+    ['cd src && npm test', 'ask'],
+    ['cd $DIR && npm test', 'ask'],
+    ['cd - && ls', 'ask'],
+  ] as const)('auto：%s → %s', (cmd, expected) => {
+    expect(verdict(cmd)).toBe(expected);
+  });
+
+  it('cd 之后的相对重定向按新目录判断，不会借原目录蒙混过去', () => {
+    // 按项目根解析是 /home/alice/docs/x（在额外文件夹里），实际写到 /srv/docs/x
+    expect(verdict('echo x > ../docs/x')).toBe('allow');
+    expect(verdict(`cd ${LIB} && echo x > ../docs/x`)).toBe('ask');
+  });
+
+  it('其他模式：只读模式能看不能改，请求模式照常询问', () => {
+    expect(verdict(`cd ${LIB} && ls`, 'plan')).toBe('allow');
+    expect(verdict(`cd ${LIB} && npm test`, 'plan')).toBe('deny');
+    expect(verdict(`cd ${LIB} && ls`, 'ask')).toBe('ask');
+  });
+
+  it('没有额外文件夹时 cd 的判定不变', () => {
+    expect(checker.check(sh(`cd ${LIB} && npm test`), ctx('auto')).verdict).toBe('ask');
+  });
+});
+
 describe('没有项目根（纯对话）', () => {
   const noRoot = (mode: PermissionMode) => ctx(mode, { projectRoot: null });
   it('auto：写入与只读命令都询问', () => {

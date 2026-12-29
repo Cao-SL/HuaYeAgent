@@ -27,6 +27,10 @@ import {
   type ProjectRecord,
   type ProviderConfig,
   type ProviderRecord,
+  type ScheduledRun,
+  type ScheduledRunStatus,
+  type ScheduledTask,
+  taskScheduleSchema,
   type UsageQuery,
   type UsageReport,
   type UsageRequestRecord,
@@ -80,6 +84,14 @@ const compactionColumn = (c: CompactionConfig | undefined): string | null =>
 const compactionField = (v: unknown): { compaction?: CompactionConfig } => {
   const r = compactionConfigSchema.safeParse(json<unknown>(v, undefined));
   return r.success && (r.data.ratio !== undefined || r.data.maxTokens !== undefined) ? { compaction: r.data } : {};
+};
+
+const extraDirsColumn = (dirs: string[] | undefined): string | null => (dirs?.length ? JSON.stringify(dirs) : null);
+
+/** 被手改坏时按没有处理：这个字段会放宽读写范围，宁可少给 */
+const extraDirsField = (v: unknown): { extraDirs?: string[] } => {
+  const dirs = json<unknown>(v, undefined);
+  return Array.isArray(dirs) && dirs.length > 0 && dirs.every((d): d is string => typeof d === 'string' && d !== '') ? { extraDirs: dirs } : {};
 };
 
 /** [结果列名, meta.usage 下的字段] */
@@ -502,6 +514,8 @@ export class Store {
       model: str(r.model),
       createdAt: num(r.created_at),
       lastOpenedAt: num(r.last_opened_at),
+      ...(r.parent_id == null ? {} : { parentId: String(r.parent_id) }),
+      ...(r.branch == null ? {} : { branch: String(r.branch) }),
     };
   }
 
@@ -532,6 +546,26 @@ export class Store {
     return this.getProject(id)!;
   }
 
+  /** 登记一个独立副本（git worktree）。运行设置跟随父项目：对用户来说它还是同一个项目 */
+  addWorktreeProject(parentId: string, input: { name: string; path: string; branch: string }): ProjectRecord {
+    const parent = this.getProject(parentId);
+    if (!parent) throw new Error(`项目不存在：${parentId}`);
+    return transaction(this.db, () => {
+      // 同一路径可能留有旧记录（目录在应用外被删掉过），addProject 会返回它，所以统一再更新一遍
+      const { id } = this.addProject({ name: input.name, path: input.path });
+      this.updateProject(id, {
+        name: input.name,
+        mode: parent.mode,
+        sandbox: parent.sandbox,
+        network: parent.network,
+        providerId: parent.providerId,
+        model: parent.model,
+      });
+      this.db.prepare('UPDATE projects SET parent_id = ?, branch = ? WHERE id = ?').run(parentId, input.branch, id);
+      return this.getProject(id)!;
+    });
+  }
+
   updateProject(id: string, patch: Partial<Omit<ProjectRecord, 'id' | 'createdAt'>>): ProjectRecord {
     const cur = this.getProject(id);
     if (!cur) throw new Error(`项目不存在：${id}`);
@@ -548,8 +582,9 @@ export class Store {
     this.db.prepare('UPDATE projects SET last_opened_at = ? WHERE id = ?').run(Date.now(), id);
   }
 
+  /** 独立副本的记录跟着父项目一起删：没有父项目，界面上就没有地方放它们 */
   removeProject(id: string): void {
-    this.db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+    this.db.prepare('DELETE FROM projects WHERE id = ? OR parent_id = ?').run(id, id);
   }
 
   // ───────────── conversations & messages ─────────────
@@ -563,6 +598,7 @@ export class Store {
       model: str(r.model),
       mode: r.mode as ConversationRecord['mode'],
       systemPrompt: str(r.system_prompt),
+      ...extraDirsField(r.extra_dirs),
       ...compactionField(r.compaction),
       pinned: num(r.pinned) === 1,
       ...(r.archived_at == null ? {} : { archivedAt: num(r.archived_at) }),
@@ -605,8 +641,8 @@ export class Store {
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO conversations(id, title, project_id, provider_id, model, mode, system_prompt, compaction, pinned, archived_at, unread, created_at, updated_at)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO conversations(id, title, project_id, provider_id, model, mode, system_prompt, compaction, pinned, archived_at, unread, extra_dirs, created_at, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -620,6 +656,7 @@ export class Store {
         input.pinned ? 1 : 0,
         input.archivedAt ?? null,
         input.unread ? 1 : 0,
+        extraDirsColumn(input.extraDirs),
         now,
         now,
       );
@@ -665,7 +702,12 @@ export class Store {
     return this.setConversationColumn(id, 'unread', unread ? 1 : 0);
   }
 
-  private setConversationColumn(id: string, column: 'archived_at' | 'unread', value: number | null): ConversationRecord {
+  /** 会话额外可以读写的文件夹，整体替换。路径是否合法由调用方检查；不动 updated_at：改设置不是新活动 */
+  setConversationExtraDirs(id: string, dirs: string[]): ConversationRecord {
+    return this.setConversationColumn(id, 'extra_dirs', extraDirsColumn(dirs));
+  }
+
+  private setConversationColumn(id: string, column: 'archived_at' | 'unread' | 'extra_dirs', value: number | string | null): ConversationRecord {
     this.db.prepare(`UPDATE conversations SET ${column} = ? WHERE id = ?`).run(value, id);
     const conv = this.getConversation(id);
     if (!conv) throw new Error(`会话不存在：${id}`);
@@ -681,8 +723,8 @@ export class Store {
     transaction(this.db, () => {
       this.db
         .prepare(
-          `INSERT INTO conversations(id, title, project_id, provider_id, model, mode, system_prompt, compaction, pinned, archived_at, unread, created_at, updated_at)
-           VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO conversations(id, title, project_id, provider_id, model, mode, system_prompt, compaction, pinned, archived_at, unread, extra_dirs, created_at, updated_at)
+           VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           conv.id,
@@ -696,6 +738,7 @@ export class Store {
           conv.pinned ? 1 : 0,
           conv.archivedAt ?? null,
           conv.unread ? 1 : 0,
+          extraDirsColumn(conv.extraDirs),
           conv.createdAt,
           conv.updatedAt,
         );
@@ -1083,5 +1126,125 @@ export class Store {
 
   deleteMcpServer(id: string): void {
     this.db.prepare('DELETE FROM mcp_servers WHERE id = ?').run(id);
+  }
+
+  // ───────────── scheduled tasks（M6-35） ─────────────
+
+  private toScheduledTask(r: Row): ScheduledTask {
+    // 频率被改坏时当作「仅手动」：宁可不自动跑，也不要让整个列表读不出来
+    const schedule = taskScheduleSchema.safeParse(json<unknown>(r.schedule, undefined));
+    return {
+      id: String(r.id),
+      name: String(r.name),
+      prompt: String(r.prompt),
+      projectId: str(r.project_id),
+      providerId: str(r.provider_id),
+      model: str(r.model),
+      mode: r.mode as ScheduledTask['mode'],
+      schedule: schedule.success ? schedule.data : { kind: 'manual' },
+      enabled: num(r.enabled) === 1,
+      ...(r.last_run_at == null ? {} : { lastRunAt: num(r.last_run_at) }),
+      createdAt: num(r.created_at),
+      updatedAt: num(r.updated_at),
+    };
+  }
+
+  listScheduledTasks(): ScheduledTask[] {
+    return (this.db.prepare('SELECT * FROM scheduled_tasks ORDER BY created_at, rowid').all() as Row[]).map((r) =>
+      this.toScheduledTask(r),
+    );
+  }
+
+  getScheduledTask(id: string): ScheduledTask | undefined {
+    const r = this.db.prepare('SELECT * FROM scheduled_tasks WHERE id = ?').get(id) as Row | undefined;
+    return r ? this.toScheduledTask(r) : undefined;
+  }
+
+  /** 新建或整体覆盖；没给的可选字段会被清空。lastRunAt 只由 setScheduledTaskLastRun 改 */
+  upsertScheduledTask(input: Omit<ScheduledTask, 'id' | 'lastRunAt' | 'createdAt' | 'updatedAt'> & { id?: string }): ScheduledTask {
+    const id = input.id ?? newId('sch');
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO scheduled_tasks(id, name, prompt, project_id, provider_id, model, mode, schedule, enabled, created_at, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, prompt=excluded.prompt, project_id=excluded.project_id,
+           provider_id=excluded.provider_id, model=excluded.model, mode=excluded.mode, schedule=excluded.schedule,
+           enabled=excluded.enabled, updated_at=excluded.updated_at`,
+      )
+      .run(
+        id,
+        input.name,
+        input.prompt,
+        input.projectId ?? null,
+        input.providerId ?? null,
+        input.model ?? null,
+        input.mode,
+        JSON.stringify(input.schedule),
+        input.enabled ? 1 : 0,
+        now,
+        now,
+      );
+    return this.getScheduledTask(id)!;
+  }
+
+  /** 运行历史随外键一起删除；产生的会话保留 */
+  deleteScheduledTask(id: string): void {
+    this.db.prepare('DELETE FROM scheduled_tasks WHERE id = ?').run(id);
+  }
+
+  /** 不动 updated_at：运行不算修改任务 */
+  setScheduledTaskLastRun(id: string, ts: number): void {
+    this.db.prepare('UPDATE scheduled_tasks SET last_run_at = ? WHERE id = ?').run(ts, id);
+  }
+
+  addScheduledRun(run: Omit<ScheduledRun, 'id'>): ScheduledRun {
+    const id = newId('srun');
+    this.db
+      .prepare(
+        'INSERT INTO scheduled_runs(id, task_id, conversation_id, status, reason, scheduled_for, started_at) VALUES(?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(id, run.taskId, run.conversationId ?? null, run.status, run.reason ?? null, run.scheduledFor ?? null, run.startedAt);
+    return { ...run, id };
+  }
+
+  /**
+   * 最近一次真正启动的运行。按写入顺序（rowid）而不是 started_at：
+   * 系统时间被调快过又调回来时，那段时间的记录会一直排在最前面。
+   */
+  lastStartedRun(taskId: string): ScheduledRun | undefined {
+    const r = this.db
+      .prepare("SELECT * FROM scheduled_runs WHERE task_id = ? AND status = 'started' ORDER BY rowid DESC LIMIT 1")
+      .get(taskId) as Row | undefined;
+    return r ? this.toScheduledRun(r) : undefined;
+  }
+
+  /** 已经处理过的计划时间里，不晚于 before 的最近一个 */
+  lastHandledSchedule(taskId: string, before: number): number | undefined {
+    const r = this.db
+      .prepare('SELECT MAX(scheduled_for) AS t FROM scheduled_runs WHERE task_id = ? AND scheduled_for <= ?')
+      .get(taskId, before) as Row | undefined;
+    return r?.t == null ? undefined : num(r.t);
+  }
+
+  /** 新的在前；同一时刻的按写入顺序 */
+  listScheduledRuns(taskId: string, limit = 100): ScheduledRun[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM scheduled_runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?')
+        .all(taskId, limit) as Row[]
+    ).map((r) => this.toScheduledRun(r));
+  }
+
+  private toScheduledRun(r: Row): ScheduledRun {
+    return {
+      id: String(r.id),
+      taskId: String(r.task_id),
+      conversationId: str(r.conversation_id),
+      status: r.status as ScheduledRunStatus,
+      reason: str(r.reason),
+      ...(r.scheduled_for == null ? {} : { scheduledFor: num(r.scheduled_for) }),
+      startedAt: num(r.started_at),
+    };
   }
 }
