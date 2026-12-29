@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
   Kbd,
   cn,
+  toast,
 } from '@huaye/ui';
 import type { ApprovalChoice, ApprovalRequest } from '@huaye/shared';
 import { api } from '../../lib/api';
@@ -18,6 +19,9 @@ import { useT } from '../../i18n';
 import { ApprovalPreview, useApprovalPreview, useRequestCall } from './ApprovalPreview';
 import { LineCount } from './LineCount';
 
+/** 路径多时先列这么多条，其余的点开看 */
+const MAX_PATHS = 5;
+
 function isTyping(el: EventTarget | null): boolean {
   const t = el as HTMLElement | null;
   return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
@@ -26,6 +30,7 @@ function isTyping(el: EventTarget | null): boolean {
 /** 内联审批卡片（DESIGN 4.3）：不弹模态框，Y / A / N 快捷键 */
 export function ApprovalCard({ request, primary }: { request: ApprovalRequest; primary: boolean }): ReactElement {
   const [busy, setBusy] = useState(false);
+  const [allPaths, setAllPaths] = useState(false);
   const [denying, setDenying] = useState(false);
   const [feedback, setFeedback] = useState('');
   const { action } = request;
@@ -45,7 +50,11 @@ export function ApprovalCard({ request, primary }: { request: ApprovalRequest; p
   const respond = (choice: ApprovalChoice, fb?: string) => {
     if (busy) return;
     setBusy(true);
-    void api.chat.respondApproval({ requestId: request.id, choice, feedback: fb });
+    // 没送到主进程时这次调用还在等：要让按钮恢复可点，否则这一轮就卡死了
+    api.chat.respondApproval({ requestId: request.id, choice, feedback: fb }).catch(() => {
+      setBusy(false);
+      toast.error(t('approval.respondFailed'));
+    });
   };
 
   useEffect(() => {
@@ -83,17 +92,27 @@ export function ApprovalCard({ request, primary }: { request: ApprovalRequest; p
           {preview && <ApprovalPreview preview={preview} />}
           {showPaths && (
             <div className="selectable mt-2 space-y-0.5 font-mono text-xs text-secondary">
-              {paths.slice(0, 5).map((p) => (
-                <div key={p} className="truncate">
+              {(allPaths ? paths : paths.slice(0, MAX_PATHS)).map((p) => (
+                <div key={p} className="truncate" title={p}>
                   {p}
                 </div>
               ))}
+              {/* 批准的是全部路径：没列出来的要让人知道有，并且能看到 */}
+              {!allPaths && paths.length > MAX_PATHS && (
+                <button
+                  type="button"
+                  onClick={() => setAllPaths(true)}
+                  className="rounded-sm font-sans text-accent hover:text-accent-hover focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  {t('approval.morePaths', { count: paths.length - MAX_PATHS })}
+                </button>
+              )}
             </div>
           )}
           {action.hosts && action.hosts.length > 0 && (
-            <div className="mt-2 font-mono text-xs text-secondary">{action.hosts.join(', ')}</div>
+            <div className="mt-2 font-mono text-xs break-words text-secondary">{action.hosts.join(', ')}</div>
           )}
-          <div className="mt-1.5 text-xs text-tertiary">{t.text(request.reasonRef, request.reason)}</div>
+          <div className="mt-1.5 text-xs break-words text-tertiary">{t.text(request.reasonRef, request.reason)}</div>
 
           {denying ? (
             <div className="mt-3 flex items-center gap-2">

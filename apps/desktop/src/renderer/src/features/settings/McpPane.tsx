@@ -202,7 +202,7 @@ function ServerCard({
           type="button"
           onClick={onToggle}
           aria-expanded={expanded}
-          className="-mx-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1 py-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-accent"
+          className="-mx-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1 py-2 text-left focus-visible:outline-2 focus-visible:outline-accent"
         >
           <ChevronRight
             className={cn('size-4 shrink-0 text-tertiary transition-transform duration-normal ease-standard', expanded && 'rotate-90')}

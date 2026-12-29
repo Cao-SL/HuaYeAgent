@@ -131,7 +131,7 @@ export function DetailHeader({
       <IconButton label={tr('common.back')} shortcut="Alt+Left" size="sm" icon={<ChevronLeft />} onClick={onBack} />
       <div className="flex min-w-0 flex-1 items-center gap-1 text-sm" title={path}>
         {segs.length > 0 ? <span className="min-w-0 shrink truncate text-tertiary">{segs.join(' / ')} /</span> : null}
-        <span className="shrink-0 truncate font-medium text-primary">{last}</span>
+        <span className="max-w-full shrink-0 truncate font-medium text-primary">{last}</span>
       </div>
       {children}
     </Toolbar>
@@ -226,7 +226,7 @@ export function ScopeToggle({ value, onChange }: { value: Scope; onChange: (v: S
 
 /** 列表行共享样式：Mac 风格圆角高亮块，而不是整行色条 */
 export const rowClass =
-  'group/row flex h-7 w-full min-w-0 cursor-default items-center gap-1.5 rounded-sm pr-1 text-left text-sm text-primary outline-none ' +
+  'group/row flex h-7 w-full min-w-0 cursor-default items-center gap-1.5 rounded-sm pr-1 text-left text-sm text-primary ' +
   'transition-colors duration-fast hover:bg-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ' +
   'data-[selected]:bg-accent-soft data-[selected]:text-primary';
 

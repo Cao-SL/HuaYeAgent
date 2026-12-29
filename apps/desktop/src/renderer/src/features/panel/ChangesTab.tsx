@@ -169,7 +169,7 @@ function CheckpointList({ active }: { active: boolean }): ReactElement {
                   <button
                     type="button"
                     aria-expanded={open}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-left text-sm outline-none focus-visible:outline-2 focus-visible:outline-accent"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-left text-sm focus-visible:outline-2 focus-visible:outline-accent"
                     onClick={() =>
                       setCollapsed((prev) => {
                         const next = new Set(prev);
@@ -222,7 +222,7 @@ function CheckpointList({ active }: { active: boolean }): ReactElement {
                           }}
                         >
                           <FileIcon name={rel} className="text-secondary" />
-                          <span className="shrink-0 truncate">{baseName(rel)}</span>
+                          <span className="max-w-[70%] shrink-0 truncate">{baseName(rel)}</span>
                           <span className="min-w-0 flex-1 truncate text-xs text-tertiary">{dirName(rel)}</span>
                           <CommentCount file={rel} />
                           <Badge tone={created ? 'success' : 'warning'}>{created ? t('changes.created') : t('changes.modified')}</Badge>

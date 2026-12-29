@@ -182,7 +182,9 @@ export const UserMessage = memo(function UserMessage({
               className="flex h-10 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-sm text-secondary"
             >
               <FileText className="size-4 text-accent" strokeWidth={1.75} />
-              <span className="max-w-48 truncate">{name}</span>
+              <span className="max-w-48 truncate" title={name}>
+                {name}
+              </span>
             </div>
           ))}
         </div>
@@ -194,7 +196,7 @@ export const UserMessage = memo(function UserMessage({
       )}
       <div className="flex h-6 items-center gap-0.5">
         {branch && <BranchSwitcher branch={branch} />}
-        <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+        <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
           <CopyButton text={visibleText} />
           {editable && (
             <IconButton
@@ -235,7 +237,7 @@ function Thinking({ id, text, live }: { id: string; text: string; live?: boolean
         />
       </button>
       {open ? (
-        <div className="selectable mt-1 border-l-2 border-border pl-3 text-sm leading-relaxed whitespace-pre-wrap text-secondary">
+        <div className="selectable mt-1 border-l-2 border-border pl-3 text-sm leading-relaxed break-words whitespace-pre-wrap text-secondary">
           {text}
         </div>
       ) : (

@@ -82,7 +82,7 @@ function McpItems({ data }: { data: McpData }): ReactElement {
           return (
             <DropdownMenuItem
               key={s.id}
-              title={status?.error}
+              title={status?.error ?? s.name}
               icon={<span className={cn('size-2 shrink-0 rounded-full', state.dot)} />}
               onSelect={openMcpSettings}
             >

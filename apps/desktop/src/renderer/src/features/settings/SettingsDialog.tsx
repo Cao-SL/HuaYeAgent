@@ -83,7 +83,7 @@ export function SettingsDialog(): ReactElement {
                   aria-current={active ? 'page' : undefined}
                   onClick={() => useApp.getState().openSettings(item.id)}
                   className={cn(
-                    'flex h-8 items-center gap-2.5 rounded-md px-2 text-left text-sm outline-none',
+                    'flex h-8 items-center gap-2.5 rounded-md px-2 text-left text-sm',
                     'transition-colors duration-fast ease-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
                     // 与主侧栏一致的浅色高亮块：整块强调色在设置这种高频切换的列表里过于抢眼
                     active ? 'bg-muted font-medium text-primary' : 'text-secondary hover:bg-subtle hover:text-primary',

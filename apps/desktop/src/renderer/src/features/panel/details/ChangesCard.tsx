@@ -23,6 +23,7 @@ const openChanges = (): void => useApp.getState().openPanel('changes', { changes
 export function ChangesCard({ conversationId, visible }: { conversationId: string; visible: boolean }): ReactElement {
   const t = useT();
   const summary = useChanges((s) => s.summaries[conversationId]);
+  const loaded = useChanges((s) => s.loaded[conversationId]);
   useEffect(() => {
     if (visible) useChanges.getState().refresh(conversationId);
   }, [conversationId, visible]);
@@ -31,7 +32,16 @@ export function ChangesCard({ conversationId, visible }: { conversationId: strin
   const rest = files.length - MAX_FILES;
   return (
     <DetailCard id="changes" title={t('pane.changes')} aside={summary ? <LineCount lines={summary} /> : null}>
-      {files.length === 0 ? (
+      {files.length === 0 && loaded === undefined ? (
+        <CardNote>{t('common.loading')}</CardNote>
+      ) : files.length === 0 && loaded === false ? (
+        <CardNote>
+          {t('changes.loadFailed')}
+          <Button variant="ghost" size="sm" className="ml-1" onClick={() => useChanges.getState().refresh(conversationId)}>
+            {t('common.retry')}
+          </Button>
+        </CardNote>
+      ) : files.length === 0 ? (
         <CardNote>{t('changes.noneInChat')}</CardNote>
       ) : (
         <ul className="-mx-1.5 flex flex-col">

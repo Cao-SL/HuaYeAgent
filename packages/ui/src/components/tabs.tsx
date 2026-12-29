@@ -45,7 +45,7 @@ export const TabsTrigger = forwardRef<HTMLButtonElement, ComponentPropsWithoutRe
             ? segmentedItemClass
             : cn(
                 'relative -mb-px inline-flex h-full items-center justify-center gap-1.5 border-b-2 border-transparent px-0.5',
-                'font-medium whitespace-nowrap text-secondary outline-none select-none transition-colors hover:text-primary',
+                'font-medium whitespace-nowrap text-secondary select-none transition-colors hover:text-primary',
                 'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
                 'disabled:pointer-events-none disabled:opacity-40',
                 'data-[state=active]:border-accent data-[state=active]:text-primary',
@@ -64,7 +64,7 @@ export const TabsContent = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<t
     return (
       <TabsPrimitive.Content
         ref={ref}
-        className={cn('outline-none focus-visible:outline-2 focus-visible:outline-accent', className)}
+        className={cn('focus-visible:outline-2 focus-visible:outline-accent', className)}
         {...props}
       />
     );

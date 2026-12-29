@@ -79,7 +79,7 @@ export const GroupedRow = forwardRef<HTMLDivElement, GroupedRowProps>(function G
         'before:absolute before:top-0 before:right-0 before:left-3.5 before:h-px before:bg-border first:before:hidden',
         icon && 'before:left-12',
         interactive &&
-          'cursor-default outline-none select-none hover:bg-subtle active:bg-muted focus-visible:bg-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
+          'cursor-default select-none hover:bg-subtle active:bg-muted focus-visible:bg-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
         className,
       )}
       {...props}

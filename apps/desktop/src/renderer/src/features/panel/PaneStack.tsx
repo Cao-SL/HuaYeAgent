@@ -126,7 +126,7 @@ function PaneHeader({
             if (!onControls(e.target)) toggle();
           }}
           className={cn(
-            'no-drag flex h-9 shrink-0 items-center gap-2 pr-1 pl-3 text-sm outline-none select-none',
+            'no-drag flex h-9 shrink-0 items-center gap-2 pr-1 pl-3 text-sm select-none',
             'transition-opacity duration-fast ease-standard motion-reduce:transition-none',
             'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
             !minimized && 'border-b border-border',

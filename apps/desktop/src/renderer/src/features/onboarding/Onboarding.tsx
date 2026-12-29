@@ -119,7 +119,7 @@ function LinkButton({
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        'rounded-sm outline-none transition-colors duration-fast focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
+        'rounded-sm transition-colors duration-fast focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
         'disabled:cursor-progress disabled:opacity-60',
         muted ? 'text-tertiary hover:text-secondary' : 'text-accent hover:text-accent-hover',
       )}
@@ -342,7 +342,7 @@ function KeyStep({
         {!needsChoice && !manual && guessed ? (
           <button
             type="button"
-            className="w-fit rounded-sm text-xs text-accent outline-none hover:text-accent-hover focus-visible:outline-2 focus-visible:outline-accent"
+            className="w-fit rounded-sm text-xs text-accent hover:text-accent-hover focus-visible:outline-2 focus-visible:outline-accent"
             onClick={() => setManual(guessed)}
           >
             {t('onboarding.wrongProvider')}

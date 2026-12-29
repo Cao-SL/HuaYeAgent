@@ -239,7 +239,7 @@ export function PrCard({
             type="button"
             title={pr.title}
             aria-label={`${t('pr.openInBrowser', { number: pr.number })}: ${pr.title}`}
-            className="min-w-0 truncate rounded-sm text-left text-sm font-medium text-primary outline-none hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+            className="min-w-0 truncate rounded-sm text-left text-sm font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-accent"
             onClick={() => openUrl(pr.url)}
           >
             <span className="text-tertiary">#{pr.number}</span> {pr.title}
@@ -307,7 +307,7 @@ function PrBody({
           {pr.mergeable === 'conflicting' ? (
             <p className="flex items-center gap-1.5 text-xs text-warning">
               <TriangleAlert size={14} strokeWidth={1.75} className="shrink-0" />
-              {t('pr.conflict', { base: pr.base })}
+              <span className="min-w-0 break-words">{t('pr.conflict', { base: pr.base })}</span>
             </p>
           ) : null}
           {pr.autoMerge ? <p className="text-xs text-secondary">{t('pr.autoMergeOn')}</p> : null}
@@ -421,6 +421,7 @@ function AutoFixSwitch({ pr, conversationId }: { pr: PrInfo; conversationId: str
   const [on, setOn] = useState<boolean | null>(null);
   /** 只认最后一次：读取还没返回时用户又点了开关，读到的旧值不能盖掉它 */
   const seq = useRef(0);
+  const [unknown, setUnknown] = useState(false);
 
   useEffect(() => setOn(null), [conversationId]);
   // 多次修不好时主进程会自己关掉，所以每次刷新 PR 都重新读
@@ -428,8 +429,13 @@ function AutoFixSwitch({ pr, conversationId }: { pr: PrInfo; conversationId: str
     const mine = ++seq.current;
     api.pr
       .autoFix(conversationId)
-      .then((v) => mine === seq.current && setOn(v))
-      .catch((e: unknown) => console.error('[pr] read auto-fix failed', e));
+      .then((v) => {
+        if (mine !== seq.current) return;
+        setOn(v);
+        setUnknown(false);
+      })
+      // 开关保持禁用，要说明原因，不然看起来像是坏了
+      .catch(() => mine === seq.current && setUnknown(true));
   }, [conversationId, pr]);
 
   const change = async (next: boolean): Promise<void> => {
@@ -443,7 +449,7 @@ function AutoFixSwitch({ pr, conversationId }: { pr: PrInfo; conversationId: str
     <label className="flex items-center gap-3 border-t border-border pt-2">
       <span className="min-w-0 flex-1">
         <span className="block text-xs text-primary">{t('pr.autoFix')}</span>
-        <span className="block text-xs text-tertiary">{t('pr.autoFixHint')}</span>
+        <span className="block text-xs text-tertiary">{t(unknown && on === null ? 'pr.autoFixUnknown' : 'pr.autoFixHint')}</span>
       </span>
       <Switch size="sm" aria-label={t('pr.autoFix')} checked={on ?? false} disabled={on === null} onCheckedChange={(v) => void change(v)} />
     </label>
@@ -517,7 +523,7 @@ function MergeControl({ pr, projectId, onStatus }: { pr: PrInfo; projectId: stri
           </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      <span aria-live="polite" className="text-xs text-secondary">
+      <span aria-live="polite" className="min-w-0 text-xs break-words text-secondary">
         {confirming ? t(checks === 'none' ? 'pr.confirmHintNoChecks' : 'pr.confirmHint', { method: t(`pr.method.${method}`), base: pr.base }) : null}
       </span>
     </div>

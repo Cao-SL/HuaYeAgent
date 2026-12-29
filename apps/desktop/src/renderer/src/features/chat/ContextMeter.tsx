@@ -269,7 +269,7 @@ function SessionUsage({
       <button
         type="button"
         onClick={onViewAll}
-        className="self-start rounded-sm text-xs text-accent outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+        className="self-start rounded-sm text-xs text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
       >
         {t('usage.viewAll')}
       </button>

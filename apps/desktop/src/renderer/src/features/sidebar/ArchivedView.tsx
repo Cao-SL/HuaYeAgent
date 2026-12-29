@@ -13,6 +13,7 @@ function ArchivedRow({ c, projectName }: { c: ConversationRecord; projectName?: 
   const t = useT();
   const title = displayTitle(c.title);
   const time = t('sidebar.archivedAt', { time: formatTime(c.archivedAt ?? c.updatedAt) });
+  const detail = projectName ? `${projectName} · ${time}` : time;
   return (
     <li className="flex items-center gap-1 rounded-md pr-2 transition-colors duration-fast hover:bg-subtle">
       <button
@@ -20,8 +21,12 @@ function ArchivedRow({ c, projectName }: { c: ConversationRecord; projectName?: 
         onClick={() => useApp.getState().selectConversation(c.id)}
         className="min-w-0 flex-1 rounded-md px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
-        <span className="block truncate text-sm text-primary">{title}</span>
-        <span className="block truncate text-xs text-tertiary">{projectName ? `${projectName} · ${time}` : time}</span>
+        <span className="block truncate text-sm text-primary" title={title}>
+          {title}
+        </span>
+        <span className="block truncate text-xs text-tertiary" title={detail}>
+          {detail}
+        </span>
       </button>
       <Button
         variant="ghost"

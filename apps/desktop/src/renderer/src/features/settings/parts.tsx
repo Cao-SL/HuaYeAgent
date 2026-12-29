@@ -141,7 +141,7 @@ export function Disclosure({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="inline-flex w-fit items-center gap-1 rounded-sm text-xs font-medium text-secondary outline-none hover:text-primary focus-visible:outline-2 focus-visible:outline-accent"
+        className="inline-flex w-fit items-center gap-1 rounded-sm text-xs font-medium text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-accent"
       >
         <ChevronRight
           className={cn('size-3.5 transition-transform duration-normal ease-standard', open && 'rotate-90')}

@@ -69,7 +69,7 @@ function Logs({ projectId, name }: { projectId: string; name: string }): ReactEl
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 16;
         }}
-        className="max-h-40 overflow-auto rounded-md bg-subtle p-2 pr-8 font-mono text-xs whitespace-pre-wrap text-secondary select-text break-words outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+        className="max-h-40 overflow-auto rounded-md bg-subtle p-2 pr-8 font-mono text-xs whitespace-pre-wrap text-secondary select-text break-words focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
       >
         {text || t('devServer.noLogs')}
       </pre>
@@ -118,7 +118,7 @@ function ServerRow({ projectId, server, visible }: { projectId: string; server: 
             title={server.url}
             aria-label={t('devServer.open', { name })}
             onClick={() => void attempt(() => api.browser.navigate(server.url!))}
-            className="min-w-0 truncate rounded-sm text-left text-primary outline-none hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"
+            className="min-w-0 truncate rounded-sm text-left text-primary hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"
           >
             {name} <span className="text-xs text-tertiary">:{server.port}</span>
           </button>
@@ -146,6 +146,7 @@ function ServerRow({ projectId, server, visible }: { projectId: string; server: 
 export function DevServerSection({ projectId, visible }: { projectId: string; visible: boolean }): ReactElement | null {
   const [list, setList] = useState<List | null>(null);
   const [open, setOpen] = useState(true);
+  const [creating, setCreating] = useState(false);
   const t = useT();
 
   const refresh = useCallback(() => {
@@ -169,10 +170,12 @@ export function DevServerSection({ projectId, visible }: { projectId: string; vi
 
   if (!list.hasConfig) {
     const create = async () => {
+      setCreating(true);
       const done = await attempt(async () => {
         await api.files.write(projectId, LAUNCH_FILE, `${JSON.stringify(SAMPLE, null, 2)}\n`);
         return true;
       });
+      setCreating(false);
       if (!done) return;
       refresh();
       toast(t('devServer.sampleCreated'), { description: t('devServer.sampleCreatedDesc'), action: { label: t('devServer.editConfig'), onClick: edit } });
@@ -180,7 +183,7 @@ export function DevServerSection({ projectId, visible }: { projectId: string; vi
     return (
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs text-secondary">
         <span className="min-w-40 flex-1">{t('devServer.none')}</span>
-        <Button size="sm" variant="secondary" icon={<FilePlus2 strokeWidth={1.75} />} onClick={() => void create()}>
+        <Button size="sm" variant="secondary" icon={<FilePlus2 strokeWidth={1.75} />} loading={creating} onClick={() => void create()}>
           {t('devServer.createSample')}
         </Button>
       </div>
@@ -194,7 +197,7 @@ export function DevServerSection({ projectId, visible }: { projectId: string; vi
           type="button"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="flex min-w-0 items-center gap-1 rounded-sm pr-1 text-xs font-medium text-secondary outline-none hover:text-primary focus-visible:outline-2 focus-visible:outline-accent"
+          className="flex min-w-0 items-center gap-1 rounded-sm pr-1 text-xs font-medium text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-accent"
         >
           <ChevronRight className={cn('size-3.5 shrink-0 transition-transform duration-fast motion-reduce:transition-none', open && 'rotate-90')} strokeWidth={1.75} />
           <span className="truncate">{t('devServer.title')}</span>

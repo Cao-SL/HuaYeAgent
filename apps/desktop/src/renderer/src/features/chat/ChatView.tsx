@@ -98,7 +98,9 @@ function useAutoScroll(dep: unknown) {
     const el = ref.current;
     if (!el) return;
     pinned.current = true;
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    // 用脚本指定的平滑滚动不受 theme.css 里「减少动态效果」规则的约束，要自己判断
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollTo({ top: el.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
   }, []);
 
   return { ref, onScroll, atBottom, toBottom, pin: () => (pinned.current = true) };
@@ -121,6 +123,7 @@ function MessageList({
 }): ReactElement {
   const run = useChat((s) => s.runs[conversationId]);
   const durations = useChat((s) => s.durations);
+  const failedCalls = useChat((s) => s.failedCalls);
   const loading = useChat((s) => s.loading[conversationId] && !s.messages[conversationId]);
   const results = useMemo(() => indexToolResults(messages), [messages]);
   const branchInfo = useChat((s) => s.branches[conversationId]);
@@ -148,7 +151,7 @@ function MessageList({
     [visible, results, merge, showThinking],
   );
   // 已经做完的消息拿不到 run，引用不变，就不会跟着流式输出重渲染
-  const settled = useMemo((): ToolContextInfo => ({ results, durations }), [results, durations]);
+  const settled = useMemo((): ToolContextInfo => ({ results, durations, failed: failedCalls }), [results, durations, failedCalls]);
   const active: ToolContextInfo = { ...settled, run };
   const turnStart = useMemo(() => visible.findLastIndex((m) => m.role === 'user'), [visible]);
 

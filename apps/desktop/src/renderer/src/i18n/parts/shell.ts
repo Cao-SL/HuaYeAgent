@@ -1,5 +1,10 @@
 /** 界面文案分片（主界面外壳：顶栏、面板、导航、快捷键）：中文为准，英文必须有相同的 key。由 zh-CN.ts / en-US.ts 合并 */
 export const shellZh = {
+  'approval.morePaths': '还有 {count} 个，点开查看',
+  'approval.respondFailed': '没有提交成功，请再点一次',
+  'terminal.startFailed': '终端没有启动：{reason}。按回车重试',
+  'pr.autoFixUnknown': '没读到当前的设置，刷新后再试',
+  'common.resizeHandle': '调整大小，用方向键移动',
   'pane.changes': '改动',
   'pane.changes.scope': '改动范围',
   'pane.changes.session': '本会话',
@@ -81,6 +86,11 @@ export const shellZh = {
 } as const;
 
 export const shellEn: Record<keyof typeof shellZh, string> = {
+  'approval.morePaths': '{count} more — show all',
+  'approval.respondFailed': 'Your choice wasn’t sent. Try again',
+  'terminal.startFailed': 'The terminal didn’t start: {reason}. Press Enter to retry',
+  'pr.autoFixUnknown': 'Couldn’t read the current setting. Refresh to try again',
+  'common.resizeHandle': 'Resize, use arrow keys to move',
   'pane.changes': 'Changes',
   'pane.changes.scope': 'Changes scope',
   'pane.changes.session': 'This session',

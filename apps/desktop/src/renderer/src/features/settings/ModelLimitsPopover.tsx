@@ -41,7 +41,7 @@ export function ModelLimitsButton({ model }: { model: ModelRecord }): ReactEleme
         aria-label={label}
         title={label}
         className={cn(
-          'relative h-5 w-12 shrink-0 rounded-sm px-1 text-right text-xs tabular-nums outline-none transition-colors duration-fast',
+          'relative h-5 w-12 shrink-0 rounded-sm px-1 text-right text-xs tabular-nums transition-colors duration-fast',
           'hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent data-[state=open]:bg-subtle',
           unverified ? 'text-warning' : 'text-secondary',
         )}

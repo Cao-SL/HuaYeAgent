@@ -11,7 +11,7 @@ export const segmentedTrackClass =
  */
 export const segmentedItemClass =
   'relative inline-flex h-full min-w-0 items-center justify-center gap-1.5 rounded-sm px-2.5 whitespace-nowrap ' +
-  'text-secondary outline-none select-none transition-[background-color,color,box-shadow] duration-fast ' +
+  'text-secondary select-none transition-[background-color,color,box-shadow] duration-fast ' +
   'hover:text-primary data-[state=active]:bg-elevated data-[state=active]:text-primary data-[state=active]:shadow-control ' +
   'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ' +
   'disabled:pointer-events-none disabled:opacity-40 ' +

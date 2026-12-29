@@ -131,6 +131,7 @@ function TitleMenu({ conv, onRename }: { conv: ConversationRecord; onRename(): v
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={t('header.sessionMenu')}
+        title={displayTitle(conv.title)}
         className={cn(
           'no-drag flex h-7 max-w-full min-w-0 items-center gap-1 rounded-md px-2 text-sm font-medium text-primary outline-none transition-colors duration-fast',
           'hover:bg-subtle focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:bg-subtle',

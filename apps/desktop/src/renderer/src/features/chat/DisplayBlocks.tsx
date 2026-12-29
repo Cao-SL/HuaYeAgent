@@ -29,7 +29,7 @@ function MediaItem({ b, single }: { b: MediaOutputBlock; single: boolean }): Rea
         alt={b.prompt ?? t('display.generatedImage')}
         className={cn('block w-full object-cover', single ? 'max-h-[480px] object-contain' : 'aspect-square')}
       />
-      <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+      <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 has-[:focus-visible]:opacity-100">
         <IconButton
           size="sm"
           variant="secondary"
@@ -89,7 +89,9 @@ function DeckCard({ b }: { b: DeckBlock }): ReactElement {
           <Presentation className="size-4" strokeWidth={1.75} />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium text-primary">{deck?.title ?? b.title}</div>
+          <div className="truncate text-sm font-medium text-primary" title={deck?.title ?? b.title}>
+            {deck?.title ?? b.title}
+          </div>
           <div className="text-xs text-tertiary">{deck ? t('display.deckSlides', { count: deck.slides.length }) : t('display.deck')}</div>
         </div>
         <Button size="sm" variant="ghost" icon={<Download className="size-3.5" />} onClick={() => void api.decks.exportPptx(b.deckId)}>

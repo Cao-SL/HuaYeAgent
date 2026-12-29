@@ -78,7 +78,7 @@ export function DetailCard({
         aria-expanded={open}
         aria-controls={bodyId}
         onClick={() => toggle(id)}
-        className="flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg px-2 text-left text-xs outline-none transition-colors duration-fast hover:bg-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+        className="flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg px-2 text-left text-xs transition-colors duration-fast hover:bg-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
       >
         <ChevronRight
           size={14}

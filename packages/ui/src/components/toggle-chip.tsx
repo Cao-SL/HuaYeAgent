@@ -26,7 +26,7 @@ export const ToggleChip = forwardRef<HTMLButtonElement, ToggleChipProps>(functio
         if (!e.defaultPrevented) onPressedChange?.(!pressed);
       }}
       className={cn(
-        'relative inline-flex h-5 shrink-0 cursor-default items-center gap-1 rounded-sm border px-1.5 text-xs font-medium outline-none select-none',
+        'relative inline-flex h-5 shrink-0 cursor-default items-center gap-1 rounded-sm border px-1.5 text-xs font-medium select-none',
         'transition-[background-color,color,border-color] duration-fast',
         'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
         'disabled:pointer-events-none disabled:opacity-40',

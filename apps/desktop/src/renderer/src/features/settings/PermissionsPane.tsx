@@ -213,7 +213,7 @@ function RulesGroup(): ReactElement {
               type="button"
               title={t(ex.hint)}
               onClick={() => setPattern(ex.pattern)}
-              className="rounded-sm bg-subtle px-1.5 py-0.5 font-mono text-xs text-secondary outline-none transition-colors hover:bg-muted hover:text-primary focus-visible:outline-2 focus-visible:outline-accent"
+              className="rounded-sm bg-subtle px-1.5 py-0.5 font-mono text-xs text-secondary transition-colors hover:bg-muted hover:text-primary focus-visible:outline-2 focus-visible:outline-accent"
             >
               {ex.pattern}
             </button>

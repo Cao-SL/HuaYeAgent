@@ -78,7 +78,9 @@ function TaskCheckbox({ checked }: { checked: boolean }) {
 
 function scrollToAnchor(href: string) {
   const id = decodeURIComponent(href.slice(1));
-  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  // 脚本指定的平滑滚动不受 theme.css 里「减少动态效果」规则的约束，要自己判断
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.getElementById(id)?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
 }
 
 const remarkPlugins: Options['remarkPlugins'] = [remarkGfm, remarkMath];

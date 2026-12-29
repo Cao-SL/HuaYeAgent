@@ -426,7 +426,7 @@ function Section({
         <button
           type="button"
           aria-expanded={!folded}
-          className="flex min-w-0 flex-1 items-center gap-1 rounded-sm text-left text-xs font-medium text-secondary outline-none focus-visible:outline-2 focus-visible:outline-accent"
+          className="flex min-w-0 flex-1 items-center gap-1 rounded-sm text-left text-xs font-medium text-secondary focus-visible:outline-2 focus-visible:outline-accent"
           onClick={onToggle}
         >
           <ChevronRight
@@ -466,6 +466,8 @@ function GitRow({
       title={`${entry.path} · ${statusLabel}`}
       onClick={onOpen}
       onKeyDown={(e) => {
+        // 行内按钮的回车和空格会冒泡到这里，不拦下就变成打开差异，按钮用键盘按不动
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onOpen();
@@ -473,7 +475,7 @@ function GitRow({
       }}
     >
       <FileIcon name={entry.path} className="text-secondary" />
-      <span className="git-name shrink-0 truncate">{baseName(entry.path)}</span>
+      <span className="git-name max-w-[70%] shrink-0 truncate">{baseName(entry.path)}</span>
       <span className="min-w-0 flex-1 truncate text-xs text-tertiary">{dirName(entry.path)}</span>
       <CommentCount file={entry.path} />
       {busy ? (

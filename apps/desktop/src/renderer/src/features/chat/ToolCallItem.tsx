@@ -70,13 +70,13 @@ function Detail({ call, result, progress }: Pick<Props, 'call' | 'result' | 'pro
     case 'task':
       body = (
         <div className="space-y-2">
-          <div className="rounded-md bg-subtle px-3 py-2 text-xs whitespace-pre-wrap text-secondary">{str(input.prompt)}</div>
+          <div className="rounded-md bg-subtle px-3 py-2 text-xs break-words whitespace-pre-wrap text-secondary">{str(input.prompt)}</div>
           {text ? (
             <div className="rounded-md border border-border px-3 py-2 text-sm">
               <Markdown content={text} />
             </div>
           ) : (
-            progress && <div className="font-mono text-xs text-tertiary">{progress}</div>
+            progress && <div className="font-mono text-xs break-words text-tertiary">{progress}</div>
           )}
         </div>
       );
@@ -100,7 +100,7 @@ function Detail({ call, result, progress }: Pick<Props, 'call' | 'result' | 'pro
     <div className="selectable mt-1.5 mb-1 space-y-2 pl-6">
       {body}
       {id !== 'shell' && id !== 'read_file' && result?.isError && text && (
-        <div className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">{text}</div>
+        <div className="rounded-md bg-danger-soft px-3 py-2 text-sm break-words text-danger">{text}</div>
       )}
       {openFile && (
         <button type="button" onClick={openFile} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
@@ -141,7 +141,7 @@ export function ToolCallItem({ call, result, status, progress, durationMs, hideD
           {meta.icon}
         </span>
         <span className="shrink-0">{verb}</span>
-        {target && <span className="min-w-0 truncate font-mono text-xs text-tertiary group-hover:text-secondary">{target}</span>}
+        {target && <span className="min-w-0 truncate font-mono text-xs text-tertiary group-hover:text-secondary" title={target}>{target}</span>}
         <span className="ml-1 flex shrink-0 items-center gap-1 text-xs text-tertiary">
           {status === 'running' && <Spinner size="xs" />}
           {status === 'waiting' && <span className="text-warning">{t('tool.waiting')}</span>}

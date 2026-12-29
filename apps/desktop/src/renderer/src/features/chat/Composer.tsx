@@ -628,7 +628,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
                       )}
                     >
                       <r.icon className="size-4 shrink-0" strokeWidth={1.75} />
-                      <span className={cn('shrink-0', r.mono ? 'font-mono text-xs' : 'max-w-[60%] truncate')}>{r.title}</span>
+                      <span className={cn('shrink-0', r.mono ? 'font-mono text-xs' : 'max-w-[60%] truncate')} title={r.title}>
+                        {r.title}
+                      </span>
                       {r.detail && (
                         <span className={cn('min-w-0 flex-1 truncate', active ? 'text-on-accent' : 'text-secondary')} title={r.detail}>
                           {r.detail}
@@ -647,6 +649,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
                   <button
                     key={p}
                     type="button"
+                    role="option"
+                    aria-selected={i === mention!.index}
+                    title={p}
                     onMouseDown={(e) => {
                       e.preventDefault();
                       applyMention(p);
@@ -661,7 +666,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
                     ) : (
                       <FileText className="size-4 shrink-0" strokeWidth={1.75} />
                     )}
-                    <span className="shrink-0">{p.endsWith('/') ? `${basename(p)}/` : basename(p)}</span>
+                    <span className="max-w-[60%] shrink-0 truncate">{p.endsWith('/') ? `${basename(p)}/` : basename(p)}</span>
                     <span
                       className={cn(
                         'min-w-0 truncate text-xs',
@@ -723,7 +728,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
                   <div className="flex h-14 max-w-48 items-center gap-2 rounded-lg border border-border bg-subtle px-3">
                     <FileText className="size-5 shrink-0 text-accent" strokeWidth={1.75} />
                     <div className="min-w-0">
-                      <div className="truncate text-sm text-primary">{f.name}</div>
+                      <div className="truncate text-sm text-primary" title={f.name}>
+                        {f.name}
+                      </div>
                       <div className="text-xs text-tertiary">{formatBytes(f.size)}</div>
                     </div>
                   </div>
@@ -732,7 +739,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
                   type="button"
                   aria-label={t('composer.removeFile', { name: f.name })}
                   onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}
-                  className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-inverse text-on-inverse opacity-0 shadow-sm transition-opacity group-hover:opacity-100"
+                  className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-inverse text-on-inverse opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
                 >
                   <X className="size-3" strokeWidth={2.5} />
                 </button>

@@ -36,7 +36,7 @@ export const EmptyState = forwardRef<HTMLDivElement, EmptyStateProps>(function E
       ) : null}
       <div className={cn('font-semibold text-primary', size === 'lg' ? 'text-2xl' : 'text-md')}>{title}</div>
       {description ? (
-        <div className={cn('max-w-sm text-secondary', size === 'lg' ? 'text-md' : 'text-sm')}>{description}</div>
+        <div className={cn('max-w-sm break-words text-secondary', size === 'lg' ? 'text-md' : 'text-sm')}>{description}</div>
       ) : null}
       {action ? <div className="mt-2 flex flex-wrap items-center justify-center gap-2">{action}</div> : null}
     </div>

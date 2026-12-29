@@ -278,7 +278,9 @@ export function ModelPicker({
               {g.models.map((m) => (
                 <DropdownMenuRadioItem key={m.id} value={m.id}>
                   <span className="flex items-center gap-3">
-                    <span className="min-w-0 flex-1 truncate">{m.displayName}</span>
+                    <span className="min-w-0 flex-1 truncate" title={m.displayName}>
+                      {m.displayName}
+                    </span>
                     <span className="flex shrink-0 items-center gap-1">
                       {m.capabilities.vision && (
                         <Tooltip content={t('picker.vision')}>
