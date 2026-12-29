@@ -3,7 +3,6 @@ import { CodeBlock, DiffView, Skeleton } from '@huaye/ui';
 import type { ApprovalRequest, ToolCallBlock } from '@huaye/shared';
 import { api } from '../../lib/api';
 import { approvalPreview, writeTarget, type ApprovalPreview as Preview, type ExistingFile } from '../../lib/approval-preview';
-import { useApp } from '../../stores/app';
 import { isToolResultMessage, useChat } from '../../stores/chat';
 
 /** 请求对应的工具调用。子代理发起的、或刷新窗口后还没载入的，会找不到 */
@@ -22,9 +21,10 @@ export function useRequestCall({ conversationId, callId }: ApprovalRequest): Too
   });
 }
 
-async function readExisting(projectId: string, path: string): Promise<ExistingFile> {
+async function readExisting(request: ApprovalRequest): Promise<ExistingFile> {
   try {
-    const f = await api.files.read(projectId, path);
+    // 按审批读而不是按项目读：要写的文件可能在会话的额外文件夹里，那里同样要看得到会覆盖什么
+    const f = await api.files.readForApproval(request.conversationId, request.id);
     return f.binary ? { kind: 'unknown' } : { kind: 'text', content: f.content };
   } catch (e) {
     return { kind: e instanceof Error && e.message.includes('ENOENT') ? 'missing' : 'unknown' };
@@ -33,22 +33,19 @@ async function readExisting(projectId: string, path: string): Promise<ExistingFi
 
 /** 'loading' 只在写文件、还没读到磁盘上的旧内容时出现 */
 export function useApprovalPreview(request: ApprovalRequest, call: ToolCallBlock | undefined): Preview | 'loading' | null {
-  const projectId = useApp((s) => s.conversations.find((c) => c.id === request.conversationId)?.projectId);
   const target = writeTarget(call);
   const [existing, setExisting] = useState<ExistingFile | null>(null);
 
   useEffect(() => {
     if (!target) return;
-    if (!projectId) {
-      setExisting({ kind: 'unknown' });
-      return;
-    }
     let alive = true;
-    void readExisting(projectId, target).then((r) => alive && setExisting(r));
+    void readExisting(request).then((r) => alive && setExisting(r));
     return () => {
       alive = false;
     };
-  }, [projectId, target]);
+    // 同一个审批的内容不会变，只在换了审批或目标时重读
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request.id, request.conversationId, target]);
 
   return useMemo(() => {
     if (target && !existing) return 'loading';

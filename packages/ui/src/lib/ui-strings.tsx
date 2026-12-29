@@ -42,6 +42,8 @@ export interface UiStrings {
   diffCommentOnLine: (line: number) => string;
   /** 同上，旧文件里的行（被删除或修改前） */
   diffCommentOnOriginal: (line: number) => string;
+  /** 差异里折叠起来的未改动部分 */
+  diffUnchangedLines: (lines: number) => string;
 }
 
 export const DEFAULT_UI_STRINGS: UiStrings = {
@@ -79,6 +81,7 @@ export const DEFAULT_UI_STRINGS: UiStrings = {
   diffCommentDelete: '删除',
   diffCommentOnLine: (line) => `第 ${line} 行的评论`,
   diffCommentOnOriginal: (line) => `原第 ${line} 行的评论`,
+  diffUnchangedLines: (lines) => `${lines} 行没有改动`,
 };
 
 const UiStringsContext = createContext<UiStrings>(DEFAULT_UI_STRINGS);

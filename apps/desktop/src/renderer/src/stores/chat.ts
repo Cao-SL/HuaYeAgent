@@ -46,6 +46,8 @@ interface ChatState {
   runs: Record<string, LiveRun | undefined>;
   /** callId → 工具执行耗时（毫秒），仅本次会话期间 */
   durations: Record<string, number>;
+  /** 本次运行期间执行完并且失败的工具调用，见 tool-status.ts */
+  failedCalls: Record<string, true>;
   /** 最近一次运行的结束原因（用于错误提示） */
   lastEnd: Record<string, { reason: string; error?: string } | undefined>;
   /** 会话 → 排队中的输入（按发送顺序） */
@@ -72,6 +74,7 @@ export const useChat = create<ChatState>((set, get) => ({
   loading: {},
   runs: {},
   durations: {},
+  failedCalls: {},
   lastEnd: {},
   branches: {},
   queued: {},
@@ -203,7 +206,10 @@ export const useChat = create<ChatState>((set, get) => ({
         }
         break;
       case 'tool_result': {
-        set({ durations: { ...s.durations, [e.result.callId]: e.durationMs } });
+        set({
+          durations: { ...s.durations, [e.result.callId]: e.durationMs },
+          ...(e.result.isError ? { failedCalls: { ...s.failedCalls, [e.result.callId]: true as const } } : {}),
+        });
         if (run) {
           const running = { ...run.running };
           delete running[e.result.callId];

@@ -29,7 +29,7 @@ function Step({ step, tools, hideDisplay }: { step: ToolStep; tools: ToolContext
       result={step.result}
       status={step.status}
       progress={tools.run?.progress[id]}
-      durationMs={tools.durations[id]}
+      durationMs={tools.durations[id] ?? tools.results.get(id)?.durationMs}
       hideDisplay={hideDisplay}
     />
   );

@@ -51,6 +51,8 @@ export interface ToolResultBlock {
   isError?: boolean;
   /** 只给 UI 展示、不发给模型的产物（生成的图片/视频、PPT 等） */
   display?: DisplayBlock[];
+  /** 执行耗时（毫秒）。只给 UI 展示、不发给模型；随消息保存，重启后详细方式里还能看到 */
+  durationMs?: number;
 }
 export interface MediaOutputBlock {
   type: 'media_output';

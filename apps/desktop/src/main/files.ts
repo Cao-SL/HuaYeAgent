@@ -1,6 +1,7 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import type { ApprovalRequest } from '@huaye/shared';
 import type { FileNode } from '../shared/api';
 
 /** 独立副本放在项目的 .huaye/worktrees 下，是整个项目的另一份拷贝：文件树和 @ 搜索里出现只会带来重复结果 */
@@ -64,7 +65,20 @@ export async function readProjectFile(
   root: string,
   rel: string,
 ): Promise<{ content: string; binary: boolean; size: number }> {
-  const abs = resolveInProject(root, rel);
+  return readTextFile(resolveInProject(root, rel));
+}
+
+/**
+ * 审批卡要显示「会被覆盖的内容」，而要写的文件可能在项目之外（会话的额外文件夹）。
+ * 只读正在等批准的那一次写入的目标：渲染进程指定的是审批，不是路径，所以不会变成任意读文件的入口。
+ */
+export async function readApprovalTarget(request: ApprovalRequest | undefined): Promise<{ content: string; binary: boolean; size: number }> {
+  const target = request?.action.kind === 'write' ? request.action.paths?.[0] : undefined;
+  if (!target || !isAbsolute(target)) throw new Error('approval has no file to preview');
+  return readTextFile(target);
+}
+
+async function readTextFile(abs: string): Promise<{ content: string; binary: boolean; size: number }> {
   const s = await stat(abs);
   if (s.size > 5 * 1024 * 1024) return { content: '', binary: true, size: s.size };
   const buf = await readFile(abs);

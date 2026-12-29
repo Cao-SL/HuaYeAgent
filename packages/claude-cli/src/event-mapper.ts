@@ -319,11 +319,12 @@ export class CliEventMapper {
       name: p.call.name,
       content,
       ...(isError ? { isError: true } : {}),
+      durationMs: Date.now() - p.started,
     };
     const result = this.o.decorateResult?.(raw) ?? raw;
     this.pending.delete(p.call.id);
     this.results.set(p.call.id, result);
-    this.o.emit({ type: 'tool_result', runId: this.o.runId, result, durationMs: Date.now() - p.started });
+    this.o.emit({ type: 'tool_result', runId: this.o.runId, result, durationMs: raw.durationMs ?? 0 });
   }
 
   private closeBatch(missing: string): void {

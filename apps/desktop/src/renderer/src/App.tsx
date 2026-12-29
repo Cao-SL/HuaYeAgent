@@ -72,6 +72,7 @@ function buildUiStrings(t: Translator): UiStrings {
     diffCommentDelete: t('common.delete'),
     diffCommentOnLine: (line) => t('review.onLine', { line }),
     diffCommentOnOriginal: (line) => t('review.onOriginal', { line }),
+    diffUnchangedLines: (lines) => t('review.unchangedLines', { count: lines }),
   };
 }
 

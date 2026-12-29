@@ -73,6 +73,14 @@ export function focusSide(s: SplitState, side: SplitSide): SplitState {
   return both(s, s.mainId, s.splitId, side);
 }
 
+/**
+ * 只取分屏的几个字段。这些函数拿到的常常是整个应用状态，
+ * 「原样返回」时会把别的字段一起带回去：展开进新状态就会盖掉同一次更新里改过的内容。
+ */
+export function splitFields(s: SplitState): SplitState {
+  return { activeId: s.activeId, mainId: s.mainId, splitId: s.splitId, splitFocus: s.splitFocus, mainSlot: s.mainSlot };
+}
+
 /** 会话没了（删除、归档）：它所在的那一侧关闭；不在屏幕上时原样返回 */
 export function dropFromSplit(s: SplitState, id: string): SplitState {
   const side = sideOf(s, id);

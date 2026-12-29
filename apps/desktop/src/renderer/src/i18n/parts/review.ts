@@ -1,5 +1,6 @@
 /** 界面文案分片：中文为准，英文必须有相同的 key。由 zh-CN.ts / en-US.ts 合并 */
 export const reviewZh = {
+  'review.unchangedLines': '{count} 行没有改动',
   'review.count': '{count} 条评论',
   'review.needSession': '先开始一个会话才能提交',
   'review.submit': '提交评论',
@@ -37,6 +38,7 @@ export const reviewZh = {
 } as const;
 
 export const reviewEn: Record<keyof typeof reviewZh, string> = {
+  'review.unchangedLines': '{count} unchanged line|{count} unchanged lines',
   'review.count': '{count} comment|{count} comments',
   'review.needSession': 'Start a session to submit',
   'review.submit': 'Submit comments',

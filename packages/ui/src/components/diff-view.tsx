@@ -1,5 +1,5 @@
 import { MergeView, unifiedMergeView } from '@codemirror/merge';
-import CodeMirror, { EditorState, EditorView, getDefaultExtensions } from '@uiw/react-codemirror';
+import CodeMirror, { EditorState, EditorView, getDefaultExtensions, type Extension } from '@uiw/react-codemirror';
 import { memo, useEffect, useMemo, useRef } from 'react';
 import { cn } from '../lib/cn';
 import { useUiStrings, type UiStrings } from '../lib/ui-strings';
@@ -55,6 +55,8 @@ export const DiffView = memo(function DiffView({
   const canAdd = !!onAddComment;
   const enabled = canAdd || !!comments;
   const commenting = useMemo(() => (enabled ? { canAdd, strings, handlers } : null), [enabled, canAdd, strings]);
+  // CodeMirror 的折叠条文案是英文模板，「$」处填行数：换成当前语言的说法
+  const phrases = useMemo(() => EditorState.phrases.of({ '$ unchanged lines': strings.diffUnchangedLines(NaN).replace('NaN', '$') }), [strings]);
 
   if (mode === 'split') {
     return (
@@ -68,6 +70,7 @@ export const DiffView = memo(function DiffView({
         className={className}
         commenting={commenting}
         comments={comments ?? NO_COMMENTS}
+        phrases={phrases}
       />
     );
   }
@@ -82,6 +85,7 @@ export const DiffView = memo(function DiffView({
       className={className}
       commenting={commenting}
       comments={comments ?? NO_COMMENTS}
+      phrases={phrases}
     />
   );
 });
@@ -97,14 +101,16 @@ interface InnerProps {
   /** null：不带评论功能 */
   commenting: { canAdd: boolean; strings: UiStrings; handlers: { readonly current: DiffCommentHandlers } } | null;
   comments: DiffComment[];
+  phrases: Extension;
 }
 
-function UnifiedDiff({ original, modified, lang, theme, collapseUnchanged, height, className, commenting, comments }: InnerProps) {
+function UnifiedDiff({ original, modified, lang, theme, collapseUnchanged, height, className, commenting, comments, phrases }: InnerProps) {
   const viewRef = useRef<EditorView | null>(null);
   const commentExtension = useMemo(() => (commenting ? diffComments({ layout: 'unified', ...commenting }) : null), [commenting]);
   const extensions = useMemo(
     () => [
       tokenTheme,
+      phrases,
       EditorView.editable.of(false),
       EditorState.readOnly.of(true),
       unifiedMergeView({
@@ -118,7 +124,7 @@ function UnifiedDiff({ original, modified, lang, theme, collapseUnchanged, heigh
       ...(lang ? [lang] : []),
       ...(commentExtension ? [commentExtension] : []),
     ],
-    [original, lang, collapseUnchanged, commentExtension],
+    [original, lang, collapseUnchanged, commentExtension, phrases],
   );
 
   // 换了内容或扩展后折叠区域会重新生成，所以不只在评论变化时同步，否则带评论的行又被折起来
@@ -144,7 +150,7 @@ function UnifiedDiff({ original, modified, lang, theme, collapseUnchanged, heigh
   );
 }
 
-function SplitDiff({ original, modified, lang, theme, collapseUnchanged, height, className, commenting, comments }: InnerProps) {
+function SplitDiff({ original, modified, lang, theme, collapseUnchanged, height, className, commenting, comments, phrases }: InnerProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<MergeView | null>(null);
 
@@ -160,6 +166,7 @@ function SplitDiff({ original, modified, lang, theme, collapseUnchanged, height,
         basicSetup: BASIC_SETUP,
       }),
       tokenTheme,
+      phrases,
       ...(lang ? [lang] : []),
     ];
     const view = new MergeView({
@@ -175,7 +182,7 @@ function SplitDiff({ original, modified, lang, theme, collapseUnchanged, height,
       viewRef.current = null;
       view.destroy();
     };
-  }, [original, modified, lang, theme, collapseUnchanged, commenting]);
+  }, [original, modified, lang, theme, collapseUnchanged, commenting, phrases]);
 
   // 依赖里带上会触发重建的那些值：重建出来的编辑器里还没有评论
   useEffect(() => {

@@ -14,6 +14,7 @@ import { detectLanguage, setLanguage as syncI18nLanguage, type Language } from '
 import {
   closeSide,
   dropFromSplit,
+  splitFields,
   exitSplit,
   focusSide,
   openInSplit,
@@ -215,7 +216,7 @@ const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(mi
 /** 当前会话变了，草稿项目跟着走：之后新建会话时留在同一个项目里 */
 function withProject(s: AppState, next: SplitState): SplitState & Pick<AppState, 'draftProjectId'> {
   const projectId = next.activeId ? s.conversations.find((c) => c.id === next.activeId)?.projectId : undefined;
-  return { ...next, draftProjectId: projectId ?? s.draftProjectId };
+  return { ...splitFields(next), draftProjectId: projectId ?? s.draftProjectId };
 }
 
 export const useApp = create<AppState>((set, get) => ({
@@ -329,7 +330,7 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
   removeConversation(id) {
-    set((s) => ({ conversations: s.conversations.filter((c) => c.id !== id), ...withProject(s, dropFromSplit(s, id)) }));
+    set((s) => ({ ...withProject(s, dropFromSplit(s, id)), conversations: s.conversations.filter((c) => c.id !== id) }));
     persistUi(get());
   },
 

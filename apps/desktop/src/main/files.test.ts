@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseFileUrl, previewMime, readProjectPdf, searchFiles } from './files';
+import type { ApprovalRequest } from '@huaye/shared';
+import { parseFileUrl, previewMime, readApprovalTarget, readProjectPdf, searchFiles } from './files';
 
 function fixture(): string {
   const root = mkdtempSync(join(tmpdir(), 'huaye-search-'));
@@ -77,5 +78,36 @@ describe('readProjectPdf', () => {
     expect(new TextDecoder().decode(await readProjectPdf(root, 'a.pdf'))).toBe('%PDF-1.4');
     await expect(readProjectPdf(root, 'readme.md')).rejects.toThrow();
     await expect(readProjectPdf(root, '../outside.pdf')).rejects.toThrow();
+  });
+});
+
+describe('readApprovalTarget', () => {
+  const request = (action: Partial<ApprovalRequest['action']>): ApprovalRequest => ({
+    id: 'r1',
+    runId: 'run',
+    conversationId: 'c1',
+    callId: 'call',
+    reason: '',
+    action: { tool: 'write_file', kind: 'write', summary: '', ...action } as ApprovalRequest['action'],
+  });
+
+  it('读出待批准的写入要覆盖的文件，文件在项目之外也可以', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'huaye-extra-'));
+    writeFileSync(join(outside, 'note.txt'), '旧内容\n');
+    await expect(readApprovalTarget(request({ paths: [join(outside, 'note.txt')] }))).resolves.toMatchObject({ content: '旧内容\n', binary: false });
+  });
+
+  it('文件还不存在时报 ENOENT，审批卡据此当作新建', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'huaye-extra-'));
+    await expect(readApprovalTarget(request({ paths: [join(outside, 'new.txt')] }))).rejects.toThrow(/ENOENT/);
+  });
+
+  it('只认正在等批准的写入：审批不存在、不是写入、路径不是绝对路径都拒绝', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'huaye-extra-'));
+    writeFileSync(join(outside, 'note.txt'), 'x');
+    await expect(readApprovalTarget(undefined)).rejects.toThrow();
+    await expect(readApprovalTarget(request({ kind: 'read', paths: [join(outside, 'note.txt')] }))).rejects.toThrow();
+    await expect(readApprovalTarget(request({ paths: ['note.txt'] }))).rejects.toThrow();
+    await expect(readApprovalTarget(request({}))).rejects.toThrow();
   });
 });

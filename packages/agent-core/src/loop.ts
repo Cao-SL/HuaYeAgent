@@ -324,7 +324,8 @@ async function runToolCall<S>(
     const r: ToolResultBlock = { type: 'tool_result', callId: call.id, name: call.name, content: out.content };
     if (out.isError) r.isError = true;
     if (out.display?.length) r.display = out.display;
-    deps.emit({ type: 'tool_result', runId, result: r, durationMs: Date.now() - started });
+    r.durationMs = Date.now() - started;
+    deps.emit({ type: 'tool_result', runId, result: r, durationMs: r.durationMs });
     return r;
   };
   const fail = (text: string) => result({ content: [{ type: 'text', text }], isError: true });

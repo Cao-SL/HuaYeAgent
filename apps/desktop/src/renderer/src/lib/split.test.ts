@@ -9,6 +9,7 @@ import {
   openInSplit,
   restoreSplit,
   selectInSplit,
+  splitFields,
   type SplitSide,
   type SplitState,
 } from './split';
@@ -109,6 +110,17 @@ describe('app store', () => {
   const reset = (): void =>
     useApp.setState({ ...one(null), view: 'chat', draftProjectId: null, conversations: [conv('a', { projectId: 'p1' }), conv('b', { projectId: 'p2' }), conv('c')] });
 
+  it('删除不在屏幕上的会话：它从列表里消失，当前会话不变', () => {
+    reset();
+    useApp.getState().selectConversation('a');
+    useApp.getState().removeConversation('c');
+    expect(useApp.getState().conversations.map((c) => c.id)).toEqual(['a', 'b']);
+    expect(useApp.getState().activeId).toBe('a');
+    useApp.getState().removeConversation('a');
+    expect(useApp.getState().conversations.map((c) => c.id)).toEqual(['b']);
+    expect(useApp.getState().activeId).toBeNull();
+  });
+
   it('follows the focused side with the current project', () => {
     reset();
     useApp.getState().selectConversation('a');
@@ -141,5 +153,14 @@ describe('app store', () => {
     expect(useApp.getState()).toMatchObject({ splitId: 'b', activeId: 'b' });
     useApp.getState().removeConversation('a');
     expect(useApp.getState()).toMatchObject({ splitId: null, activeId: 'b' });
+  });
+});
+
+describe('splitFields', () => {
+  it('不在屏幕上的会话被删除：结果里不带调用方状态的其他字段', () => {
+    // 传进来的是整个应用状态；原样返回再展开，会把同一次更新里刚过滤掉的会话列表盖回去
+    const state = { activeId: 'a', mainId: null, splitId: null, splitFocus: 'main' as const, mainSlot: 0 as const, conversations: ['a', 'b'] };
+    expect(dropFromSplit(state, 'b')).toBe(state);
+    expect(splitFields(dropFromSplit(state, 'b'))).toEqual({ activeId: 'a', mainId: null, splitId: null, splitFocus: 'main', mainSlot: 0 });
   });
 });

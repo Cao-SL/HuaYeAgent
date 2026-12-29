@@ -25,7 +25,7 @@ import { API_SHAPE, EXTRA_DIRS_MAX, SIDE_HISTORY_LIMIT, SIDE_HISTORY_MAX_CHARS, 
 import type { AgentService } from './agent-service';
 import type { AssetStore } from './assets';
 import type { CheckpointManager } from './checkpoints';
-import { createEntry, listDir, readProjectFile, readProjectPdf, renameEntry, resolveInProject, searchFiles, writeProjectFile } from './files';
+import { createEntry, listDir, readApprovalTarget, readProjectFile, readProjectPdf, renameEntry, resolveInProject, searchFiles, writeProjectFile } from './files';
 import { planLocalLink } from './local-link';
 import { gitBranches, gitCheckout, gitCommit, gitInit, gitShow, gitStage, gitStatus, gitUnstage } from './git';
 import type { McpService } from './mcp-service';
@@ -299,6 +299,7 @@ const SCHEMAS: Schemas = {
   files: {
     list: t(id, relPath),
     read: t(id, relPath),
+    readForApproval: t(id, id),
     readPdf: t(id, relPath),
     write: t(id, relPath, z.string().max(20_000_000)),
     create: t(id, relPath, z.enum(['file', 'dir'])),
@@ -739,6 +740,7 @@ export function registerIpc(d: IpcDeps): void {
     files: {
       list: async (pid, dir) => listDir(projectRoot(pid), dir),
       read: async (pid, p) => readProjectFile(projectRoot(pid), p),
+      readForApproval: async (cid, requestId) => readApprovalTarget(d.pendingApprovals(cid).find((r) => r.id === requestId)),
       readPdf: async (pid, p) => readProjectPdf(projectRoot(pid), p),
       write: async (pid, p, content) => writeProjectFile(projectRoot(pid), p, content),
       create: async (pid, p, type) => createEntry(projectRoot(pid), p, type),

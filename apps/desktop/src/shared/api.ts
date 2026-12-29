@@ -428,6 +428,8 @@ export interface HuayeApi {
   files: {
     list(projectId: string, dir: string): Promise<FileNode[]>;
     read(projectId: string, path: string): Promise<{ content: string; binary: boolean; size: number }>;
+    /** 一次待批准的写入将要覆盖的文件现在的内容；文件可以在项目之外 */
+    readForApproval(conversationId: string, requestId: string): Promise<{ content: string; binary: boolean; size: number }>;
     /** PDF 原始字节，交给渲染进程的 pdf.js；只接受项目内 .pdf */
     readPdf(projectId: string, path: string): Promise<Uint8Array>;
     write(projectId: string, path: string, content: string): Promise<void>;
@@ -653,7 +655,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   chat: ['send', 'unqueue', 'steer', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns', 'suggestNext'],
   side: ['ask', 'cancel'],
   projects: ['list', 'add', 'update', 'remove', 'pickDir'],
-  files: ['list', 'read', 'readPdf', 'write', 'create', 'rename', 'delete', 'reveal', 'open', 'search', 'openLink'],
+  files: ['list', 'read', 'readForApproval', 'readPdf', 'write', 'create', 'rename', 'delete', 'reveal', 'open', 'search', 'openLink'],
   assets: ['import', 'get', 'list', 'saveAs', 'delete'],
   decks: ['get', 'list', 'save', 'exportPptx'],
   permissions: ['rules', 'addRule', 'deleteRule', 'audit'],
