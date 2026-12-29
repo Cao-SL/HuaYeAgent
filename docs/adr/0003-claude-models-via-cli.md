@@ -38,9 +38,9 @@ ADR 0002 决定 harness 全部自研，并否决了「Claude 用官方引擎、�
 
 ### 2. 直接启动用户安装的 CLI
 
-- HuaYe 只检测 `claude` 的路径和版本，不随包分发，也不修改它。
+- HuaYe 只检测 `claude` 的路径和版本，不随包分发，也不修改它。不使用 Claude Desktop 自带的那份 CLI：它不在 PATH 中，路径随版本变化，由桌面版自行更新。
 - 每轮对话启动一个 `claude -p` 进程，用 `stream-json` 输出，转成现有的 `AgentEvent`。
-- 端点和密钥取自 HuaYe 的服务商配置，请求头与现有 Anthropic 适配器一致：官方地址用 `ANTHROPIC_API_KEY`；第三方地址用 `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`（发 Bearer），并在 `ANTHROPIC_CUSTOM_HEADERS` 里补 `x-api-key` 和用户自定义头。先清掉继承来的 `ANTHROPIC_*`，防止串用身份。
+- 端点和密钥取自 HuaYe 的服务商配置，请求头与现有 Anthropic 适配器一致：官方地址用 `ANTHROPIC_API_KEY`；第三方地址用 `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`（发 Bearer），并在 `ANTHROPIC_CUSTOM_HEADERS` 里补 `x-api-key` 和用户自定义头。先清掉继承来的 `ANTHROPIC_*`、`CLAUDE_*`、`CLAUDECODE`，再写入自己的值：HuaYe 若由 Claude Desktop 等宿主启动，会继承其身份和运行参数，其中 `CLAUDE_CODE_SIMPLE=1` 还会让 hook 失效。
 - `CLAUDE_CONFIG_DIR` 指向 HuaYe 数据目录，不读写用户自己的 `~/.claude`，也不碰其登录凭据。
 - `--setting-sources user`：不加载项目里的 `.claude/settings.json`。`-p` 模式没有信任确认，陌生仓库里的 hook 会直接执行。项目记忆由 HuaYe 读取后用 `--append-system-prompt` 传入。
 
