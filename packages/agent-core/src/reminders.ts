@@ -49,6 +49,7 @@ export function diffContext(cur: TurnContext, prev: TurnContext | undefined, pro
   } else if (!cur.goal && prev?.goal) {
     out.push('用户已清除会话目标，不必再以之前的目标为准。');
   }
+  if (cur.background && prev?.background !== cur.background) out.push(cur.background);
   return out;
 }
 
