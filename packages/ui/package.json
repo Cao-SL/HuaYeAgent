@@ -11,6 +11,9 @@
   "dependencies": {
     "@codemirror/language-data": "^6.5.2",
     "@codemirror/merge": "^6.13.0",
+    "@huaye/pptx": "workspace:*",
+    "@huaye/shared": "workspace:*",
+    "@radix-ui/react-context-menu": "^2",
     "@radix-ui/react-dialog": "^1.3.1",
     "@radix-ui/react-dropdown-menu": "^2.2.1",
     "@radix-ui/react-popover": "^1.3.1",
@@ -31,8 +34,6 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "shiki": "^4.6.0",
-    "sonner": "^2.0.8",
-    "@huaye/shared": "workspace:*",
-    "@huaye/pptx": "workspace:*"
+    "sonner": "^2.0.8"
   }
 }
