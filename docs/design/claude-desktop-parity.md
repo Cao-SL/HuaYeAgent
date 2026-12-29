@@ -1,6 +1,6 @@
 # 与 Claude Desktop 的功能对照
 
-> 2026-12-30 起草，待用户确认。依据是公开文档 [Desktop](https://code.claude.com/docs/en/desktop) 和 [定时任务](https://code.claude.com/docs/en/desktop-scheduled-tasks)，没有拆解或复制它的程序。
+> 2026-12-30 起草，同日用户确认并要求全部实现。依据是公开文档 [Desktop](https://code.claude.com/docs/en/desktop) 和 [定时任务](https://code.claude.com/docs/en/desktop-scheduled-tasks)，没有拆解或复制它的程序。
 > 用户要求：「界面可以重写」「不仅仅是界面，功能上尽量也要还原」。
 > 名称、Logo、图标、插画、专用字体和成套配色不照搬（[ADR 0002](../adr/0002-self-built-harness.md) 第 7 节）。
 
