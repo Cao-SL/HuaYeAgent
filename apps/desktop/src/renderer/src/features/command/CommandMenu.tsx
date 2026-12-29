@@ -33,6 +33,7 @@ import { MODES } from '../../lib/modes';
 import { THINKING_LEVELS, thinkingLevelPatch } from '../../lib/thinking';
 import { displayTitle } from '../../lib/format';
 import { api } from '../../lib/api';
+import { steerQueued } from '../../lib/steer';
 import { useActiveConversation, useApp } from '../../stores/app';
 import { useChat } from '../../stores/chat';
 import { runCommand, focusComposer } from './use-shortcuts';
@@ -149,7 +150,7 @@ export function CommandMenu(): ReactElement {
         icon: <Zap {...ICON} />,
         shortcut: sendOnEnter ? 'Mod+Enter' : 'Mod+Shift+Enter',
         keywords: ['steer', 'interrupt', 'chahua', '插话', '打断'],
-        onSelect: () => void api.chat.steer(conv.id),
+        onSelect: () => void steerQueued(conv.id),
       });
     }
 

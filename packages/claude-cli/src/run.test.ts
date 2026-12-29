@@ -10,6 +10,9 @@ import { wire } from './testing/wire';
 
 const FAKE = fileURLToPath(new URL('./testing/fake-cli.mjs', import.meta.url));
 const KEY = 'sk-very-secret-key';
+// 每个用例都要启动真实的 Node 进程，机器忙时默认的 5 秒不够
+vi.setConfig({ testTimeout: 20_000 });
+
 let dir: string;
 beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'huaye-cli-'));
@@ -59,7 +62,18 @@ describe('runClaudeCli', () => {
     expect(calls[0]).toMatchObject({ prompt: '你好', system: '项目记忆' });
     expect(calls[0]?.args.join(' ')).not.toContain(KEY);
     // 令牌和提示词文件用完即删
-    expect(await readdir(path.join(dir, 'cfg'))).toEqual([]);
+    expect(await readdir(path.join(dir, 'cfg'))).toEqual(['tmp']);
+  });
+
+  it('宿主工具：配置走文件、名称换回内部 ID、产物附到结果上', async () => {
+    const { result, calls } = await run([...call('t1', 'mcp__huaye__generate_image', { prompt: '猫' }), ...say('ok')], {
+      mcpServers: { huaye: { url: 'http://127.0.0.1:1/mcp', token: 'mcp-token' } },
+      decorateResult: (r) => ({ ...r, display: [{ type: 'deck', deckId: 'd1', title: r.name }] }),
+    });
+    expect(calls[0]?.args.join(' ')).toMatch(/--mcp-config \S*mcp\.json/);
+    expect(calls[0]?.args.join(' ')).not.toContain('mcp-token');
+    expect(result.messages[0]?.content[0]).toMatchObject({ type: 'tool_call', name: 'generate_image', input: { prompt: '猫' } });
+    expect(result.messages[1]?.content[0]).toMatchObject({ name: 'generate_image', display: [{ type: 'deck', title: 'generate_image' }] });
   });
 
   it('闸门收到内部工具名，助手消息先于询问到达', async () => {

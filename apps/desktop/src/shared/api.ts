@@ -15,6 +15,8 @@ import type {
   ConversationRecord,
   DeckRecord,
   McpServerRecord,
+  CliAvailability,
+  EngineKind,
   ModelCapabilityOverrides,
   ModelLimitOverrides,
   ModelInfo,
@@ -143,6 +145,20 @@ export interface RunState {
 /** 运行中发送不会打断当前运行，而是排队；此时 queuedId 为排队项 ID，runId 为正在进行的运行 */
 export interface SendResult extends RunState {
   queuedId?: string;
+  /** 要求立即插话，但当前引擎做不到，只能等本轮结束后发送 */
+  steerDeferred?: boolean;
+}
+
+/** deferred：当前引擎不支持插话，排队内容等本轮结束后发送；none：没有运行或队列为空 */
+export type SteerResult = 'interrupted' | 'deferred' | 'none';
+
+/** 本机 Claude CLI 的检测结果 */
+export interface CliStatus {
+  state: CliAvailability;
+  version?: string;
+  minVersion: string;
+  /** state 为 unusable 时的具体原因 */
+  detail?: string;
 }
 
 /** 每个会话最多排队的条数：再多通常是误操作，也会让一次插话的上下文过长 */
@@ -189,6 +205,10 @@ export interface HuayeApi {
     models(providerId?: string): Promise<ModelRecord[]>;
     /** 手动修正识图 / 思考能力；null 恢复自动识别。返回更新后的记录（模型不存在时为 null） */
     setModelCapabilities(providerId: string, modelId: string, overrides: ModelCapabilityOverrides | null): Promise<ModelRecord | null>;
+    /** 选择由哪个引擎运行；null 恢复默认 */
+    setModelEngine(providerId: string, modelId: string, engine: EngineKind | null): Promise<ModelRecord | null>;
+    /** 本机 Claude CLI 是否可用；refresh 为 true 时重新检测，否则用缓存 */
+    cliStatus(refresh?: boolean): Promise<CliStatus>;
     /** 修正上下文窗口 / 最大输出；null 恢复自动值 */
     setModelLimits(providerId: string, modelId: string, overrides: ModelLimitOverrides | null): Promise<ModelRecord | null>;
     /** 可添加的模型清单；refresh 为 true 时重新拉取，否则优先用主进程内存里的缓存 */
@@ -228,8 +248,8 @@ export interface HuayeApi {
     send(input: SendInput): Promise<SendResult>;
     /** 撤回排队项；已被取走（已交给模型）时返回 false */
     unqueue(conversationId: string, id: string): Promise<boolean>;
-    /** 把已排队的输入立即插话（打断当前步骤）；没有运行或队列为空时返回 false */
-    steer(conversationId: string): Promise<boolean>;
+    /** 把已排队的输入立即插话（打断当前步骤） */
+    steer(conversationId: string): Promise<SteerResult>;
     stop(conversationId: string): Promise<void>;
     /** 从某条 assistant 消息处重新生成（不传则最后一条） */
     regenerate(conversationId: string, fromMessageId?: string): Promise<RunState | null>;
@@ -384,7 +404,7 @@ export interface HuayeBridge {
 export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   system: ['info', 'openExternal', 'showItemInFolder', 'minimize', 'toggleMaximize', 'close', 'setTitleBarTheme', 'notify'],
   settings: ['get', 'update', 'setSecret', 'getKv', 'setKv'],
-  providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelCapabilities', 'setModelLimits', 'catalog', 'addModels', 'addModel', 'deleteModel'],
+  providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelCapabilities', 'setModelEngine', 'cliStatus', 'setModelLimits', 'catalog', 'addModels', 'addModel', 'deleteModel'],
   conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'branches', 'compact', 'goal', 'setGoal', 'contextStart', 'setContextStart'],
   chat: ['send', 'unqueue', 'steer', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
   projects: ['list', 'add', 'update', 'remove'],

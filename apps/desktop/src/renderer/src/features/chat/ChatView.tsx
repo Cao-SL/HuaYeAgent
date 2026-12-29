@@ -13,6 +13,7 @@ import {
 } from '@huaye/ui';
 import type { CanonicalMessage, PermissionMode } from '@huaye/shared';
 import { api, isMac, isWin, modKey } from '../../lib/api';
+import { noticeSteerDeferred, steerQueued } from '../../lib/steer';
 import { displayTitle, formatDuration } from '../../lib/format';
 import { useActiveConversation, useApp } from '../../stores/app';
 import { indexToolResults, isToolResultMessage, useChat } from '../../stores/chat';
@@ -378,6 +379,7 @@ export function ChatView(): ReactElement {
       }
       scroll.pin();
       const r = await api.chat.send({ conversationId: cid, text, attachments, providerId: model.providerId, model: model.model, mode, thinking: settings.thinkingEnabled, thinkingEffort: settings.thinkingEffort, ...(steer ? { steer } : {}) });
+      if (r.steerDeferred) noticeSteerDeferred();
       if (r.queuedId) useChat.getState().addQueued(cid, { id: r.queuedId, text, attachments });
       return true;
     } catch (e) {
@@ -408,7 +410,7 @@ export function ChatView(): ReactElement {
       onEditLast={editLast}
       queued={queued}
       onUnqueue={(id) => (activeId ? useChat.getState().unqueue(activeId, id) : Promise.resolve(null))}
-      onSteer={() => void (activeId && api.chat.steer(activeId))}
+      onSteer={() => void (activeId && steerQueued(activeId))}
       returnedCount={returnedCount}
       takeReturned={() => (activeId ? useChat.getState().takeReturned(activeId) : [])}
       contextMeter={conv ? <ContextMeter conversation={conv} messages={messages} liveUsage={run?.usage} model={model} /> : null}

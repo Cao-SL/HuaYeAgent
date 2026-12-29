@@ -10,6 +10,7 @@ import { SkillsService } from './skills-service';
 import { AgentService } from './agent-service';
 import { AssetStore } from './assets';
 import { CheckpointManager } from './checkpoints';
+import { ClaudeCliService } from './claude-cli-service';
 import { parseFileUrl, previewMime, resolveInProject, watchProject } from './files';
 import { registerIpc } from './ipc';
 import { McpService } from './mcp-service';
@@ -164,6 +165,9 @@ async function bootstrap(): Promise<void> {
   const media = new MediaService(store);
   const web = new WebService(store);
   const skills = new SkillsService(dataDir);
+  const cli = new ClaudeCliService();
+  // 提前检测，第一次对话就不用等
+  void cli.detect();
   const mcp = new McpService(store, (s) => send('mcp:status', s));
   const terminal = new TerminalService(
     (id, data) => send('terminal:data', { id, data }),
@@ -183,6 +187,7 @@ async function bootstrap(): Promise<void> {
     media,
     web,
     skills,
+    cli,
     dataDir,
     broadcast: (e) => send('agent:event', e),
     conversationUpdated: (c) => send('conversation:updated', c),
@@ -302,6 +307,7 @@ async function bootstrap(): Promise<void> {
     mcp,
     terminal,
     skills,
+    cli,
     updates,
     dataDir,
     getWindow: () => win,

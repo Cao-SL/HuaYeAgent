@@ -25,6 +25,22 @@ if (process.env.FAKE_CLI_MISSING_SESSION && opt('--resume')) {
   process.exit(1);
 }
 
+/** 与真实 CLI 一样，把调用 ID 放在 _meta 里 */
+async function callMcp(name, args, id) {
+  const [, server, ...rest] = name.split('__');
+  const cfg = opt('--mcp-config') && JSON.parse(readFileSync(opt('--mcp-config'), 'utf8')).mcpServers[server];
+  if (!cfg) return { content: 'ran' };
+  const res = await fetch(cfg.url, {
+    method: 'POST',
+    headers: { ...cfg.headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: rest.join('__'), arguments: args, _meta: { 'claudecode/toolUseId': id } } }),
+  }).catch(() => null);
+  if (!res?.ok) return { content: `MCP HTTP ${res?.status ?? '无法连接'}` };
+  const text = await res.text();
+  const { result, error } = JSON.parse(text.split('\n').find((l) => l.startsWith('data: '))?.slice(6) ?? text);
+  return error ? { content: error.message, is_error: true } : { content: result.content, ...(result.isError ? { is_error: true } : {}) };
+}
+
 for (const step of JSON.parse(readFileSync(process.env.FAKE_CLI_SCENARIO, 'utf8'))) {
   if (step.out) print(step.out);
   if (step.raw) process.stdout.write(step.raw);
@@ -39,9 +55,10 @@ for (const step of JSON.parse(readFileSync(process.env.FAKE_CLI_SCENARIO, 'utf8'
     });
     const decision = res.ok ? (await res.json()).hookSpecificOutput : { permissionDecision: 'deny', permissionDecisionReason: `HTTP ${res.status}` };
     const ok = decision.permissionDecision === 'allow';
+    const ran = !ok ? null : input.tool_name.startsWith('mcp__') ? await callMcp(input.tool_name, input.tool_input, input.tool_use_id) : { content: 'ran' };
     print({
       type: 'user',
-      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: input.tool_use_id, content: ok ? 'ran' : decision.permissionDecisionReason, ...(ok ? {} : { is_error: true }) }] },
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: input.tool_use_id, ...(ran ?? { content: decision.permissionDecisionReason, is_error: true }) }] },
     });
   }
   if (step.exit !== undefined) process.exit(step.exit);

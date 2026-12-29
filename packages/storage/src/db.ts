@@ -171,6 +171,10 @@ const MIGRATIONS: string[] = [
   `
   CREATE INDEX IF NOT EXISTS idx_msg_usage_time ON messages(created_at) WHERE role = 'assistant';
   `,
+  // M6-27：用户为模型手动选择的引擎（cli / builtin）；NULL 表示跟随默认
+  `
+  ALTER TABLE models ADD COLUMN engine TEXT;
+  `,
 ];
 
 export type Db = DatabaseSync;

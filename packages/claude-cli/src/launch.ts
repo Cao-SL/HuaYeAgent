@@ -1,4 +1,5 @@
-import { sanitizeEnv } from '@huaye/sandbox';
+import path from 'node:path';
+import { isWithin, sanitizeEnv } from '@huaye/sandbox';
 
 export interface CliEndpoint {
   /** 不填为官方地址 */
@@ -8,6 +9,14 @@ export interface CliEndpoint {
   headers?: Record<string, string>;
   /** 第三方模型名 CLI 不认识时会按 1M 窗口处理，导致压缩过晚，所以要显式告知 */
   contextWindow?: number;
+  /** 单次回复的输出上限；不填用 CLI 的默认值 */
+  maxOutputTokens?: number;
+}
+
+/** 宿主在本机提供的 MCP 服务 */
+export interface CliMcpServer {
+  url: string;
+  token: string;
 }
 
 /**
@@ -57,8 +66,23 @@ export function buildCliSettings(gate: { url: string; token: string }): Record<s
   };
 }
 
+/** 长耗时工具（视频生成等）由宿主自己控制超时，CLI 不应抢先放弃 */
+const MCP_TIMEOUT_MS = 86_400_000;
+
+export function buildMcpConfig(servers: Record<string, CliMcpServer>): Record<string, unknown> {
+  return {
+    mcpServers: Object.fromEntries(
+      Object.entries(servers).map(([name, s]) => [
+        name,
+        { type: 'http', url: s.url, headers: { Authorization: `Bearer ${s.token}` }, timeout: MCP_TIMEOUT_MS },
+      ]),
+    ),
+  };
+}
+
 export interface CliArgsInput {
   settingsFile: string;
+  mcpConfigFile?: string;
   systemPromptFile?: string;
   resume?: string;
   maxTurns?: number;
@@ -86,10 +110,26 @@ export function buildCliArgs(o: CliArgsInput): string[] {
     '--tools',
     (o.tools ?? DEFAULT_CLI_TOOLS).join(','),
   ];
+  if (o.mcpConfigFile) args.push('--mcp-config', o.mcpConfigFile);
   if (o.systemPromptFile) args.push('--append-system-prompt-file', o.systemPromptFile);
   if (o.maxTurns !== undefined) args.push('--max-turns', String(o.maxTurns));
   if (o.resume) args.push('--resume', o.resume);
   return args;
+}
+
+/** CLI 的临时目录。放进配置目录，后台任务的输出才在已知位置 */
+export function cliTmpDir(configDir: string): string {
+  return path.join(configDir, 'tmp');
+}
+
+/**
+ * 是否为 CLI 自己落盘的工具输出（过长的命令输出、后台任务日志）。它会让模型再去读这些文件，
+ * 位置在项目外，不识别的话每次都要用户批准。配置目录里还有令牌和历史，所以只认这两处。
+ */
+export function isCliArtifact(configDir: string, file: string): boolean {
+  if (isWithin(file, cliTmpDir(configDir))) return true;
+  const projects = path.join(configDir, 'projects');
+  return isWithin(file, projects) && path.relative(projects, file).split(path.sep).includes('tool-results');
 }
 
 /** 宿主（如 Claude Desktop）留下的身份与运行参数；CLAUDE_CODE_SIMPLE=1 还会让 hook 整个失效 */
@@ -135,7 +175,11 @@ export function buildCliEnv(base: NodeJS.ProcessEnv, endpoint: CliEndpoint, conf
       ANTHROPIC_DEFAULT_SONNET_MODEL: endpoint.model,
       ANTHROPIC_DEFAULT_OPUS_MODEL: endpoint.model,
       ...(endpoint.contextWindow ? { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(endpoint.contextWindow) } : {}),
+      ...(endpoint.maxOutputTokens ? { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(endpoint.maxOutputTokens) } : {}),
       CLAUDE_CONFIG_DIR: configDir,
+      CLAUDE_CODE_TMPDIR: cliTmpDir(configDir),
+      // 权限检查按项目根目录解析命令里的相对路径；不复位的话，cd 之后两边看到的就不是同一个文件
+      CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1',
       // 不设时模型执行的命令能从环境变量里读到 API key
       CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',

@@ -6,6 +6,8 @@ import type { CanonicalMessage } from '@huaye/shared';
  */
 export const goalKey = (conversationId: string): string => `goal:${conversationId}`;
 export const contextStartKey = (conversationId: string): string => `contextStart:${conversationId}`;
+/** Claude CLI 的会话缓存（CliSessionState）。丢弃它总是安全的：下一轮会带着历史重建 */
+export const cliSessionKey = (conversationId: string): string => `cliSession:${conversationId}`;
 
 export const GOAL_MAX_CHARS = 2000;
 

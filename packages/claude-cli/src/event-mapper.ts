@@ -52,6 +52,8 @@ export interface MapperOptions {
   providerId: string;
   model: string;
   emit(e: AgentEvent): void;
+  /** 落库和显示前补充结果：CLI 不会带回只给界面看的产物 */
+  decorateResult?(result: ToolResultBlock): ToolResultBlock;
 }
 
 /**
@@ -264,13 +266,14 @@ export class CliEventMapper {
   }
 
   private settle(p: { call: ToolCallBlock; started: number }, content: Array<TextBlock | ImageBlock>, isError: boolean): void {
-    const result: ToolResultBlock = {
+    const raw: ToolResultBlock = {
       type: 'tool_result',
       callId: p.call.id,
       name: p.call.name,
       content,
       ...(isError ? { isError: true } : {}),
     };
+    const result = this.o.decorateResult?.(raw) ?? raw;
     this.pending.delete(p.call.id);
     this.results.set(p.call.id, result);
     this.o.emit({ type: 'tool_result', runId: this.o.runId, result, durationMs: Date.now() - p.started });

@@ -1,0 +1,238 @@
+import { isCliArtifact, runClaudeCli, type ClaudeCliParams, type ClaudeCliResult, type CliCommand, type CliSessionState, type GateCall, type GateDecision } from '@huaye/claude-cli';
+import { ANTHROPIC_STYLE, diffContext, reminderBlock, type AgentDeps, type HarnessProfile, type Tool, type ToolOutput } from '@huaye/agent-core';
+import {
+  newId,
+  type AgentEvent,
+  type ApprovalRequest,
+  type CanonicalMessage,
+  type Decision,
+  type GuardedFs,
+  type ModelInfo,
+  type ProviderConfig,
+  type ToolResultBlock,
+  type TurnContext,
+} from '@huaye/shared';
+import type { ToolServices } from '@huaye/tools';
+import { hostToolName, hostTools, startHostTools } from './cli-host-tools';
+import { describeCliCall, resolveRealPaths } from './cli-policy';
+
+/** 任务清单、网页读取、技能由 HuaYe 提供：界面要能显示清单，而 CLI 的网页工具依赖访问 claude.ai */
+const PROJECT_TOOLS = ['Read', 'Edit', 'Write', 'NotebookEdit', 'Bash', 'PowerShell', 'Glob', 'Grep', 'Task', 'TaskStop'];
+
+const DEFAULT_TOOL_TIMEOUT = 120_000;
+
+/** 提醒里提到的工具要用 CLI 里的名字 */
+const CLI_PROFILE: HarnessProfile = { ...ANTHROPIC_STYLE, toolNames: { ...ANTHROPIC_STYLE.toolNames, skill: hostToolName('skill') } };
+
+export interface CliSystemPromptInput {
+  globalInstructions?: string;
+  custom?: string;
+  projectMemory?: string;
+}
+
+/** 只补充 CLI 不知道的内容；工作准则和工具说明用它自带的 */
+export function buildCliSystemPrompt(i: CliSystemPromptInput): string {
+  const parts: string[] = [];
+  if (i.globalInstructions?.trim()) parts.push(`## 用户的通用指示\n${i.globalInstructions.trim()}`);
+  if (i.custom?.trim()) parts.push(`## 本会话的额外指示\n${i.custom.trim()}`);
+  if (i.projectMemory?.trim()) parts.push(`## 项目说明（来自项目中的 AGENTS.md / CLAUDE.md，请遵守）\n${i.projectMemory.trim().slice(0, 20_000)}`);
+  return parts.join('\n\n');
+}
+
+/**
+ * 把环境信息附在本轮消息末尾。每轮都给完整状态，不与上一轮比较：
+ * 是续接会话还是带历史重建由引擎决定，这里无法知道 CLI 是否已经看过上一轮的信息。
+ */
+export function withTurnContext(history: CanonicalMessage[], context: TurnContext, previousGoal?: string): CanonicalMessage[] {
+  const lines = diffContext(context, undefined, CLI_PROFILE);
+  if (previousGoal && !context.goal) lines.push(...diffContext(context, { ...context, goal: previousGoal }, CLI_PROFILE));
+  const last = history.at(-1);
+  if (!last || last.role !== 'user' || !lines.length) return history;
+  return [...history.slice(0, -1), { ...last, content: [...last.content, { type: 'text', text: `\n\n${reminderBlock(lines)}` }] }];
+}
+
+/** 图片和文件传不进 CLI；只看用户发的，工具读到的图片由 CLI 自己处理 */
+export function hasUserAttachments(history: CanonicalMessage[]): boolean {
+  return history.some((m) => m.role === 'user' && m.content.some((b) => b.type === 'image' || b.type === 'file'));
+}
+
+export interface CliTurnParams {
+  runId: string;
+  conversationId: string;
+  command: CliCommand;
+  provider: ProviderConfig;
+  model: string;
+  info: Pick<ModelInfo, 'contextWindow'> & { limitOverrides?: { maxOutputTokens?: number } };
+  cwd: string;
+  projectRoot: string | null;
+  configDir: string;
+  systemPrompt: string;
+  history: CanonicalMessage[];
+  contextStart: string | null;
+  session: CliSessionState | null;
+  maxSteps: number;
+  signal: AbortSignal;
+  /** 越界与敏感目录检查；不要传带快照的包装 */
+  fs: GuardedFs;
+  snapshot(absPath: string): Promise<void>;
+  /** 测试注入 */
+  baseEnv?: ClaudeCliParams['baseEnv'];
+}
+
+/** 用 Claude CLI 跑一轮，权限、审批、审计、检查点沿用与自研引擎相同的依赖。 */
+export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams): Promise<ClaudeCliResult> {
+  const tools = hostTools(deps.tools);
+  /** 闸门已放行、等待 MCP 服务来取的调用 */
+  const approved = new Map<string, { cliName: string; input: unknown }>();
+  const outputs = new Map<string, ToolOutput>();
+  const audits = new Map<string, number>();
+  let snapshots = Promise.resolve();
+
+  const settleAudit = (callId: string, outcome: 'ok' | 'error' | 'denied' | 'cancelled') => {
+    const id = audits.get(callId);
+    if (id !== undefined) deps.auditOutcome?.(id, outcome);
+    audits.delete(callId);
+  };
+  const deny = (callId: string, reason: string, outcome: 'denied' | 'cancelled' = 'denied'): GateDecision => {
+    settleAudit(callId, outcome);
+    return { allow: false, reason };
+  };
+
+  const gate = async (call: GateCall, signal: AbortSignal): Promise<GateDecision> => {
+    const described = describeCliCall(call, deps.tools, tools, deps.describeContext());
+    if (!described.ok) return { allow: false, reason: described.error };
+    const { action } = described;
+
+    let real: string[] = [];
+    let violation: string | undefined;
+    if (action.paths?.length && (action.kind === 'read' || action.kind === 'write')) {
+      try {
+        const r = await resolveRealPaths(action.paths, action.kind, p.fs, p.projectRoot);
+        real = r.real;
+        action.paths = action.kind === 'read' && real.every((f) => isCliArtifact(p.configDir, f)) ? [] : r.check;
+      } catch (e) {
+        violation = e instanceof Error ? e.message : String(e);
+      }
+    }
+    const decision: Decision = violation ? { verdict: 'deny', reason: violation } : deps.permissions.check(action, deps.permissionContext());
+    const block = { type: 'tool_call' as const, id: call.id, name: call.name, input: call.input };
+    const auditId = deps.audit?.(action, decision, block);
+    if (auditId !== undefined) audits.set(call.id, auditId);
+    if (decision.verdict === 'deny') return deny(call.id, `操作被权限策略拒绝：${decision.reason}`);
+
+    if (decision.verdict === 'ask') {
+      const request: ApprovalRequest = {
+        id: newId('apr'),
+        runId: p.runId,
+        conversationId: p.conversationId,
+        callId: call.id,
+        action,
+        reason: decision.reason,
+        ...(decision.reasonRef ? { reasonRef: decision.reasonRef } : {}),
+      };
+      deps.emit({ type: 'approval_request', runId: p.runId, request });
+      let resp;
+      try {
+        resp = await deps.requestApproval(request, signal);
+      } catch {
+        return deny(call.id, '运行已结束', 'cancelled');
+      }
+      deps.emit({ type: 'approval_resolved', runId: p.runId, requestId: request.id, choice: resp.choice });
+      if (resp.choice === 'deny') {
+        return deny(call.id, `用户拒绝了此操作${resp.feedback ? `，理由：${resp.feedback}` : ''}。请根据用户意见调整方案，不要重复相同的请求。`);
+      }
+    }
+
+    if (action.kind === 'write') {
+      // 并行的子代理可能同时改文件，快照要排队，否则会各自新建一份检查点
+      const next = snapshots.then(async () => {
+        for (const f of real) await p.snapshot(f);
+      });
+      snapshots = next.catch(() => undefined);
+      await next;
+    }
+    if (tools.has(call.cliName)) approved.set(call.id, { cliName: call.cliName, input: call.input });
+    return { allow: true };
+  };
+
+  const execute = async (callId: string, fullName: string): Promise<ToolOutput> => {
+    const ok = approved.get(callId);
+    approved.delete(callId);
+    const tool = tools.get(fullName);
+    if (!ok || !tool || ok.cliName !== fullName) return { content: [{ type: 'text', text: '调用未经批准，已拒绝。' }], isError: true };
+    const out = await runHostTool(deps, tool, { id: callId, input: ok.input, runId: p.runId, signal: p.signal });
+    outputs.set(callId, out);
+    return out;
+  };
+
+  const emit = (e: AgentEvent) => {
+    if (e.type === 'tool_result') settleAudit(e.result.callId, p.signal.aborted ? 'cancelled' : e.result.isError ? 'error' : 'ok');
+    deps.emit(e);
+  };
+
+  const server = await startHostTools(tools, execute);
+  try {
+    return await runClaudeCli({
+      runId: p.runId,
+      conversationId: p.conversationId,
+      command: p.command,
+      endpoint: {
+        ...(p.provider.baseURL ? { baseURL: p.provider.baseURL } : {}),
+        apiKey: p.provider.apiKey,
+        model: p.model,
+        ...(p.provider.extraHeaders ? { headers: p.provider.extraHeaders } : {}),
+        contextWindow: p.info.contextWindow,
+        ...(p.info.limitOverrides?.maxOutputTokens ? { maxOutputTokens: p.info.limitOverrides.maxOutputTokens } : {}),
+      },
+      providerId: p.provider.id,
+      cwd: p.cwd,
+      configDir: p.configDir,
+      appendSystemPrompt: p.systemPrompt,
+      history: p.history,
+      contextStart: p.contextStart,
+      session: p.session,
+      maxTurns: p.maxSteps,
+      // 没有打开项目时与内置引擎一致：不提供文件和命令工具
+      tools: p.projectRoot ? PROJECT_TOOLS : [],
+      mcpServers: server.servers,
+      decorateResult: (r) => withHostOutput(r, outputs.get(r.callId)),
+      signal: p.signal,
+      gate,
+      emit,
+      ...(p.baseEnv ? { baseEnv: p.baseEnv } : {}),
+    });
+  } finally {
+    await server.close();
+  }
+}
+
+/** 用工具的原始输出代替 CLI 转述的版本，并带上只给界面看的产物 */
+function withHostOutput(r: ToolResultBlock, out: ToolOutput | undefined): ToolResultBlock {
+  if (!out) return r;
+  return { ...r, ...(r.isError ? {} : { content: out.content }), ...(out.display?.length ? { display: out.display } : {}) };
+}
+
+async function runHostTool(
+  deps: AgentDeps<ToolServices>,
+  tool: Tool<unknown, ToolServices>,
+  c: { id: string; input: unknown; runId: string; signal: AbortSignal },
+): Promise<ToolOutput> {
+  const fail = (text: string): ToolOutput => ({ content: [{ type: 'text', text }], isError: true });
+  const parsed = tool.inputSchema.safeParse(c.input ?? {});
+  if (!parsed.success) return fail('参数校验失败');
+  const ms = tool.timeoutMs ?? DEFAULT_TOOL_TIMEOUT;
+  const timeout = AbortSignal.timeout(ms);
+  const signal = AbortSignal.any([c.signal, timeout]);
+  try {
+    const ctx = deps.toolContext({ type: 'tool_call', id: c.id, name: tool.name, input: parsed.data }, signal, (text) =>
+      deps.emit({ type: 'tool_progress', runId: c.runId, callId: c.id, text }),
+    );
+    return await Promise.race([
+      tool.execute(parsed.data, ctx),
+      // 工具可能不理会取消信号，不能因此一直占着
+      new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error(timeout.aborted ? `超过 ${ms / 1000} 秒未完成` : '已取消')), { once: true })),
+    ]);
+  } catch (e) {
+    return fail(`工具执行出错：${e instanceof Error ? e.message : String(e)}`);
+  }
+}

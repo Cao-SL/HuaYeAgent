@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildCliArgs, buildCliEnv, buildCliSettings } from './launch';
+import path from 'node:path';
+import { buildCliArgs, buildCliEnv, buildCliSettings, isCliArtifact } from './launch';
 import { compareVersions, detectClaudeCli, findClaudeCli } from './locate';
 import { fileURLToPath } from 'node:url';
 
@@ -42,6 +43,20 @@ describe('buildCliEnv', () => {
 
   it('本机地址不走代理，保留用户原有的例外', () => {
     expect(buildCliEnv({ no_proxy: 'corp.test' }, third, '/cfg').NO_PROXY).toBe('corp.test,127.0.0.1,localhost');
+  });
+});
+
+describe('isCliArtifact', () => {
+  const cfg = path.resolve('/data/cli');
+  it.each([
+    ['projects/p/s/tool-results/a.txt', true],
+    ['tmp/claude/x/tasks/b.output', true],
+    ['projects/p/s.jsonl', false],
+    ['run-1/mcp.json', false],
+    ['tmp/../run-1/settings.json', false],
+    ['../tool-results/a.txt', false],
+  ])('%s → %s', (rel, expected) => {
+    expect(isCliArtifact(cfg, path.join(cfg, rel))).toBe(expected);
   });
 });
 

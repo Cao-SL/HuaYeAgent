@@ -25,6 +25,7 @@ import { useApp } from '../../stores/app';
 import type { LiveMessage, LiveRun } from '../../stores/chat';
 import { ToolCallItem, type ToolStatus } from './ToolCallItem';
 import { DisplayBlocks } from './DisplayBlocks';
+import { EngineBadge } from './EngineBadge';
 import { openLink } from '../../lib/open-link';
 import { useT } from '../../i18n';
 
@@ -404,7 +405,7 @@ export const AssistantMessage = memo(function AssistantMessage({
         <div className="mt-1 flex h-6 items-center gap-0.5">
           {runEnd?.reason === 'done' && <RunEndNotice info={runEnd} />}
           {actions && branch && <BranchSwitcher branch={branch} />}
-          <span className={cn('flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100', !actions && 'hidden', runEnd?.reason === 'done' && 'ml-2')}>
+          <span className={cn('flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100', !actions && 'hidden', runEnd?.reason === 'done' && 'ml-2')}>
             {text && <CopyButton text={text} />}
             {onRegenerate && (
               <IconButton size="xs" label={t('message.regenerate')} icon={<RefreshCw />} onClick={onRegenerate} />
@@ -416,6 +417,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                   ` · ${formatTokens(usage.inputTokens + (usage.cacheReadTokens ?? 0))} → ${formatTokens(usage.outputTokens)} tokens`}
               </span>
             )}
+            <EngineBadge meta={message.meta} />
           </span>
         </div>
       )}

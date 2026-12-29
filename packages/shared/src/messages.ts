@@ -2,6 +2,7 @@
  * 统一内部消息格式。三家协议只在 @huaye/providers 中出现，其余代码只认这里的类型。
  */
 
+import type { EngineFallback, EngineKind } from './engine';
 import type { PermissionMode } from './permissions';
 
 /** 媒体来源。发给 provider 前，agent-core 会把 asset 解析成 base64。 */
@@ -110,6 +111,10 @@ export interface CanonicalMessage {
     error?: string;
     /** 本轮在这条消息之后结束（仅本轮最后一条助手消息带） */
     runEnd?: RunEndInfo;
+    /** 由哪个引擎产出。旧消息、以及模型本来就用内置引擎时没有 */
+    engine?: EngineKind;
+    /** engine 为 builtin 时：本该走 CLI 却退回的原因 */
+    engineFallback?: EngineFallback;
     /** 输出途中被「立即插话」打断：只保留了已输出的部分 */
     interrupted?: boolean;
     /** 编辑重发产生的分支：同一 parent 下的兄弟版本 */

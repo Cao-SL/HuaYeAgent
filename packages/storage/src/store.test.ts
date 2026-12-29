@@ -119,6 +119,18 @@ describe('Store', () => {
     expect(s.getModel(p.id, 'glm')).toMatchObject({ contextWindow: 64_000 });
   });
 
+  it('model engine choice survives metadata refresh and can be reset', () => {
+    const p = s.upsertProvider({ name: 'A', protocol: 'anthropic', apiKey: 'k' });
+    const info = { id: 'm', providerId: p.id, displayName: 'M', contextWindow: 1, maxOutputTokens: 1, capabilities: { vision: false, tools: true, thinking: false } };
+    s.addModels(p.id, [info]);
+    expect(s.getModel(p.id, 'm')?.engine).toBeUndefined();
+    s.setModelEngine(p.id, 'm', 'cli');
+    s.refreshModelMetadata(p.id, [{ ...info, displayName: 'M2' }]);
+    expect(s.getModel(p.id, 'm')).toMatchObject({ displayName: 'M2', engine: 'cli' });
+    s.setModelEngine(p.id, 'm', null);
+    expect(s.getModel(p.id, 'm')?.engine).toBeUndefined();
+  });
+
   it('reinferModelLimits recomputes inferred values, keeps provider data, fills legacy sources', () => {
     const oa = s.upsertProvider({ name: 'Gateway', protocol: 'openai', apiKey: 'k' });
     const an = s.upsertProvider({ name: 'Anthropic', protocol: 'anthropic', apiKey: 'k' });
@@ -173,8 +185,8 @@ describe('Store', () => {
     s.updateSettings({ defaultProviderId: p.id, defaultModel: 'off-default', titleModel: 'off-title' });
 
     // 回退到 M6-13 那条之前再迁移；之后加的列先删掉，重放时才不会重复添加（之后的索引迁移带 IF NOT EXISTS，可重放）
-    s.db.exec('ALTER TABLE models DROP COLUMN limit_overrides; ALTER TABLE models DROP COLUMN limits_source;');
-    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 3}`);
+    s.db.exec('ALTER TABLE models DROP COLUMN limit_overrides; ALTER TABLE models DROP COLUMN limits_source; ALTER TABLE models DROP COLUMN engine;');
+    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 4}`);
     migrate(s.db);
 
     expect(s.listModels(p.id).map((m) => m.id).sort()).toEqual(

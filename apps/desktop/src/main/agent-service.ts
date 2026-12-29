@@ -28,17 +28,21 @@ import {
 import { createPermissionChecker, suggestPattern } from '@huaye/permissions';
 import { createExecutor, createGuardedFs, detectShell } from '@huaye/sandbox';
 import { createBuiltinTools, type ToolServices } from '@huaye/tools';
+import type { CliCommand, CliSessionState } from '@huaye/claude-cli';
 import {
   MAX_STEPS_DEFAULT,
   messageText,
   newId,
   resolveCompactionTrigger,
+  routeEngine,
   type AgentEvent,
   type ApprovalRequest,
   type ApprovalResponse,
   type CanonicalMessage,
   type ContentBlock,
   type ConversationRecord,
+  type EngineKind,
+  type EngineRoute,
   type PermissionRule,
   type ProjectRecord,
   type TurnContext,
@@ -52,6 +56,7 @@ import {
   type RunState,
   type SendInput,
   type SendResult,
+  type SteerResult,
 } from '../shared/api';
 import type { AssetStore } from './assets';
 import type { CheckpointManager } from './checkpoints';
@@ -60,7 +65,9 @@ import type { ProviderService } from './provider-service';
 import type { WebService } from './web-service';
 import type { SkillsService } from './skills-service';
 import { gitSnapshot } from './git';
-import { afterContextStart, contextStartKey, goalKey, normalizeGoal } from './session-state';
+import type { ClaudeCliService } from './claude-cli-service';
+import { buildCliSystemPrompt, hasUserAttachments, runCliTurn, withTurnContext } from './cli-engine';
+import { afterContextStart, cliSessionKey, contextStartKey, goalKey, normalizeGoal } from './session-state';
 import { InputQueue, type RunReason } from './input-queue';
 import { placeRunEnd, type RunEndEvent } from './run-end';
 import { mt, mtText } from './i18n';
@@ -86,6 +93,8 @@ interface ActiveRun {
   ctrl: AbortController;
   /** 立即插话用：只打断当前步骤，不结束整轮 */
   interrupter: StepInterrupter;
+  /** 决定引擎之前没有值 */
+  engine?: EngineKind;
 }
 
 interface PendingApproval {
@@ -102,6 +111,7 @@ export interface AgentServiceDeps {
   media: MediaService;
   web: WebService;
   skills: SkillsService;
+  cli: ClaudeCliService;
   dataDir: string;
   broadcast(event: AgentEvent & { conversationId: string }): void;
   conversationUpdated(c: ConversationRecord): void;
@@ -131,6 +141,12 @@ function describeCall(reg: ToolRegistry<ToolServices>, name: string, input: unkn
   const obj = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
   const arg = ['path', 'pattern', 'command', 'url', 'query'].map((k) => obj[k]).find((v) => typeof v === 'string');
   return `${t?.title ?? name}${typeof arg === 'string' ? ` ${arg.slice(0, 80)}` : ''}`;
+}
+
+/** 在助手消息上记下实际使用的引擎；模型本来就用内置引擎时不记，避免界面上多余的标记 */
+function tagEngine(m: CanonicalMessage, route: EngineRoute): CanonicalMessage {
+  if (m.role !== 'assistant' || (route.engine === 'builtin' && !route.fallback)) return m;
+  return { ...m, meta: { ...m.meta, engine: route.engine, ...(route.fallback ? { engineFallback: route.fallback } : {}) } };
 }
 
 const TEXT_MIME = /^(text\/|application\/(json|xml|javascript|typescript|x-yaml|yaml|toml|x-sh))/;
@@ -168,8 +184,8 @@ export class AgentService {
     const active = this.runs.get(conv.id);
     if (active) {
       const r = this.enqueue(conv.id, active.runId, input);
-      if (input.steer) active.interrupter.interrupt();
-      return r;
+      if (!input.steer) return r;
+      return this.interrupt(active) ? r : { ...r, steerDeferred: true };
     }
 
     const content = await this.buildUserContent(input.text, input.attachments ?? [], conv.id);
@@ -236,6 +252,7 @@ export class AgentService {
     store.setKv(`branches:${conversationId}`, r.book);
     // 换了一条线，之前的压缩摘要和读取记录都对应旧内容
     store.setKv(`compaction:${conversationId}`, null);
+    store.setKv(cliSessionKey(conversationId), null);
     this.readStates.delete(conversationId);
     return store.listMessages(conversationId);
   }
@@ -272,6 +289,7 @@ export class AgentService {
     store.setKv(contextStartKey(conversationId), messageId);
     // 旧摘要对应的是另一段历史：清空后它多余，撤销后它只覆盖起点之后的部分，套上去会吞掉更早的消息
     store.setKv(`compaction:${conversationId}`, null);
+    store.setKv(cliSessionKey(conversationId), null);
     return true;
   }
 
@@ -305,6 +323,8 @@ export class AgentService {
       // 历史很短时摘要可能比原文还长，存下来只会更费上下文
       if (after >= before) return { status: 'nothing' };
       store.setKv(key, r.state);
+      // CLI 的会话里还是完整历史，丢弃后下一轮带着摘要重建
+      store.setKv(cliSessionKey(conv.id), null);
       return { status: 'compacted', before, after };
     } catch (e) {
       return { status: 'error', message: (e as Error).message };
@@ -317,10 +337,16 @@ export class AgentService {
     return true;
   }
 
-  steer(conversationId: string): boolean {
+  steer(conversationId: string): SteerResult {
     const active = this.runs.get(conversationId);
-    if (!active || !this.queue.size(conversationId)) return false;
-    active.interrupter.interrupt();
+    if (!active || !this.queue.size(conversationId)) return 'none';
+    return this.interrupt(active) ? 'interrupted' : 'deferred';
+  }
+
+  /** CLI 一轮一个进程，中途塞不进新消息：排队的内容等本轮结束后自动发送 */
+  private interrupt(run: ActiveRun): boolean {
+    if (run.engine === 'cli') return false;
+    run.interrupter.interrupt();
     return true;
   }
 
@@ -597,6 +623,25 @@ export class AgentService {
     const maxTokens = info.limitOverrides?.maxOutputTokens ?? Math.min(info.maxOutputTokens || 8192, thinkingOn ? 32000 : 16000);
     const compactionKey = `compaction:${conv.id}`;
     const history = store.listMessages(conv.id);
+    /** 模型实际该看到的历史：/clear 起点之后，并套用已有摘要。预算给到无穷大，不会发请求 */
+    const visibleHistory = async () =>
+      (
+        await compactIfNeeded({
+          messages: afterContextStart(history, this.contextStart(conv.id)),
+          provider,
+          model,
+          contextWindow: info.contextWindow,
+          previous: store.getKv<CompactionState | null>(compactionKey, null),
+          triggerTokens: Number.POSITIVE_INFINITY,
+          signal: ctrl.signal,
+        })
+      ).messages;
+    const route = await this.chooseEngine(
+      { protocol: provider.config.protocol, modelId: model, engine: info.engine, sandbox: project?.sandbox },
+      visibleHistory,
+    );
+    const active = this.runs.get(conv.id);
+    if (active) active.engine = route.engine;
     const isFirstExchange = history.filter((m) => m.role === 'user').length === 1;
 
     // 本轮环境快照写进用户消息的 meta.context，由 reminders 渲染（ADR 0002 §4）
@@ -607,7 +652,8 @@ export class AgentService {
       const enabled = new Set(profile.enabledTools(tools.list().map((t) => t.name)));
       const deferred = tools
         .list()
-        .filter((t) => t.loading === 'deferred' && enabled.has(t.name))
+        // CLI 直接列出全部工具，没有「加载」这一步
+        .filter((t) => route.engine === 'builtin' && t.loading === 'deferred' && enabled.has(t.name))
         .map((t): [string, string] => [t.name, toolSummary(t as Tool<unknown, unknown>)])
         .sort((a, b) => (a[0] < b[0] ? -1 : 1));
       const goal = this.goal(conv.id);
@@ -741,19 +787,48 @@ export class AgentService {
     if (projectRoot && info.capabilities.tools) tools.register(createTaskTool(runSubagent));
 
     let lastAssistant: CanonicalMessage | undefined;
-    const result = await runAgent<ToolServices>(
-      makeDeps(
-        readState,
-        (e) => {
-          if (e.type === 'message_end') {
-            store.appendMessage(conv.id, e.message);
-            if (e.message.role === 'assistant') lastAssistant = e.message;
-          }
-          if (e.type === 'run_end') this.recordRunEnd(conv.id, runId, lastAssistant, e, emit);
-          emit(e);
+    const onEvent = (event: AgentEvent) => {
+      const e = event.type === 'message_end' ? { ...event, message: tagEngine(event.message, route) } : event;
+      if (e.type === 'message_end') {
+        store.appendMessage(conv.id, e.message);
+        if (e.message.role === 'assistant') lastAssistant = e.message;
+      }
+      if (e.type === 'run_end') this.recordRunEnd(conv.id, runId, lastAssistant, e, route, emit);
+      emit(e);
+    };
+
+    const runCli = async (command: CliCommand) => {
+      const visible = await visibleHistory();
+      const previous = visible.filter((m) => m.role === 'user').at(-2)?.meta?.context;
+      const context = turnUser?.meta?.context;
+      const r = await runCliTurn(makeDeps(readState, onEvent, tools), {
+        runId,
+        conversationId: conv.id,
+        command,
+        provider: provider.config,
+        model,
+        info,
+        cwd,
+        projectRoot,
+        configDir: join(this.d.dataDir, 'claude-cli'),
+        systemPrompt: buildCliSystemPrompt({ globalInstructions: settings.globalInstructions, custom: conv.systemPrompt, projectMemory: memory }),
+        history: context ? withTurnContext(visible, context, previous?.goal) : visible,
+        contextStart: this.contextStart(conv.id),
+        session: store.getKv<CliSessionState | null>(cliSessionKey(conv.id), null),
+        maxSteps: settings.maxSteps ?? MAX_STEPS_DEFAULT,
+        signal: ctrl.signal,
+        fs: baseFs,
+        snapshot: async (p) => {
+          if (projectRoot) await this.d.checkpoints.snapshot({ conversationId: conv.id, runId, projectRoot }, p);
         },
-        tools,
-      ),
+      });
+      store.setKv(cliSessionKey(conv.id), r.session);
+      if (r.reason === 'error') this.d.cli.invalidate();
+      return r;
+    };
+
+    const runBuiltin = () => runAgent<ToolServices>(
+      makeDeps(readState, onEvent, tools),
       {
         runId,
         conversationId: conv.id,
@@ -797,6 +872,8 @@ export class AgentService {
       },
     );
 
+    const result = route.command ? await runCli(route.command) : await runBuiltin();
+
     // 标题
     const fresh = store.getConversation(conv.id);
     if (fresh && isFirstExchange && fresh.title === '新对话') {
@@ -818,18 +895,37 @@ export class AgentService {
     return result.reason;
   }
 
+  /** 决定本轮引擎。检测 CLI 和整理历史都有代价，只在确实可能走 CLI 时才做 */
+  private async chooseEngine(
+    base: Pick<Parameters<typeof routeEngine>[0], 'protocol' | 'modelId' | 'engine' | 'sandbox'>,
+    visibleHistory: () => Promise<CanonicalMessage[]>,
+  ): Promise<EngineRoute & { command?: CliCommand }> {
+    const optimistic = routeEngine({ ...base, hasAttachments: false, cli: 'ok' });
+    if (optimistic.engine === 'builtin') return optimistic;
+    const detection = await this.d.cli.detect();
+    const route = routeEngine({
+      ...base,
+      hasAttachments: hasUserAttachments(await visibleHistory()),
+      cli: detection.ok ? 'ok' : detection.reason,
+    });
+    return route.engine === 'cli' && detection.ok ? { ...route, command: detection.command } : route;
+  }
+
   /** 结束原因先落库再广播 run_end：界面收到 run_end 时消息上已经带着原因 */
   private recordRunEnd(
     conversationId: string,
     runId: string,
     last: CanonicalMessage | undefined,
     end: RunEndEvent,
+    route: EngineRoute,
     emit: (e: AgentEvent) => void,
   ): void {
     const placed = placeRunEnd(last, end);
-    if ('update' in placed) this.d.store.updateMessage(placed.update);
-    else this.d.store.appendMessage(conversationId, placed.append);
-    emit({ type: 'message_end', runId, message: 'update' in placed ? placed.update : placed.append });
+    // 还没有回复就出错时，这里会新建一条消息，同样要带上引擎，否则看不出是谁报的错
+    const message = tagEngine('update' in placed ? placed.update : placed.append, route);
+    if ('update' in placed) this.d.store.updateMessage(message);
+    else this.d.store.appendMessage(conversationId, message);
+    emit({ type: 'message_end', runId, message });
   }
 
   private saveError(conversationId: string, runId: string, error: string, emit: (e: AgentEvent) => void): void {

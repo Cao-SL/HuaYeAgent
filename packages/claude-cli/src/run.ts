@@ -3,10 +3,10 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { killProcessTree } from '@huaye/sandbox';
-import { newId, type AgentEvent, type CanonicalMessage, type RunEndReason } from '@huaye/shared';
+import { newId, type AgentEvent, type CanonicalMessage, type RunEndReason, type ToolResultBlock } from '@huaye/shared';
 import { CliEventMapper } from './event-mapper';
 import { startGate, type GateHandler } from './gate';
-import { buildCliArgs, buildCliEnv, buildCliSettings, type CliEndpoint } from './launch';
+import { buildCliArgs, buildCliEnv, buildCliSettings, buildMcpConfig, cliTmpDir, type CliEndpoint, type CliMcpServer } from './launch';
 import type { CliCommand } from './locate';
 import { parseCliLine } from './protocol';
 import { planTurn, type CliSessionState, type TurnPlan } from './session';
@@ -27,6 +27,9 @@ export interface ClaudeCliParams {
   session?: CliSessionState | null;
   maxTurns?: number;
   tools?: readonly string[];
+  /** 服务名 → 本机 MCP 服务 */
+  mcpServers?: Record<string, CliMcpServer>;
+  decorateResult?(result: ToolResultBlock): ToolResultBlock;
   signal: AbortSignal;
   /** 每次工具调用前调用；抛错视为拒绝 */
   gate: GateHandler;
@@ -62,7 +65,13 @@ export async function runClaudeCli(p: ClaudeCliParams): Promise<ClaudeCliResult>
   const runId = p.runId ?? newId('run');
   p.emit({ type: 'run_start', runId, conversationId: p.conversationId });
   const key = { providerId: p.providerId, model: p.endpoint.model, contextStart: p.contextStart ?? null };
-  const newMapper = () => new CliEventMapper({ runId, providerId: p.providerId, model: p.endpoint.model, emit: p.emit });
+  const newMapper = () => new CliEventMapper({
+      runId,
+      providerId: p.providerId,
+      model: p.endpoint.model,
+      emit: p.emit,
+      ...(p.decorateResult ? { decorateResult: p.decorateResult } : {}),
+    });
 
   let mapper = newMapper();
   let outcome: Outcome;
@@ -96,7 +105,7 @@ export async function runClaudeCli(p: ClaudeCliParams): Promise<ClaudeCliResult>
 
 async function runOnce(p: ClaudeCliParams, plan: TurnPlan, mapper: CliEventMapper): Promise<Outcome> {
   if (p.signal.aborted) return { reason: 'cancelled' };
-  await mkdir(p.configDir, { recursive: true });
+  await mkdir(cliTmpDir(p.configDir), { recursive: true });
   // 走文件而不是命令行：系统提示词可能超过 Windows 的命令行长度，令牌也不会出现在进程列表里
   const runDir = await mkdtemp(path.join(p.configDir, 'run-'));
   const gate = await startGate(async (call, signal) => {
@@ -112,8 +121,14 @@ async function runOnce(p: ClaudeCliParams, plan: TurnPlan, mapper: CliEventMappe
       systemPromptFile = path.join(runDir, 'system.md');
       await writeFile(systemPromptFile, p.appendSystemPrompt, { mode: 0o600 });
     }
+    let mcpConfigFile: string | undefined;
+    if (p.mcpServers && Object.keys(p.mcpServers).length) {
+      mcpConfigFile = path.join(runDir, 'mcp.json');
+      await writeFile(mcpConfigFile, JSON.stringify(buildMcpConfig(p.mcpServers)), { mode: 0o600 });
+    }
     const args = buildCliArgs({
       settingsFile,
+      ...(mcpConfigFile ? { mcpConfigFile } : {}),
       ...(systemPromptFile ? { systemPromptFile } : {}),
       ...(plan.resume ? { resume: plan.resume } : {}),
       ...(p.maxTurns !== undefined ? { maxTurns: p.maxTurns } : {}),

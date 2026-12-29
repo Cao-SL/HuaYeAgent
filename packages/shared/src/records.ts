@@ -1,4 +1,5 @@
 import { COMPACT_RATIO_DEFAULT, type CompactionConfig } from './compaction';
+import type { EngineKind } from './engine';
 import type { LocalizedText } from './localized';
 import type { ModelLimitOverrides } from './model-limits';
 import type { ModelCapabilityOverrides, ModelInfo, Protocol, ThinkingEffort } from './models';
@@ -30,6 +31,8 @@ export interface ModelRecord extends ModelInfo {
   limitOverrides?: ModelLimitOverrides;
   /** 未叠加修正的自动值，界面用作「自动（…）」提示；旧调用方构造的记录可能没有 */
   autoLimits?: { contextWindow: number; maxOutputTokens: number };
+  /** 用户手动选择的引擎；没有则跟随默认（见 defaultEngine） */
+  engine?: EngineKind;
 }
 
 export interface ProjectRecord {

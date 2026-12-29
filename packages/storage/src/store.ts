@@ -13,6 +13,7 @@ import {
   type CompactionConfig,
   type ConversationRecord,
   type DeckRecord,
+  type EngineKind,
   type LocalizedText,
   type McpServerRecord,
   type ModelCapabilities,
@@ -341,6 +342,7 @@ export class Store {
     if (source) rec.limitsSource = source;
     if (overrides && Object.keys(overrides).length) rec.capabilityOverrides = overrides;
     if (limits && Object.keys(limits).length) rec.limitOverrides = limits;
+    if (r.engine === 'cli' || r.engine === 'builtin') rec.engine = r.engine;
     return rec;
   }
 
@@ -425,6 +427,11 @@ export class Store {
     this.db
       .prepare('UPDATE models SET capability_overrides = ? WHERE provider_id = ? AND id = ?')
       .run(Object.keys(clean).length ? JSON.stringify(clean) : null, providerId, id);
+  }
+
+  /** 设置由哪个引擎运行；传 null 恢复默认。 */
+  setModelEngine(providerId: string, id: string, engine: EngineKind | null): void {
+    this.db.prepare('UPDATE models SET engine = ? WHERE provider_id = ? AND id = ?').run(engine, providerId, id);
   }
 
   /** 设置上下文 / 最大输出修正；传 null 或空对象表示恢复自动值。 */

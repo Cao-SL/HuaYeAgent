@@ -37,7 +37,7 @@ export class ProviderService {
   }
 
   /** 已添加的模型返回库里的记录（含用户修正）；未添加的（如会话里残留的旧模型 ID）现场推断。 */
-  modelInfo(providerId: string, modelId: string): ModelInfo & Pick<Partial<ModelRecord>, 'limitOverrides'> {
+  modelInfo(providerId: string, modelId: string): ModelInfo & Pick<Partial<ModelRecord>, 'limitOverrides' | 'engine'> {
     const rec = this.store.getModel(providerId, modelId);
     if (rec) return rec;
     const cfg = this.store.getProvider(providerId);

@@ -1,0 +1,232 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defineTool, FileReadState, ToolRegistry, type AgentDeps, type Tool } from '@huaye/agent-core';
+import { createPermissionChecker } from '@huaye/permissions';
+import { createGuardedFs } from '@huaye/sandbox';
+import type { AgentEvent, ApprovalResponse, CanonicalMessage, PermissionMode, ToolResultBlock } from '@huaye/shared';
+import { createBuiltinTools, type ToolServices } from '@huaye/tools';
+import { buildCliSystemPrompt, hasUserAttachments, runCliTurn, withTurnContext } from './cli-engine';
+import { wire } from '../../../../packages/claude-cli/src/testing/wire';
+import { hostTools, startHostTools } from './cli-host-tools';
+
+const FAKE = fileURLToPath(new URL('../../../../packages/claude-cli/src/testing/fake-cli.mjs', import.meta.url));
+const user = (id: string, text: string): CanonicalMessage => ({ id, role: 'user', content: [{ type: 'text', text }], createdAt: 0 });
+
+// 每个用例都要启动真实的 Node 进程，机器忙时默认的 5 秒不够
+vi.setConfig({ testTimeout: 20_000 });
+
+let dir: string;
+let project: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'huaye-engine-'));
+  project = join(dir, 'app');
+  await mkdir(project);
+});
+afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+
+const done = [{ out: wire.block('end', { type: 'text', text: '完成' }) }, { out: wire.done() }];
+const call = (id: string, name: string, input: object) => [
+  { out: wire.start(`m-${id}`) },
+  { out: wire.block(`m-${id}`, wire.use(id, name, input)) },
+  { out: wire.end('tool_use') },
+  { out: wire.stop() },
+  { gate: { tool_name: name, tool_input: input, tool_use_id: id } },
+];
+
+const pictureRuns = vi.fn();
+const picture = defineTool<{ prompt: string }, ToolServices>({
+  name: 'generate_image',
+  title: '生成图片',
+  description: '生成图片',
+  inputSchema: z.object({ prompt: z.string() }),
+  kind: 'generate',
+  describe: (i) => ({ tool: 'generate_image', kind: 'generate', summary: `生成图片：${i.prompt}` }),
+  execute: async (i, ctx) => {
+    pictureRuns(i);
+    ctx.progress('正在生成');
+    return { content: [{ type: 'text', text: '已生成' }], display: [{ type: 'media_output', kind: 'image', assetId: 'a1', mimeType: 'image/png' }] };
+  },
+});
+
+async function turn(steps: object[], o: { mode?: PermissionMode; answer?: ApprovalResponse['choice']; stopOnApproval?: AbortController; projectRoot?: string | null } = {}) {
+  pictureRuns.mockClear();
+  const scenario = join(dir, 'scenario.json');
+  const dump = join(dir, 'dump.jsonl');
+  await writeFile(scenario, JSON.stringify(steps));
+  const tools: ToolRegistry<ToolServices> = createBuiltinTools({ files: true, shell: true, web: true, search: false, image: false, video: false, deck: true });
+  tools.register(picture);
+  const events: AgentEvent[] = [];
+  const outcomes: string[] = [];
+  const verdicts: string[] = [];
+  const snapshot = vi.fn(async (_p: string) => undefined);
+  const fs = createGuardedFs({ cwd: project, readRoots: [], writeRoots: [project] });
+  const deps = {
+    tools,
+    permissions: createPermissionChecker(),
+    permissionContext: () => ({ mode: o.mode ?? 'auto', projectRoot: project, rules: [] }),
+    requestApproval: (req: { id: string }, signal: AbortSignal) =>
+      new Promise((resolve, reject) => {
+        if (o.answer) resolve({ requestId: req.id, choice: o.answer, feedback: '不要' });
+        signal.addEventListener('abort', () => reject(new Error('cancelled')));
+        o.stopOnApproval?.abort();
+      }),
+    toolContext: (c: { id: string }, signal: AbortSignal, progress: (t: string) => void) => ({ callId: c.id, signal, progress, readState: new FileReadState() }),
+    describeContext: () => ({ cwd: project, projectRoot: project, resolvePath: (p: string) => join(project, p) }),
+    audit: (_a: unknown, d: { verdict: string }) => verdicts.push(d.verdict),
+    auditOutcome: (_id: number, outcome: string) => outcomes.push(outcome),
+    emit: (e: AgentEvent) => events.push(e),
+  } as unknown as AgentDeps<ToolServices>;
+  const result = await runCliTurn(deps, {
+    runId: 'r1',
+    conversationId: 'c1',
+    command: { path: process.execPath, prefixArgs: [FAKE] },
+    provider: { id: 'p', name: 'P', protocol: 'anthropic', apiKey: 'sk-secret-key', enabled: true },
+    model: 'claude-x',
+    info: { contextWindow: 200_000 },
+    cwd: project,
+    projectRoot: o.projectRoot === undefined ? project : o.projectRoot,
+    configDir: join(dir, 'cfg'),
+    systemPrompt: '',
+    history: [user('u1', '开始')],
+    contextStart: null,
+    session: null,
+    maxSteps: 50,
+    signal: (o.stopOnApproval ?? new AbortController()).signal,
+    fs,
+    snapshot,
+    baseEnv: { ...process.env, FAKE_CLI_SCENARIO: scenario, FAKE_CLI_DUMP: dump },
+  });
+  const toolResults = result.messages.flatMap((m) => m.content).filter((b): b is ToolResultBlock => b.type === 'tool_result');
+  const args = (JSON.parse((await readFile(dump, 'utf8')).trim().split('\n').at(-1)!) as { args: string[] }).args;
+  return { result, events, outcomes, verdicts, snapshot, toolResults, args };
+}
+
+describe('runCliTurn', () => {
+  it('自动模式改文件：放行前先做快照，并记录审计结果', async () => {
+    const r = await turn([...call('t1', 'Edit', { file_path: 'a.ts', old_string: 'x', new_string: 'y' }), ...done]);
+    expect(r.toolResults[0]?.isError).toBeUndefined();
+    expect(r.snapshot).toHaveBeenCalledTimes(1);
+    expect(r.snapshot.mock.calls[0]?.[0]).toMatch(/a\.ts$/);
+    expect(r.verdicts).toEqual(['allow']);
+    expect(r.outcomes).toEqual(['ok']);
+  });
+
+  const write = [...call('t1', 'Write', { file_path: 'a.ts', content: '' }), ...done];
+  it('需要批准：同意后做快照并执行', async () => {
+    const yes = await turn(write, { mode: 'ask', answer: 'allow_once' });
+    expect(yes.events.filter((e) => e.type.startsWith('approval_')).map((e) => e.type)).toEqual(['approval_request', 'approval_resolved']);
+    expect(yes.snapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it('需要批准：拒绝时把理由告诉模型，不做快照', async () => {
+    const no = await turn(write, { mode: 'ask', answer: 'deny' });
+    expect(no.toolResults[0]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('不要') as string }] });
+    expect(no.snapshot).not.toHaveBeenCalled();
+    expect(no.outcomes).toEqual(['denied']);
+  });
+
+  it('等待批准时停止：收起审批，不放行', async () => {
+    const r = await turn(call('t1', 'Bash', { command: 'npm publish' }), { mode: 'ask', stopOnApproval: new AbortController() });
+    expect(r.result.reason).toBe('cancelled');
+    expect(r.outcomes).toEqual(['cancelled']);
+    expect(r.toolResults[0]?.isError).toBe(true);
+  });
+
+  it('越界写入在完全模式下也拒绝', async () => {
+    const r = await turn([...call('t1', 'Write', { file_path: '../outside.txt', content: '' }), ...done], { mode: 'full' });
+    expect(r.verdicts).toEqual(['deny']);
+    expect(r.toolResults[0]).toMatchObject({ isError: true });
+  });
+
+  it('CLI 自己落盘的长输出可以直接读，配置目录里的其他文件不行', async () => {
+    const artifact = join('..', 'cfg', 'projects', 'p', 's', 'tool-results', 'x.txt');
+    const r = await turn([...call('t1', 'Read', { file_path: artifact }), ...call('t2', 'Read', { file_path: join('..', 'cfg', 'projects', 'p', 's.jsonl') }), ...done], { mode: 'ask', answer: 'deny' });
+    expect(r.verdicts).toEqual(['allow', 'ask']);
+  });
+
+  it('宿主工具：执行一次，产物和进度交给界面', async () => {
+    const r = await turn([...call('t1', 'mcp__huaye__generate_image', { prompt: '猫' }), ...done]);
+    expect(pictureRuns.mock.calls).toEqual([[{ prompt: '猫' }]]);
+    expect(r.toolResults[0]).toMatchObject({ name: 'generate_image', content: [{ text: '已生成' }], display: [{ assetId: 'a1' }] });
+    expect(r.events).toContainEqual({ type: 'tool_progress', runId: 'r1', callId: 't1', text: '正在生成' });
+  });
+
+  it('没有打开项目时不提供文件和命令工具', async () => {
+    const withProject = await turn(done);
+    const without = await turn(done, { projectRoot: null });
+    const tools = (args: string[]) => args[args.indexOf('--tools') + 1];
+    expect(tools(withProject.args)).toContain('Edit');
+    expect(tools(without.args)).toBe('');
+  });
+});
+
+describe('startHostTools', () => {
+  const registry = new ToolRegistry<ToolServices>().register(picture);
+  const post = (url: string, token: string, body: object) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, ...body }),
+    });
+  const callBody = (meta?: object) => ({ method: 'tools/call', params: { name: 'generate_image', arguments: { prompt: 'x' }, ...(meta ? { _meta: meta } : {}) } });
+
+  it('没有令牌、没有调用 ID 都不会执行', async () => {
+    const execute = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'ran' }] }));
+    const s = await startHostTools(hostTools(registry), execute);
+    const { url, token } = s.servers.huaye!;
+    try {
+      expect((await post(url, 'wrong', callBody({ 'claudecode/toolUseId': 't' }))).status).toBe(403);
+      expect(await (await post(url, token, callBody())).text()).toContain('未经批准');
+      expect(execute).not.toHaveBeenCalled();
+      expect(await (await post(url, token, callBody({ 'claudecode/toolUseId': 't' }))).text()).toContain('ran');
+      expect(execute).toHaveBeenCalledWith('t', 'mcp__huaye__generate_image');
+      expect((await fetch(url, { headers: { authorization: `Bearer ${token}` } })).status).toBe(405);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('用户的 MCP 工具保持原名，按服务分组；重名时内置优先', async () => {
+    const named = (name: string) => ({ ...(picture as unknown as Tool<unknown, ToolServices>), name, title: name });
+    const r = new ToolRegistry<ToolServices>().register(named('mcp__huaye__generate_image')).register(named('generate_image')).register(named('mcp__my_db__query'));
+    const map = hostTools(r);
+    expect([...map.keys()].sort()).toEqual(['mcp__huaye__generate_image', 'mcp__my_db__query']);
+    expect(map.get('mcp__huaye__generate_image')?.title).toBe('generate_image');
+    const s = await startHostTools(map, async () => ({ content: [] }));
+    expect(Object.keys(s.servers).sort()).toEqual(['huaye', 'my_db']);
+    const list = await (await post(s.servers.my_db!.url, s.servers.my_db!.token, { method: 'tools/list' })).text();
+    expect(list).toContain('"name":"query"');
+    await s.close();
+  });
+});
+
+describe('上下文', () => {
+  const ctx = { date: '2026-12-30', mode: 'auto' as const };
+  it('环境信息附在最后一条用户消息上，不改动原历史', () => {
+    const h = [user('u1', '你好')];
+    const out = withTurnContext(h, { ...ctx, skills: [['review', '审查']] });
+    const text = JSON.stringify(out[0]);
+    expect(text).toContain('2026-12-30');
+    expect(text).toContain('mcp__huaye__skill');
+    expect(h[0]?.content).toHaveLength(1);
+  });
+
+  it('目标被清除时告诉模型', () => {
+    expect(JSON.stringify(withTurnContext([user('u', 'x')], ctx, '旧目标'))).toContain('已清除会话目标');
+    expect(JSON.stringify(withTurnContext([user('u', 'x')], { ...ctx, goal: '新' }, '旧'))).not.toContain('已清除');
+  });
+
+  it('只有用户发的图片算附件', () => {
+    const img = { type: 'image' as const, mimeType: 'image/png', source: { kind: 'base64' as const, data: '' } };
+    expect(hasUserAttachments([{ ...user('u', ''), content: [img] }])).toBe(true);
+    expect(hasUserAttachments([{ id: 't', role: 'tool', createdAt: 0, content: [{ type: 'tool_result', callId: 'c', name: 'read_file', content: [img] }] }])).toBe(false);
+  });
+
+  it('系统提示词只含有内容的部分', () => {
+    expect(buildCliSystemPrompt({ globalInstructions: ' ', custom: '角色' })).toBe('## 本会话的额外指示\n角色');
+  });
+});

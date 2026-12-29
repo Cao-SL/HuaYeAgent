@@ -27,6 +27,7 @@ import { gitBranches, gitCheckout, gitCommit, gitInit, gitShow, gitStage, gitSta
 import type { McpService } from './mcp-service';
 import type { SkillsService } from './skills-service';
 import type { MediaService } from './media-service';
+import type { ClaudeCliService } from './claude-cli-service';
 import type { ProviderService } from './provider-service';
 import type { TerminalService } from './terminal-service';
 import type { UpdateService } from './updater';
@@ -36,6 +37,7 @@ import { mt } from './i18n';
 export interface IpcDeps {
   store: Store;
   providers: ProviderService;
+  cli: ClaudeCliService;
   agent: AgentService;
   assets: AssetStore;
   checkpoints: CheckpointManager;
@@ -171,6 +173,8 @@ const SCHEMAS: Schemas = {
     catalog: t(id, z.boolean().optional()),
     addModels: t(id, z.array(z.string().min(1).max(200)).min(1).max(500)),
     setModelCapabilities: t(id, z.string().min(1), z.object({ vision: z.boolean().optional(), thinking: z.boolean().optional() }).strict().nullable()),
+    setModelEngine: t(id, z.string().min(1), z.enum(['cli', 'builtin']).nullable()),
+    cliStatus: t(z.boolean().optional()),
     setModelLimits: t(id, z.string().min(1), modelLimitOverridesSchema.nullable()),
     addModel: t(id, z.string().min(1).max(200)),
     deleteModel: t(id, z.string().min(1)),
@@ -398,6 +402,11 @@ export function registerIpc(d: IpcDeps): void {
         store.setModelCapabilityOverrides(pid, mid, overrides);
         return store.getModel(pid, mid) ?? null;
       },
+      setModelEngine: async (pid, mid, engine) => {
+        store.setModelEngine(pid, mid, engine);
+        return store.getModel(pid, mid) ?? null;
+      },
+      cliStatus: (refresh) => d.cli.status(refresh),
       setModelLimits: async (pid, mid, overrides) => {
         store.setModelLimitOverrides(pid, mid, overrides);
         return store.getModel(pid, mid) ?? null;

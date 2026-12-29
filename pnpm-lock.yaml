@@ -63,6 +63,9 @@ importers:
       '@huaye/agent-core':
         specifier: workspace:*
         version: link:../../packages/agent-core
+      '@huaye/claude-cli':
+        specifier: workspace:*
+        version: link:../../packages/claude-cli
       '@huaye/media':
         specifier: workspace:*
         version: link:../../packages/media
