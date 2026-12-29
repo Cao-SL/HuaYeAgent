@@ -2,13 +2,15 @@ import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import type { StepInterrupter } from '@huaye/agent-core';
 import { killProcessTree } from '@huaye/sandbox';
 import { newId, type AgentEvent, type CanonicalMessage, type RunEndReason, type ToolResultBlock } from '@huaye/shared';
+import { historyContent, mergeText, userContent } from './attachments';
 import { CliEventMapper } from './event-mapper';
 import { startGate, type GateHandler } from './gate';
-import { buildCliArgs, buildCliEnv, buildCliSettings, buildMcpConfig, cliTmpDir, type CliEndpoint, type CliMcpServer } from './launch';
+import { buildCliArgs, buildCliEnv, buildCliSettings, buildMcpConfig, cliTmpDir, type CliEndpoint, type CliMcpServer, type CliThinking } from './launch';
 import type { CliCommand } from './locate';
-import { parseCliLine } from './protocol';
+import { interruptLine, parseCliLine, userLine, type CliEvent, type WireInputBlock } from './protocol';
 import { planTurn, type CliSessionState, type TurnPlan } from './session';
 
 export interface ClaudeCliParams {
@@ -18,6 +20,8 @@ export interface ClaudeCliParams {
   endpoint: CliEndpoint;
   providerId: string;
   cwd: string;
+  /** cwd 之外也可以访问的文件夹（绝对路径） */
+  addDirs?: readonly string[];
   /** CLI 的配置与会话目录，放在 HuaYe 数据目录下，与用户自己的 ~/.claude 隔离 */
   configDir: string;
   appendSystemPrompt?: string;
@@ -30,6 +34,15 @@ export interface ClaudeCliParams {
   /** 服务名 → 本机 MCP 服务 */
   mcpServers?: Record<string, CliMcpServer>;
   decorateResult?(result: ToolResultBlock): ToolResultBlock;
+  /** 不填则由 CLI 按模型决定 */
+  thinking?: CliThinking;
+  /** 把附件引用换成 base64；只在真正要发送时调用，逐条对应 */
+  resolveMedia?(messages: CanonicalMessage[]): Promise<CanonicalMessage[]>;
+  /** 立即插话：打断当前步骤，再用 takeQueued 取走排队的消息接着处理 */
+  interrupter?: StepInterrupter;
+  takeQueued?(): Promise<CanonicalMessage[]>;
+  /** 打断已生效。CLI 不会断开正在执行的 MCP 调用，宿主要自己停掉它们 */
+  onInterrupted?(): void;
   signal: AbortSignal;
   /** 每次工具调用前调用；抛错视为拒绝 */
   gate: GateHandler;
@@ -58,6 +71,14 @@ const STDERR_TAIL = 2_000;
 const KILL_GRACE_MS = 3_000;
 /** 等助手消息先到界面的上限 */
 const SEEN_TIMEOUT_MS = 3_000;
+/** 发出打断请求后最多等这么久；超时就结束进程，带历史重开 */
+const INTERRUPT_TIMEOUT_MS = 5_000;
+/** 输入已关闭（一轮刚结束）时等进程自己退出的时间；等得到就能保住会话 */
+const EXIT_GRACE_MS = 1_000;
+/** 后台子代理结束后，等 CLI 开始汇报的时间 */
+const IDLE_CLOSE_MS = 5_000;
+/** 用户在打断生效前撤回了插话：没有新消息可发，但不能让任务就此停下 */
+const RESUME_NUDGE = '（刚才的插话已撤回，请从中断处继续。）';
 const SESSION_MISSING = /No conversation found with session ID/i;
 
 /** 用 Claude CLI 跑完一轮。不抛异常，失败以 run_end 与返回值表达。 */
@@ -70,18 +91,27 @@ export async function runClaudeCli(p: ClaudeCliParams): Promise<ClaudeCliResult>
       providerId: p.providerId,
       model: p.endpoint.model,
       emit: p.emit,
+      ...(p.thinking?.enabled === false ? { hideThinking: true } : {}),
       ...(p.decorateResult ? { decorateResult: p.decorateResult } : {}),
     });
 
   let mapper = newMapper();
-  let outcome: Outcome;
+  let outcome: Outcome | null;
   try {
     const plan = planTurn(p.history, key, p.session);
     outcome = await runOnce(p, plan, mapper);
     // 会话文件被清理或换了机器：退回带历史新开，用户不该看到这个错误
-    if (plan.resume && outcome.reason === 'error' && !mapper.messages.length && SESSION_MISSING.test(outcome.error ?? '')) {
+    if (plan.resume && outcome?.reason === 'error' && !mapper.messages.length && SESSION_MISSING.test(outcome.error ?? '')) {
       mapper = newMapper();
       outcome = await runOnce(p, planTurn(p.history, key, null), mapper);
+    }
+    // 没能在原会话里打断：进程已结束，已完成的部分都在 mapper 里，带着它们和新消息重开
+    while (!outcome) {
+      p.interrupter?.consume();
+      mapper.steer((await p.takeQueued?.()) ?? []);
+      const history = [...p.history, ...mapper.messages];
+      if (history.at(-1)?.role !== 'user') history.push({ id: newId('msg'), role: 'user', content: [{ type: 'text', text: RESUME_NUDGE }], createdAt: Date.now() });
+      outcome = await runOnce(p, planTurn(history, key, null), mapper);
     }
   } catch (e) {
     outcome = p.signal.aborted ? { reason: 'cancelled' } : { reason: 'error', error: e instanceof Error ? e.message : String(e) };
@@ -103,7 +133,22 @@ export async function runClaudeCli(p: ClaudeCliParams): Promise<ClaudeCliResult>
   };
 }
 
-async function runOnce(p: ClaudeCliParams, plan: TurnPlan, mapper: CliEventMapper): Promise<Outcome> {
+async function resolveMedia(p: ClaudeCliParams, messages: CanonicalMessage[]): Promise<CanonicalMessage[]> {
+  return messages.length && p.resolveMedia ? p.resolveMedia(messages) : messages;
+}
+
+async function firstInput(p: ClaudeCliParams, plan: TurnPlan): Promise<WireInputBlock[]> {
+  const messages = userContent(await resolveMedia(p, plan.messages));
+  if (!plan.transcript) return messages;
+  const items = plan.attachments ?? [];
+  const holders = items.map(({ block }): CanonicalMessage => ({ id: '', role: 'user', content: [block], createdAt: 0 }));
+  const resolved = await resolveMedia(p, holders);
+  const history = historyContent(items.map(({ label }, i) => ({ label, block: resolved[i]!.content[0]! })));
+  return mergeText([{ type: 'text', text: `${plan.transcript}\n\n` }, ...history, ...messages]);
+}
+
+/** 返回 null 表示进程因立即插话被结束，调用方应带着新消息重开 */
+async function runOnce(p: ClaudeCliParams, plan: TurnPlan, mapper: CliEventMapper): Promise<Outcome | null> {
   if (p.signal.aborted) return { reason: 'cancelled' };
   await mkdir(cliTmpDir(p.configDir), { recursive: true });
   // 走文件而不是命令行：系统提示词可能超过 Windows 的命令行长度，令牌也不会出现在进程列表里
@@ -133,9 +178,12 @@ async function runOnce(p: ClaudeCliParams, plan: TurnPlan, mapper: CliEventMappe
       ...(plan.resume ? { resume: plan.resume } : {}),
       ...(p.maxTurns !== undefined ? { maxTurns: p.maxTurns } : {}),
       ...(p.tools ? { tools: p.tools } : {}),
+      ...(p.addDirs?.length ? { addDirs: p.addDirs } : {}),
+      ...(p.thinking?.enabled ? { effort: p.thinking.effort ?? 'medium' } : {}),
     });
-    const exit = await runProcess(p, args, plan.prompt, mapper);
+    const exit = await runProcess(p, args, await firstInput(p, plan), mapper);
     mapper.finish(p.signal.aborted);
+    if (exit.steered && !p.signal.aborted) return null;
     return outcomeOf(p, mapper, exit);
   } finally {
     await gate.close();
@@ -146,28 +194,44 @@ async function runOnce(p: ClaudeCliParams, plan: TurnPlan, mapper: CliEventMappe
 interface Exit {
   code: number | null;
   stderr: string;
+  /** 因立即插话被结束，而不是自己跑完 */
+  steered: boolean;
 }
 
-function runProcess(p: ClaudeCliParams, args: string[], prompt: string, mapper: CliEventMapper): Promise<Exit> {
+function runProcess(p: ClaudeCliParams, args: string[], input: WireInputBlock[], mapper: CliEventMapper): Promise<Exit> {
   return new Promise((resolve) => {
     let stderr = '';
     let settled = false;
+    let steered = false;
     let grace: NodeJS.Timeout | undefined;
     const child = spawn(p.command.path, [...(p.command.prefixArgs ?? []), ...args], {
       cwd: p.cwd,
-      env: buildCliEnv(p.baseEnv ?? process.env, p.endpoint, p.configDir),
+      env: buildCliEnv(p.baseEnv ?? process.env, p.endpoint, p.configDir, p.thinking),
       windowsHide: true,
       // POSIX 上 killProcessTree 按进程组结束，需要独立的组
       detached: process.platform !== 'win32',
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
+    /** CLI 正在处理一条消息；后台子代理运行期间可能是空闲的 */
+    let busy = true;
+    let inputOpen = true;
+    let agents = 0;
+    let idle: NodeJS.Timeout | undefined;
+    let interrupt: { id: string; acked: boolean; timer: NodeJS.Timeout } | null = null;
+    /** 正在取排队消息。它们一旦离开队列就必须落库，所以结束前要等它完成 */
+    let delivering: Promise<void> | null = null;
+
     const done = (code: number | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(grace);
+      clearTimeout(idle);
+      clearTimeout(interrupt?.timer);
       p.signal.removeEventListener('abort', kill);
-      resolve({ code, stderr });
+      // 打断途中进程自己没了：同样带着新消息重开，不当成出错
+      if (interrupt && !mapper.result && mapper.sessionId) steered = true;
+      void (delivering ?? Promise.resolve()).then(() => resolve({ code, stderr, steered }));
     };
     // 按自己启动的 PID 结束：Claude Desktop 的进程也叫 claude.exe
     function kill() {
@@ -180,6 +244,69 @@ function runProcess(p: ClaudeCliParams, args: string[], prompt: string, mapper: 
       }, KILL_GRACE_MS);
     }
 
+    // 输入一直开着才能打断；CLI 收到输入结束、且没有后台任务后才会退出
+    const closeInput = () => {
+      inputOpen = false;
+      child.stdin.end();
+    };
+    const send = (content: WireInputBlock[]) => {
+      busy = true;
+      child.stdin.write(userLine(content));
+      const signal = p.interrupter?.begin();
+      if (signal?.aborted) requestInterrupt();
+      else signal?.addEventListener('abort', requestInterrupt, { once: true });
+    };
+    const forceSteer = () => {
+      if (settled || grace) return;
+      steered = true;
+      p.onInterrupted?.();
+      kill();
+    };
+    function requestInterrupt() {
+      if (settled || grace) return;
+      mapper.interrupting = true;
+      const id = newId('int');
+      interrupt = { id, acked: false, timer: setTimeout(forceSteer, inputOpen ? INTERRUPT_TIMEOUT_MS : EXIT_GRACE_MS) };
+      if (inputOpen) child.stdin.write(interruptLine(id));
+    }
+    const deliver = async () => {
+      clearTimeout(interrupt?.timer);
+      interrupt = null;
+      p.onInterrupted?.();
+      p.interrupter?.consume();
+      const queued = (await p.takeQueued?.()) ?? [];
+      mapper.steer(queued);
+      const content = userContent(await resolveMedia(p, queued));
+      if (!settled && !grace) send(content.length ? content : [{ type: 'text', text: RESUME_NUDGE }]);
+    };
+    const track = (ev: CliEvent) => {
+      if (ev.type === 'system' && ev.subtype === 'init') {
+        busy = true;
+        clearTimeout(idle);
+      } else if (ev.type === 'system' && ev.subtype === 'background_tasks_changed') {
+        agents = ev.tasks?.filter((t) => t.task_type === 'local_agent').length ?? 0;
+        clearTimeout(idle);
+        // 子代理结束后 CLI 会再开一轮汇报；万一没有，不能让进程一直等输入
+        if (!busy && !agents && inputOpen) idle = setTimeout(() => inputOpen && !busy && !interrupt && !delivering && closeInput(), IDLE_CLOSE_MS);
+      } else if (ev.type === 'control_response' && interrupt && interrupt.id === ev.response.request_id) {
+        if (ev.response.subtype !== 'success') return forceSteer();
+        interrupt.acked = true;
+      } else if (ev.type === 'result') {
+        busy = false;
+        // 只为子代理保持输入：后台命令可能永远不结束，那种情况沿用 CLI 自己的等待上限
+        if (!interrupt && !agents) closeInput();
+      } else return;
+      // 打断时若正忙，回执之后还会有一个 result；空闲时只有回执
+      if (interrupt?.acked && !busy) {
+        delivering = deliver()
+          .catch((e: unknown) => {
+            stderr = e instanceof Error ? e.message : String(e);
+            kill();
+          })
+          .finally(() => (delivering = null));
+      }
+    };
+
     const decoder = new StringDecoder('utf8');
     let buffer = '';
     const onLine = (line: string) => {
@@ -189,6 +316,7 @@ function runProcess(p: ClaudeCliParams, args: string[], prompt: string, mapper: 
       if (!ev) return;
       mapper.handle(ev);
       if (mapper.authStatus) kill();
+      else track(ev);
     };
     child.stdout.on('data', (chunk: Buffer) => {
       buffer += decoder.write(chunk);
@@ -209,10 +337,10 @@ function runProcess(p: ClaudeCliParams, args: string[], prompt: string, mapper: 
     });
     // 进程可能没读完输入就退出，错误由退出码和 stderr 体现
     child.stdin.on('error', () => undefined);
-    child.stdin.end(prompt);
 
-    if (p.signal.aborted) kill();
-    else p.signal.addEventListener('abort', kill, { once: true });
+    if (p.signal.aborted) return kill();
+    p.signal.addEventListener('abort', kill, { once: true });
+    send(input);
   });
 }
 

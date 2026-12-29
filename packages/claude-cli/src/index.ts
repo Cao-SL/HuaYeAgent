@@ -8,9 +8,11 @@ export {
   isCliArtifact,
   type CliEndpoint,
   type CliMcpServer,
+  type CliThinking,
 } from './launch';
 export { startGate, type Gate, type GateCall, type GateDecision, type GateHandler } from './gate';
-export { CliEventMapper } from './event-mapper';
+export { CliEventMapper, isSteeredResult, STEERED_RESULT } from './event-mapper';
 export { planTurn, renderTranscript, type CliSessionState, type SessionKey, type TurnPlan } from './session';
 export { HOST_MCP_SERVER, toInternalCall } from './tool-names';
 export { runClaudeCli, type ClaudeCliParams, type ClaudeCliResult } from './run';
+export { canSendToCli, isAttachment } from './attachments';

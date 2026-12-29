@@ -41,6 +41,15 @@ describe('buildCliEnv', () => {
     expect(official).not.toHaveProperty('ANTHROPIC_BASE_URL');
   });
 
+  it('思考强度：关为 0，其余按档位给预算；不继承宿主的设置', () => {
+    const of = (t?: Parameters<typeof buildCliEnv>[3]) => buildCliEnv({ MAX_THINKING_TOKENS: '999' }, third, '/cfg', t).MAX_THINKING_TOKENS;
+    expect(of({ enabled: false, effort: 'high' })).toBe('0');
+    expect(of({ enabled: true, effort: 'low' })).toBe('2048');
+    expect(of({ enabled: true })).toBe('8192');
+    expect(of({ enabled: true, effort: 'high' })).toBe('24576');
+    expect(of()).toBeUndefined();
+  });
+
   it('本机地址不走代理，保留用户原有的例外', () => {
     expect(buildCliEnv({ no_proxy: 'corp.test' }, third, '/cfg').NO_PROXY).toBe('corp.test,127.0.0.1,localhost');
   });
@@ -62,12 +71,20 @@ describe('isCliArtifact', () => {
 
 describe('启动参数', () => {
   it('不含会绕过闸门的选项，且失联时拦截', () => {
-    const args = buildCliArgs({ settingsFile: 's.json', resume: 'id', maxTurns: 3 });
+    const args = buildCliArgs({ settingsFile: 's.json', resume: 'id', maxTurns: 3, effort: 'low' });
     expect(args).not.toContain('--bare');
     expect(args.join(' ')).not.toMatch(/bypassPermissions|dangerously/);
     expect(args.join(' ')).toContain('--permission-prompts none --setting-sources user');
-    expect(args.join(' ')).toContain('--max-turns 3 --resume id');
+    expect(args.join(' ')).toContain('--effort low --max-turns 3 --resume id');
     expect(JSON.stringify(buildCliSettings({ url: 'u', token: 't' }))).toContain('"onFailure":"block"');
+  });
+});
+
+describe('额外的文件夹', () => {
+  it('每个文件夹一个 --add-dir；没有时不出现', () => {
+    const args = buildCliArgs({ settingsFile: 's.json', resume: 'id', addDirs: ['D:/my lib', '/docs'] });
+    expect(args.slice(-4)).toEqual(['--add-dir', 'D:/my lib', '--add-dir', '/docs']);
+    expect(buildCliArgs({ settingsFile: 's.json' })).not.toContain('--add-dir');
   });
 });
 

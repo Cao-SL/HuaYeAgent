@@ -65,7 +65,6 @@ async function setup(model: string): Promise<string> {
   const conv = await call('conversations', 'create', { projectId: added!.id, providerId: p.id, model, mode: 'ask' });
   await call('conversations', 'update', conv.id, { title: 'CLI 会话' });
   await win.reload();
-  await win.locator('aside').getByRole('button', { name: 'demo', exact: true }).click();
   await win.locator('aside').getByText('CLI 会话').first().click();
   return conv.id;
 }
@@ -92,33 +91,46 @@ test.afterEach(async () => {
 });
 
 const input = { file_path: 'a.txt', old_string: '旧', new_string: '新' };
-const editTurn = [
+const askToEdit = [
   { out: wire.start('m1') },
   { out: wire.block('m1', wire.use('t1', 'Edit', input)) },
   { out: wire.end('tool_use') },
   { out: wire.stop() },
   { gate: { tool_name: 'Edit', tool_input: input, tool_use_id: 't1' } },
-  { out: wire.start('m2') },
-  { out: wire.text('已经改好了') },
-  { out: wire.block('m2', { type: 'text', text: '已经改好了' }) },
+];
+const reply = (id: string, text: string) => [
+  { out: wire.start(id) },
+  { out: wire.text(text) },
+  { out: wire.block(id, { type: 'text', text }) },
   { out: wire.end('end_turn') },
   { out: wire.stop() },
   { out: wire.done() },
 ];
+const editTurn = [...askToEdit, ...reply('m2', '已经改好了')];
+// 插话后假 CLI 丢掉这一轮剩下的步骤，从 turn 之后接着演
+const steerTurn = [...editTurn, { turn: true }, ...reply('m3', '好的，先不改')];
+
+test('CLI 引擎：审批期间立即插话，收起审批并带着新消息继续', async () => {
+  await launch(steerTurn);
+  await setup('claude-test');
+  await send('改一下 a.txt');
+  const approval = win.getByRole('group', { name: '需要你的批准' });
+  await expect(approval).toBeVisible({ timeout: 20_000 });
+  const box = win.locator('textarea').last();
+  await box.fill('先别改');
+  await box.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
+  await expect(approval).toHaveCount(0);
+  await expect(win.getByText('好的，先不改').first()).toBeVisible({ timeout: 20_000 });
+  // 被打断的那次修改没有执行
+  await expect(win.getByText('已经改好了')).toHaveCount(0);
+});
 
 test('Claude 模型由 CLI 运行：修改文件前请求批准，回复旁标出引擎', async () => {
   await launch(editTurn);
   await setup('claude-test');
   await send('改一下 a.txt');
-  await expect(win.getByText('需要你的批准')).toBeVisible({ timeout: 20_000 });
+  await expect(win.getByRole('group', { name: '需要你的批准' })).toBeVisible({ timeout: 20_000 });
 
-  // 审批期间立即插话：CLI 做不到，要说明而不是没反应
-  const box = win.locator('textarea').last();
-  await box.fill('顺便看看');
-  await box.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
-  await expect(win.getByText('当前引擎不支持立即插话，本轮结束后会自动发送')).toBeVisible();
-  await expect(win.getByText('需要你的批准')).toBeVisible();
-  await win.getByRole('list', { name: '排队中的消息' }).hover();
   await shot('cli-approval');
 
   await win.getByRole('button', { name: /^允许/ }).first().click();

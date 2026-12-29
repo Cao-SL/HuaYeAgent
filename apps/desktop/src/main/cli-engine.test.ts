@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineTool, FileReadState, ToolRegistry, type AgentDeps, type Tool } from '@huaye/agent-core';
+import { defineTool, FileReadState, StepInterrupter, ToolRegistry, type AgentDeps, type Tool } from '@huaye/agent-core';
 import { createPermissionChecker } from '@huaye/permissions';
 import { createGuardedFs } from '@huaye/sandbox';
 import type { AgentEvent, ApprovalResponse, CanonicalMessage, PermissionMode, ToolResultBlock } from '@huaye/shared';
 import { createBuiltinTools, type ToolServices } from '@huaye/tools';
-import { buildCliSystemPrompt, hasUserAttachments, runCliTurn, withTurnContext } from './cli-engine';
+import { buildCliSystemPrompt, hasUnsupportedAttachments, runCliTurn, withTurnContext } from './cli-engine';
 import { wire } from '../../../../packages/claude-cli/src/testing/wire';
 import { hostTools, startHostTools } from './cli-host-tools';
 
@@ -52,13 +52,49 @@ const picture = defineTool<{ prompt: string }, ToolServices>({
   },
 });
 
-async function turn(steps: object[], o: { mode?: PermissionMode; answer?: ApprovalResponse['choice']; stopOnApproval?: AbortController; projectRoot?: string | null } = {}) {
+const blocks: NonNullable<ToolResultBlock['display']> = [
+  { type: 'media_output', kind: 'video', assetId: 'v1', mimeType: 'video/mp4' },
+  { type: 'deck', deckId: 'd1', title: '汇报' },
+  { type: 'review', findings: [{ id: 'f1', file: 'a.ts', line: 3, severity: 'high', title: '空指针', detail: '说明' }] },
+  { type: 'task_suggestion', title: '补测试', prompt: '给 a.ts 补测试' },
+];
+const report = defineTool<Record<string, never>, ToolServices>({
+  name: 'report_blocks',
+  title: '展示',
+  description: '展示',
+  inputSchema: z.object({}),
+  kind: 'meta',
+  describe: () => ({ tool: 'report_blocks', kind: 'meta', summary: '展示' }),
+  execute: async () => ({ content: [{ type: 'text', text: '已展示' }], display: blocks }),
+});
+
+const slowStopped = vi.fn();
+/** 只有收到取消信号才会结束 */
+const slowPicture = defineTool<{ prompt: string }, ToolServices>({
+  name: 'slow_picture',
+  title: '慢图片',
+  description: '慢',
+  inputSchema: z.object({ prompt: z.string() }),
+  kind: 'generate',
+  describe: () => ({ tool: 'slow_picture', kind: 'generate', summary: '慢' }),
+  execute: async (_i, ctx) => {
+    ctx.progress('正在生成');
+    await new Promise<void>((r) => ctx.signal.addEventListener('abort', () => r(), { once: true }));
+    slowStopped();
+    return { content: [{ type: 'text', text: '已停' }], isError: true };
+  },
+});
+
+async function turn(steps: object[], o: { mode?: PermissionMode; answer?: ApprovalResponse['choice']; stopOnApproval?: AbortController; steerOnApproval?: boolean; steerOnProgress?: boolean; projectRoot?: string | null } = {}) {
   pictureRuns.mockClear();
   const scenario = join(dir, 'scenario.json');
   const dump = join(dir, 'dump.jsonl');
   await writeFile(scenario, JSON.stringify(steps));
   const tools: ToolRegistry<ToolServices> = createBuiltinTools({ files: true, shell: true, web: true, search: false, image: false, video: false, deck: true });
   tools.register(picture);
+  tools.register(slowPicture);
+  tools.register(report);
+  const interrupter = new StepInterrupter();
   const events: AgentEvent[] = [];
   const outcomes: string[] = [];
   const verdicts: string[] = [];
@@ -73,12 +109,16 @@ async function turn(steps: object[], o: { mode?: PermissionMode; answer?: Approv
         if (o.answer) resolve({ requestId: req.id, choice: o.answer, feedback: '不要' });
         signal.addEventListener('abort', () => reject(new Error('cancelled')));
         o.stopOnApproval?.abort();
+        if (o.steerOnApproval) interrupter.interrupt();
       }),
     toolContext: (c: { id: string }, signal: AbortSignal, progress: (t: string) => void) => ({ callId: c.id, signal, progress, readState: new FileReadState() }),
     describeContext: () => ({ cwd: project, projectRoot: project, resolvePath: (p: string) => join(project, p) }),
     audit: (_a: unknown, d: { verdict: string }) => verdicts.push(d.verdict),
     auditOutcome: (_id: number, outcome: string) => outcomes.push(outcome),
-    emit: (e: AgentEvent) => events.push(e),
+    emit: (e: AgentEvent) => {
+      events.push(e);
+      if (o.steerOnProgress && e.type === 'tool_progress') interrupter.interrupt();
+    },
   } as unknown as AgentDeps<ToolServices>;
   const result = await runCliTurn(deps, {
     runId: 'r1',
@@ -95,6 +135,9 @@ async function turn(steps: object[], o: { mode?: PermissionMode; answer?: Approv
     contextStart: null,
     session: null,
     maxSteps: 50,
+    thinking: { enabled: false },
+    interrupter,
+    takeQueued: async () => [user('q1', '换个方向')],
     signal: (o.stopOnApproval ?? new AbortController()).signal,
     fs,
     snapshot,
@@ -136,6 +179,23 @@ describe('runCliTurn', () => {
     expect(r.toolResults[0]?.isError).toBe(true);
   });
 
+  it('等待批准时插话：收起审批卡片，按取消记审计，运行继续', async () => {
+    const r = await turn([...call('t1', 'Bash', { command: 'npm publish' }), { turn: true }, ...done], { mode: 'ask', steerOnApproval: true });
+    expect(r.result.reason).toBe('done');
+    expect(r.events.filter((e) => e.type.startsWith('approval_'))).toMatchObject([{ type: 'approval_request' }, { type: 'approval_resolved', choice: 'deny' }]);
+    expect(r.outcomes).toEqual(['cancelled']);
+    expect(r.result.messages.map((m) => m.role)).toEqual(['assistant', 'tool', 'user', 'assistant']);
+  });
+
+  it('插话时停掉正在执行的宿主工具，按取消记审计', async () => {
+    slowStopped.mockClear();
+    const r = await turn([...call('t1', 'mcp__huaye__slow_picture', { prompt: '猫' }), { turn: true }, ...done], { steerOnProgress: true });
+    expect(r.result.reason).toBe('done');
+    expect(slowStopped).toHaveBeenCalledTimes(1);
+    expect(r.outcomes).toEqual(['cancelled']);
+    expect(r.toolResults[0]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('已中断') as string }] });
+  });
+
   it('越界写入在完全模式下也拒绝', async () => {
     const r = await turn([...call('t1', 'Write', { file_path: '../outside.txt', content: '' }), ...done], { mode: 'full' });
     expect(r.verdicts).toEqual(['deny']);
@@ -153,6 +213,12 @@ describe('runCliTurn', () => {
     expect(pictureRuns.mock.calls).toEqual([[{ prompt: '猫' }]]);
     expect(r.toolResults[0]).toMatchObject({ name: 'generate_image', content: [{ text: '已生成' }], display: [{ assetId: 'a1' }] });
     expect(r.events).toContainEqual({ type: 'tool_progress', runId: 'r1', callId: 't1', text: '正在生成' });
+  });
+
+  it('宿主工具的展示内容原样进入 tool_result 事件和保存的消息，不经过 CLI', async () => {
+    const r = await turn([...call('t1', 'mcp__huaye__report_blocks', {}), ...done]);
+    expect(r.toolResults[0]?.display).toEqual(blocks);
+    expect(r.events.find((e) => e.type === 'tool_result')).toMatchObject({ result: { callId: 't1', display: blocks } });
   });
 
   it('没有打开项目时不提供文件和命令工具', async () => {
@@ -220,13 +286,20 @@ describe('上下文', () => {
     expect(JSON.stringify(withTurnContext([user('u', 'x')], { ...ctx, goal: '新' }, '旧'))).not.toContain('已清除');
   });
 
-  it('只有用户发的图片算附件', () => {
-    const img = { type: 'image' as const, mimeType: 'image/png', source: { kind: 'base64' as const, data: '' } };
-    expect(hasUserAttachments([{ ...user('u', ''), content: [img] }])).toBe(true);
-    expect(hasUserAttachments([{ id: 't', role: 'tool', createdAt: 0, content: [{ type: 'tool_result', callId: 'c', name: 'read_file', content: [img] }] }])).toBe(false);
+  it('只有本轮消息里 CLI 传不了的附件才需要退回', () => {
+    const src = { kind: 'base64' as const, data: '' };
+    const img = (mimeType: string) => ({ type: 'image' as const, mimeType, source: src });
+    const file = (mimeType: string) => ({ type: 'file' as const, mimeType, name: 'f', source: src });
+    const of = (...content: CanonicalMessage['content']) => ({ ...user('u', ''), content });
+    const reply: CanonicalMessage = { id: 'a', role: 'assistant', content: [{ type: 'text', text: '好' }], createdAt: 0 };
+    expect(hasUnsupportedAttachments([of(img('image/png'), img('image/JPG'), file('application/pdf'))])).toBe(false);
+    expect(hasUnsupportedAttachments([of(img('image/svg+xml'))])).toBe(true);
+    expect(hasUnsupportedAttachments([reply, of(file('application/zip')), user('u2', '看看')])).toBe(true);
+    expect(hasUnsupportedAttachments([of(file('application/zip')), reply, user('u2', '继续')])).toBe(false);
   });
 
   it('系统提示词只含有内容的部分', () => {
     expect(buildCliSystemPrompt({ globalInstructions: ' ', custom: '角色' })).toBe('## 本会话的额外指示\n角色');
+    expect(buildCliSystemPrompt({ extraDirs: '## 额外的文件夹\n- /lib', projectMemory: '用 pnpm' })).toMatch(/^## 额外的文件夹\n- \/lib\n\n## 项目说明/);
   });
 });

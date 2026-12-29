@@ -160,18 +160,22 @@ interface ToolContext {
 
 #### 3.3.1 Claude CLI 引擎（packages/claude-cli + apps/desktop/src/main/cli-*.ts）
 
-每轮开始时由 `routeEngine`（`packages/shared/src/engine.ts`）选择引擎：Anthropic 协议、模型开关为开（ID 含 `claude` 默认开）、不是 Docker 沙箱、用户没有发图片或文件、CLI 可用，全部满足才走 CLI，否则走上面的自研循环。实际引擎和退回原因记在助手消息的 `meta.engine` / `meta.engineFallback`。
+每轮开始时由 `routeEngine`（`packages/shared/src/engine.ts`）选择引擎：Anthropic 协议、模型开关为开（ID 含 `claude` 默认开）、不是 Docker 沙箱、本轮消息没有 CLI 传不了的附件（图片和 PDF 以外的格式）、CLI 可用，全部满足才走 CLI，否则走上面的自研循环。实际引擎和退回原因记在助手消息的 `meta.engine` / `meta.engineFallback`。
 
 ```
 runClaudeCli(历史, 端点, gate 回调) → 启动 claude -p → stream-json → CliEventMapper → AgentEvent（顺序与自研循环一致）
                                           └─ 每次调用工具前 → 本机 HTTP 闸门 → gate 回调 → 放行 / 拒绝
 ```
 
-- 一轮一个进程。`gate` 由宿主注入，负责权限检查、审批、检查点；没有明确放行就不执行。
+- 一轮一个进程，输入输出都是 stream-json。标准输入保持打开到本轮 `result`（还有后台子代理时继续等），用来送附件和插话。
+- 立即插话：与自研循环共用 `StepInterrupter`。向 CLI 发 `interrupt` 控制消息，等它收尾后在同一进程、同一 session 里送入排队的消息；已完成的工具结果保留，未完成的标为已中断。CLI 5 秒内没有响应、或标准输入已经关闭，就结束进程树，带着整理好的历史和新消息重开，仍算同一次运行。
+- 附件：图片和 PDF 以内容块发送。`--resume` 时由 CLI 的 session 保留；重建 session 时按编号附在历史文本之后，最多 20 个、合计 16 MB，超出的在文本里注明未附上。
+- 思考强度：低 / 中 / 高 同时传 `--effort` 和 `MAX_THINKING_TOKENS`（不同模型各认一个）；关为 `MAX_THINKING_TOKENS=0`，并丢弃仍然返回的思考内容。
+- `gate` 由宿主注入，负责权限检查、审批、检查点；没有明确放行就不执行。
 - CLI 的 session 只是缓存。`planTurn` 判断能否 `--resume`，对不上就把 HuaYe 的历史整理成文本带入新 session。
 - 引擎不限制模型，哪些模型走 CLI 由上面的分流规则决定（[ADR 0003](adr/0003-claude-models-via-cli.md)）。
 - 桌面端的闸门（`cli-engine.ts`）：`describeCliCall` 把 CLI 的工具调用转成 `ActionDescriptor` → 解析真实路径（含符号链接、`~`、`/c/…`）→ 权限引擎 → 审批 → 审计 → 文件快照 → 放行。认不出的工具按「执行」处理。
-- HuaYe 自有工具和用户的 MCP 工具由本机 MCP 服务提供（`cli-host-tools.ts`，仅监听 127.0.0.1，带一次性令牌）。它只执行闸门刚放行的调用，参数以放行时的为准，不用请求里的。
+- HuaYe 自有工具和用户的 MCP 工具由本机 MCP 服务提供（`cli-host-tools.ts`，仅监听 127.0.0.1，带一次性令牌）。它只执行闸门刚放行的调用，参数以放行时的为准，不用请求里的。工具的展示内容（`display`）留在宿主侧，按调用 ID 装回 `tool_result`，不经过 CLI。
 - CLI 的 session 状态存 kv `cliSession:<会话ID>`，切换分支、`/clear`、`/compact` 时清空。CLI 自己的配置和会话文件在 `<数据目录>/claude-cli`，与用户的 `~/.claude` 隔离。
 
 ### 3.4 权限引擎（packages/permissions）

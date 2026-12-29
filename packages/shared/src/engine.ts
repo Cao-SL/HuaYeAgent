@@ -29,8 +29,8 @@ export interface EngineRouteInput {
   /** 用户的手动设置；没有则按默认值 */
   engine?: EngineKind;
   sandbox?: SandboxLevel;
-  /** 上下文里有图片或 PDF：目前还传不进 CLI */
-  hasAttachments: boolean;
+  /** 本轮消息带有 CLI 传不了的附件（常见图片和 PDF 以外的格式） */
+  unsupportedAttachments: boolean;
   cli: CliAvailability;
 }
 
@@ -50,7 +50,7 @@ const CLI_FALLBACK: Record<Exclude<CliAvailability, 'ok'>, EngineFallback> = {
 export function routeEngine(i: EngineRouteInput): EngineRoute {
   if (!canUseCli(i.protocol) || (i.engine ?? defaultEngine(i.modelId)) !== 'cli') return { engine: 'builtin' };
   if (i.sandbox === 'docker') return { engine: 'builtin', fallback: 'docker' };
-  if (i.hasAttachments) return { engine: 'builtin', fallback: 'attachments' };
+  if (i.unsupportedAttachments) return { engine: 'builtin', fallback: 'attachments' };
   if (i.cli !== 'ok') return { engine: 'builtin', fallback: CLI_FALLBACK[i.cli] };
   return { engine: 'cli' };
 }

@@ -14,6 +14,7 @@ pnpm eval --protocol openai --concurrency 3
 pnpm eval --task crlf-edit --task grep-find-bug --verbose
 pnpm eval --protocol openai --concurrency 3 --repeat 3   # 每个任务跑 3 次，看 pass@3 与离散程度
 pnpm eval --model deepseek-v4.1-flash --base-url https://example.com/v1
+pnpm eval --engine cli                    # 改用 Claude CLI 引擎，与默认结果对比
 pnpm eval --ab claude                     # 同时用 Claude Code 跑同一任务做对照
 ```
 
@@ -24,6 +25,7 @@ pnpm eval --ab claude                     # 同时用 Claude Code 跑同一任�
 | `--task <id>` | 只跑指定任务，可重复 |
 | `--concurrency N` | 并发数（1~16），默认 2。第三方端点容易限流，建议 2~3 |
 | `--repeat N` | 每个任务重复跑 N 次（1~20），默认 1。按轮次排队（先把所有任务跑完一轮再跑下一轮），端点抖动不会集中落在某个任务上 |
+| `--engine builtin\|cli` | HuaYe 用哪个引擎，默认 `builtin`（自研循环）。`cli` 用应用里的 Claude CLI 引擎跑同一套任务，权限和工具与实际使用一致；只支持 anthropic 协议，CLI 不可用时直接报错 |
 | `--ab claude` | 对照组：`claude -p --output-format json --permission-mode bypassPermissions`，PATH 中没有 `claude` 时自动跳过 |
 | `--thinking` | 模型支持时开启扩展思考 |
 | `--keep` | 保留临时工作目录（路径写在结果 JSON 的 `workDir` 里） |

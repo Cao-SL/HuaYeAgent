@@ -17,7 +17,7 @@ export interface GateCall {
 }
 
 export type GateDecision = { allow: true } | { allow: false; reason: string };
-/** signal 在运行结束时触发，用来收起还没回答的审批 */
+/** signal 在运行结束、或 CLI 不再等待这次调用（被插话打断）时触发，用来收起还没回答的审批 */
 export type GateHandler = (call: GateCall, signal: AbortSignal) => Promise<GateDecision>;
 
 export interface Gate {
@@ -72,13 +72,18 @@ export async function startGate(handler: GateHandler): Promise<Gate> {
         res.writeHead(403).end();
         return;
       }
+      // CLI 被打断时会直接断开还没回答的询问，没有其他通知
+      const gone = new AbortController();
+      res.on('close', () => {
+        if (!res.writableFinished) gone.abort();
+      });
       let decision: GateDecision;
       try {
         const h = HookInputSchema.parse(JSON.parse(await readBody(req)));
         const call = toInternalCall(h.tool_name, h.tool_input);
         decision = await handler(
           { id: h.tool_use_id, name: call.name, input: call.input, cliName: h.tool_name, subagent: h.agent_id !== undefined },
-          ctrl.signal,
+          AbortSignal.any([ctrl.signal, gone.signal]),
         );
         if (ctrl.signal.aborted) decision = { allow: false, reason: '运行已结束' };
       } catch (e) {

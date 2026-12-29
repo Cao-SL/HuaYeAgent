@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { isWithin, sanitizeEnv } from '@huaye/sandbox';
+import type { ThinkingEffort } from '@huaye/shared';
 
 export interface CliEndpoint {
   /** 不填为官方地址 */
@@ -12,6 +13,14 @@ export interface CliEndpoint {
   /** 单次回复的输出上限；不填用 CLI 的默认值 */
   maxOutputTokens?: number;
 }
+
+export interface CliThinking {
+  enabled: boolean;
+  effort?: ThinkingEffort;
+}
+
+/** 只对用固定预算思考的旧模型（4.5 系列）有意义，数值与 providers 的换算一致；自适应思考的模型只看 --effort */
+const THINKING_BUDGET: Record<ThinkingEffort, number> = { low: 2_048, medium: 8_192, high: 24_576 };
 
 /** 宿主在本机提供的 MCP 服务 */
 export interface CliMcpServer {
@@ -46,6 +55,8 @@ const GATE_TIMEOUT_SEC = 86_400;
 
 export function buildCliSettings(gate: { url: string; token: string }): Record<string, unknown> {
   return {
+    // 不设时新模型的思考块没有正文。用设置项而不是命令行参数：旧版 CLI 遇到不认识的参数会直接退出
+    showThinkingSummaries: true,
     hooks: {
       PreToolUse: [
         {
@@ -87,12 +98,18 @@ export interface CliArgsInput {
   resume?: string;
   maxTurns?: number;
   tools?: readonly string[];
+  effort?: ThinkingEffort;
+  /** 工作目录之外也可以访问的文件夹（绝对路径） */
+  addDirs?: readonly string[];
 }
 
 export function buildCliArgs(o: CliArgsInput): string[] {
   const args = [
     '-p',
     '--verbose',
+    // 图片、PDF 和运行中的打断请求都只能走这种输入
+    '--input-format',
+    'stream-json',
     '--output-format',
     'stream-json',
     '--include-partial-messages',
@@ -112,8 +129,10 @@ export function buildCliArgs(o: CliArgsInput): string[] {
   ];
   if (o.mcpConfigFile) args.push('--mcp-config', o.mcpConfigFile);
   if (o.systemPromptFile) args.push('--append-system-prompt-file', o.systemPromptFile);
+  if (o.effort) args.push('--effort', o.effort);
   if (o.maxTurns !== undefined) args.push('--max-turns', String(o.maxTurns));
   if (o.resume) args.push('--resume', o.resume);
+  for (const dir of o.addDirs ?? []) args.push('--add-dir', dir);
   return args;
 }
 
@@ -133,10 +152,10 @@ export function isCliArtifact(configDir: string, file: string): boolean {
 }
 
 /** 宿主（如 Claude Desktop）留下的身份与运行参数；CLAUDE_CODE_SIMPLE=1 还会让 hook 整个失效 */
-const INHERITED = /^(ANTHROPIC_|CLAUDE)/i;
+const INHERITED = /^(ANTHROPIC_|CLAUDE|MAX_THINKING_TOKENS$)/i;
 const LOOPBACK = ['127.0.0.1', 'localhost'];
 
-export function buildCliEnv(base: NodeJS.ProcessEnv, endpoint: CliEndpoint, configDir: string): Record<string, string> {
+export function buildCliEnv(base: NodeJS.ProcessEnv, endpoint: CliEndpoint, configDir: string, thinking?: CliThinking): Record<string, string> {
   const inherited: NodeJS.ProcessEnv = {};
   let noProxy = '';
   for (const [k, v] of Object.entries(base)) {
@@ -176,6 +195,8 @@ export function buildCliEnv(base: NodeJS.ProcessEnv, endpoint: CliEndpoint, conf
       ANTHROPIC_DEFAULT_OPUS_MODEL: endpoint.model,
       ...(endpoint.contextWindow ? { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(endpoint.contextWindow) } : {}),
       ...(endpoint.maxOutputTokens ? { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(endpoint.maxOutputTokens) } : {}),
+      // 0 是官方的关闭方式；关不掉思考的模型会忽略它
+      ...(thinking ? { MAX_THINKING_TOKENS: String(thinking.enabled ? THINKING_BUDGET[thinking.effort ?? 'medium'] : 0) } : {}),
       CLAUDE_CONFIG_DIR: configDir,
       CLAUDE_CODE_TMPDIR: cliTmpDir(configDir),
       // 权限检查按项目根目录解析命令里的相对路径；不复位的话，cd 之后两边看到的就不是同一个文件

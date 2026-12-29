@@ -131,6 +131,16 @@ describe('resolveRealPaths', () => {
     await expect(resolveRealPaths([join(project, 'link', 'new.txt')], 'write', fs(), project)).rejects.toThrow(/不在允许写入/);
   });
 
+  it('额外的文件夹本身是链接时，里面的文件不误判为外部；外面的仍按真实位置', async () => {
+    const extra = join(dir, 'extra');
+    await symlink(join(dir, 'outside'), extra, 'junction');
+    const guarded = createGuardedFs({ cwd: project, readRoots: [], writeRoots: [project, extra] });
+    const f = join(extra, 'new.txt');
+    expect(await resolveRealPaths([f], 'write', guarded, project, [extra])).toEqual({ check: [f], real: [join(dir, 'outside', 'new.txt')] });
+    const other = join(dir, 'other.txt');
+    expect((await resolveRealPaths([other], 'read', guarded, project, [extra])).check).toEqual([other]);
+  });
+
   it('项目根目录本身是链接时不误判为外部', async () => {
     const alias = join(dir, 'alias');
     const f = join(alias, 'src', 'a.ts');

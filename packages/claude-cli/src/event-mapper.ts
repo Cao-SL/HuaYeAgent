@@ -35,6 +35,16 @@ const STOP_REASONS: Record<string, StopReason> = {
 /** CLI 自己生成的占位消息（API 报错等），不是模型说的话 */
 const SYNTHETIC_MODEL = '<synthetic>';
 
+/** 被立即插话打断的工具结果。与自研循环的说法一致：明确说没做完，避免模型以为已经生效 */
+export const STEERED_RESULT = '用户插话，操作已中断（未完成）。请先阅读用户的新消息再决定下一步。';
+
+/** CLI 给被打断的调用补的结果。它是写给模型看的英文说明，不适合直接显示 */
+const CLI_REJECTED = /^(The user doesn't want to proceed with this tool use|\[Request interrupted by user)/;
+
+export function isSteeredResult(r: ToolResultBlock): boolean {
+  return r.isError === true && r.content.some((c) => c.type === 'text' && c.text === STEERED_RESULT);
+}
+
 interface OpenMessage {
   apiId: string;
   id: string;
@@ -52,6 +62,8 @@ export interface MapperOptions {
   providerId: string;
   model: string;
   emit(e: AgentEvent): void;
+  /** 部分模型关不掉思考；用户选了「关」时不显示也不保存。CLI 自己的会话里仍是完整的 */
+  hideThinking?: boolean;
   /** 落库和显示前补充结果：CLI 不会带回只给界面看的产物 */
   decorateResult?(result: ToolResultBlock): ToolResultBlock;
 }
@@ -66,6 +78,8 @@ export class CliEventMapper {
   readonly messages: CanonicalMessage[] = [];
   steps = 0;
   sessionId: string | undefined;
+  /** 已请求打断、新消息还没接上：此时没收完的回复和没执行完的调用都算「被插话打断」 */
+  interrupting = false;
   /** 最后一个 result：有后台子代理时一次运行会输出多个，以最后一个为准 */
   result: WireResult | undefined;
   apiError: string | undefined;
@@ -101,6 +115,8 @@ export class CliEventMapper {
         this.flush();
         this.result = ev;
         return;
+      case 'control_response':
+        return;
     }
   }
 
@@ -118,8 +134,18 @@ export class CliEventMapper {
     });
   }
 
+  /** 打断生效后收尾，并把用户插入的消息接在后面；之后由同一个 mapper 继续接收输出 */
+  steer(queued: CanonicalMessage[]): void {
+    this.closeTail();
+    this.interrupting = false;
+    this.result = undefined;
+    this.apiError = undefined;
+    for (const m of queued) this.push(m);
+  }
+
   /** 流结束后收尾，保证历史合法：每个 tool_call 都有结果，半截正文保留 */
   finish(cancelled: boolean): void {
+    if (this.interrupting && !cancelled) return this.closeTail();
     if (this.open) {
       const { partial, content } = this.open;
       if (partial?.kind === 'text' && trimCutOff(partial.text)) content.push({ type: 'text', text: trimCutOff(partial.text) });
@@ -129,6 +155,11 @@ export class CliEventMapper {
     }
     this.flush();
     this.closeBatch(cancelled ? '用户中断了操作。' : '没有收到执行结果。');
+  }
+
+  private closeTail(): void {
+    this.flush();
+    this.closeBatch(STEERED_RESULT);
   }
 
   private onSystem(ev: Extract<CliEvent, { type: 'system' }>): void {
@@ -151,6 +182,7 @@ export class CliEventMapper {
       m.partial = { kind: 'text', text: (m.partial?.kind === 'text' ? m.partial.text : '') + e.delta.text };
       this.o.emit({ type: 'text_delta', ...base, text: e.delta.text });
     } else if (e.type === 'content_block_delta' && e.delta?.type === 'thinking_delta' && e.delta.thinking) {
+      if (this.o.hideThinking) return;
       m.partial = { kind: 'thinking', text: (m.partial?.kind === 'thinking' ? m.partial.text : '') + e.delta.thinking };
       this.o.emit({ type: 'thinking_delta', ...base, text: e.delta.thinking });
     } else if (e.type === 'message_delta') {
@@ -188,6 +220,7 @@ export class CliEventMapper {
     }
     const thinking = ThinkingBlockSchema.safeParse(raw).data;
     if (thinking) {
+      if (this.o.hideThinking) return;
       const body = thinking.thinking || (streamed?.kind === 'thinking' ? streamed.text : '');
       if (!body && !thinking.signature) return;
       m.content.push({ type: 'thinking', text: body, ...(thinking.signature ? { signature: thinking.signature } : {}) });
@@ -196,6 +229,7 @@ export class CliEventMapper {
     }
     const redacted = RedactedBlockSchema.safeParse(raw).data;
     if (redacted) {
+      if (this.o.hideThinking) return;
       m.content.push({ type: 'thinking', text: '', redacted: redacted.data });
       return;
     }
@@ -228,6 +262,16 @@ export class CliEventMapper {
   private flush(): void {
     const m = this.open;
     this.open = null;
+    // 有结束原因、或已经带着工具调用，说明被打断的是工具而不是这条回复
+    const cut = !!m && this.interrupting && m.streaming && !m.stopReason && !m.content.some((b) => b.type === 'tool_call');
+    if (cut) {
+      if (m.partial?.kind === 'text') m.content.push({ type: 'text', text: m.partial.text });
+      const tail = m.content.at(-1);
+      if (tail?.type === 'text') tail.text = trimCutOff(tail.text);
+      m.stopReason = 'cancelled';
+      // 只剩半截思考时不留，否则会变成一条空的助手消息
+      if (!m.content.some((b) => b.type === 'text' && b.text.trim())) m.content = [];
+    }
     if (m?.content.length) {
       const calls = m.content.filter((b): b is ToolCallBlock => b.type === 'tool_call');
       const stopReason: StopReason = m.stopReason ?? (calls.length ? 'tool_use' : 'end');
@@ -238,7 +282,7 @@ export class CliEventMapper {
         role: 'assistant',
         content: m.content,
         createdAt: Date.now(),
-        meta: { model: this.o.model, providerId: this.o.providerId, stopReason, ...(m.usage ? { usage: m.usage } : {}) },
+        meta: { model: this.o.model, providerId: this.o.providerId, stopReason, ...(cut ? { interrupted: true } : {}), ...(m.usage ? { usage: m.usage } : {}) },
       });
       const now = Date.now();
       for (const call of calls) {
@@ -260,7 +304,10 @@ export class CliEventMapper {
       const r = ToolResultSchema.safeParse(raw).data;
       const p = r && this.pending.get(r.tool_use_id);
       if (!r || !p) continue;
-      this.settle(p, resultContent(r.content), r.is_error === true);
+      const content = resultContent(r.content);
+      const first = content[0];
+      const steered = this.interrupting && r.is_error === true && first?.type === 'text' && CLI_REJECTED.test(first.text);
+      this.settle(p, steered ? [{ type: 'text', text: STEERED_RESULT }] : content, r.is_error === true);
     }
     if (!this.pending.size) this.closeBatch('');
   }

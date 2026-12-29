@@ -108,20 +108,28 @@ const same = (a: string, b: string) => (process.platform === 'win32' ? a.toLower
 
 /**
  * 解析符号链接后的真实位置。权限层只看字面路径，项目内指向外部的链接会被当成项目内的文件。
- * 越界写入、敏感目录由 GuardedFs 抛错。
+ * 越界写入、敏感目录由 GuardedFs 抛错。extraDirs 是会话的额外文件夹，与项目根目录同样处理。
  */
-export async function resolveRealPaths(paths: readonly string[], mode: 'read' | 'write', fs: GuardedFs, projectRoot: string | null): Promise<RealPaths> {
+export async function resolveRealPaths(
+  paths: readonly string[],
+  mode: 'read' | 'write',
+  fs: GuardedFs,
+  projectRoot: string | null,
+  extraDirs: readonly string[] = [],
+): Promise<RealPaths> {
   const check: string[] = [];
   const real: string[] = [];
-  // 项目根目录自身可能就在链接之下（macOS 的 /tmp），换算回字面根目录再比较，否则所有文件都像在项目外
-  const realRoot = projectRoot ? await fs.resolve(projectRoot, 'read') : null;
+  // 根目录自身可能就在链接之下（macOS 的 /tmp），换算回字面根目录再比较，否则所有文件都像在项目外
+  const roots = await Promise.all([...(projectRoot ? [projectRoot] : []), ...extraDirs].map(async (dir) => ({ dir, real: await fs.resolve(dir, 'read') })));
   for (const p of paths) {
     const r = await fs.resolve(p, mode);
     real.push(r);
     let logical = r;
-    if (projectRoot && realRoot) {
-      const rel = relative(realRoot, r);
-      if (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) logical = join(projectRoot, rel);
+    for (const root of roots) {
+      const rel = relative(root.real, r);
+      if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) continue;
+      logical = join(root.dir, rel);
+      break;
     }
     check.push(p);
     if (!same(resolve(p), logical)) check.push(logical);

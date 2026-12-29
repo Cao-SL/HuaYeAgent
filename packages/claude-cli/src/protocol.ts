@@ -57,6 +57,8 @@ const SystemSchema = z.looseObject({
   error_status: z.number().nullish(),
   tool_use_id: z.string().nullish(),
   description: z.string().nullish(),
+  /** background_tasks_changed：仍在运行的后台任务 */
+  tasks: z.array(z.looseObject({ task_type: z.string().nullish() })).nullish(),
 });
 
 const ResultSchema = z.looseObject({
@@ -69,7 +71,13 @@ const ResultSchema = z.looseObject({
 });
 export type WireResult = z.infer<typeof ResultSchema>;
 
-const EventSchema = z.discriminatedUnion('type', [AssistantSchema, UserSchema, StreamSchema, SystemSchema, ResultSchema]);
+const ControlResponseSchema = z.looseObject({
+  type: z.literal('control_response'),
+  ...Base,
+  response: z.looseObject({ subtype: z.string(), request_id: z.string().optional() }),
+});
+
+const EventSchema = z.discriminatedUnion('type', [AssistantSchema, UserSchema, StreamSchema, SystemSchema, ResultSchema, ControlResponseSchema]);
 export type CliEvent = z.infer<typeof EventSchema>;
 
 export function parseCliLine(line: string): CliEvent | null {
@@ -80,6 +88,20 @@ export function parseCliLine(line: string): CliEvent | null {
   } catch {
     return null;
   }
+}
+
+/** 写给 CLI 标准输入的内容块，形状与 Messages API 相同 */
+export type WireInputBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } }
+  | { type: 'document'; title: string; source: { type: 'base64'; media_type: 'application/pdf'; data: string } };
+
+export function userLine(content: WireInputBlock[]): string {
+  return `${JSON.stringify({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: '' })}\n`;
+}
+
+export function interruptLine(requestId: string): string {
+  return `${JSON.stringify({ type: 'control_request', request_id: requestId, request: { subtype: 'interrupt' } })}\n`;
 }
 
 export const TextBlockSchema = z.looseObject({ type: z.literal('text'), text: z.string() });

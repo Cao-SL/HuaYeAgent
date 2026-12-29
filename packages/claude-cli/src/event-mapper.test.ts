@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentEvent } from '@huaye/shared';
-import { CliEventMapper } from './event-mapper';
+import { CliEventMapper, STEERED_RESULT, type MapperOptions } from './event-mapper';
 import { parseCliLine } from './protocol';
 import { wire } from './testing/wire';
 
-function setup() {
+function setup(over: Partial<MapperOptions> = {}) {
   const events: AgentEvent[] = [];
-  const m = new CliEventMapper({ runId: 'r', providerId: 'p', model: 'claude-x', emit: (e) => events.push(e) });
+  const m = new CliEventMapper({ runId: 'r', providerId: 'p', model: 'claude-x', emit: (e) => events.push(e), ...over });
   const feed = (...list: object[]) => {
     for (const e of list) {
       const ev = parseCliLine(JSON.stringify(e));
@@ -138,6 +138,77 @@ describe('CliEventMapper', () => {
       { callId: 't1', isError: true, content: [{ text: '用户中断了操作。' }] },
       { callId: 't2', content: [{ text: 'ok' }] },
     ]);
+  });
+
+  it('插话打断输出：保留已输出的部分并标记，新消息接在后面，之后继续接收', () => {
+    const t = setup();
+    t.feed(wire.start('a'), wire.text('第一点\n- '));
+    t.m.interrupting = true;
+    // 真实 CLI 被打断时会补齐内容块，但结束原因为 null
+    t.feed(wire.block('a', { type: 'text', text: '第一点\n- ' }), { type: 'stream_event', event: { type: 'message_delta', delta: { stop_reason: null }, usage: { output_tokens: 1 } } }, wire.stop());
+    t.m.steer([{ id: 'u2', role: 'user', content: [{ type: 'text', text: '换个方向' }], createdAt: 0 }]);
+    t.feed(wire.block('b', { type: 'text', text: '好' }), wire.done());
+    expect(t.m.messages).toMatchObject([
+      { content: [{ text: '第一点' }], meta: { interrupted: true, stopReason: 'cancelled' } },
+      { id: 'u2', role: 'user' },
+      { content: [{ text: '好' }], meta: { stopReason: 'end' } },
+    ]);
+    expect(t.m.messages[2]?.meta).not.toHaveProperty('interrupted');
+  });
+
+  it('插话打断工具：已完成的结果原样保留，未完成的标为已中断', () => {
+    const t = setup();
+    t.feed(
+      wire.start('a'),
+      wire.block('a', wire.use('t1', 'Bash', { command: 'ls' }), wire.use('t2', 'Bash', { command: 'sleep 9' }), wire.use('t3', 'Bash', { command: 'x' })),
+      wire.end('tool_use'),
+      wire.stop(),
+      wire.result('t1', 'ok'),
+    );
+    t.m.interrupting = true;
+    t.feed(wire.result('t2', "The user doesn't want to proceed with this tool use. ...", true));
+    t.m.steer([]);
+    expect(t.m.messages[0]?.meta).toMatchObject({ stopReason: 'tool_use' });
+    expect(t.m.messages[0]?.meta).not.toHaveProperty('interrupted');
+    expect(t.m.messages[1]?.content).toMatchObject([
+      { callId: 't1', content: [{ text: 'ok' }] },
+      { callId: 't2', isError: true, content: [{ text: STEERED_RESULT }] },
+      { callId: 't3', isError: true, content: [{ text: STEERED_RESULT }] },
+    ]);
+  });
+
+  it('关闭思考时，模型仍给出的思考不显示也不保存', () => {
+    const t = setup({ hideThinking: true });
+    t.feed(wire.start('a'), wire.think('嗯'), wire.block('a', { type: 'thinking', thinking: '嗯', signature: 's' }), wire.block('a', { type: 'redacted_thinking', data: 'x' }), wire.block('a', { type: 'text', text: '答' }), wire.done());
+    expect(t.types()).not.toContain('thinking_delta');
+    expect(t.m.messages[0]?.content).toEqual([{ type: 'text', text: '答' }]);
+  });
+
+  it('用量按每次请求计，缓存单列；各步相加等于 CLI 的总计', () => {
+    const t = setup();
+    const total = { input_tokens: 30, output_tokens: 12, cache_read_input_tokens: 500, cache_creation_input_tokens: 40 };
+    t.feed(
+      // message_start 里的输出数只是占位，且同一条回复的多个内容块带着相同的用量，都不能累加
+      wire.start('a', { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 40 }),
+      wire.block('a', { type: 'text', text: 'x' }),
+      wire.block('a', wire.use('t1', 'Read', { file_path: 'a' })),
+      wire.end('tool_use', { output_tokens: 5 }),
+      wire.stop(),
+      wire.result('t1', 'r'),
+      wire.start('b', { input_tokens: 20, output_tokens: 1, cache_read_input_tokens: 500, cache_creation_input_tokens: 0 }),
+      wire.block('b', { type: 'text', text: 'y' }),
+      wire.end('end_turn', { output_tokens: 7 }),
+      wire.stop(),
+      wire.done({ usage: total }),
+    );
+    const emitted = t.events.flatMap((e) => (e.type === 'usage' ? [e.usage] : []));
+    expect(emitted).toEqual([
+      { inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 40 },
+      { inputTokens: 20, outputTokens: 7, cacheReadTokens: 500, cacheWriteTokens: 0 },
+    ]);
+    expect(t.m.messages.flatMap((m) => m.meta?.usage ?? [])).toEqual(emitted);
+    const sum = (k: keyof (typeof emitted)[number]) => emitted.reduce((n, u) => n + (u[k] ?? 0), 0);
+    expect([sum('inputTokens'), sum('outputTokens'), sum('cacheReadTokens'), sum('cacheWriteTokens')]).toEqual([30, 12, 500, 40]);
   });
 
   it('工具返回的图片转成内部格式', () => {

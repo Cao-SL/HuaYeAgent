@@ -4,17 +4,19 @@ import { planTurn, renderTranscript, type CliSessionState } from './session';
 
 const msg = (id: string, role: CanonicalMessage['role'], ...content: ContentBlock[]): CanonicalMessage => ({ id, role, content, createdAt: 0 });
 const text = (t: string): ContentBlock => ({ type: 'text', text: t });
+const image = (assetId: string): ContentBlock => ({ type: 'image', mimeType: 'image/png', source: { kind: 'asset', assetId } });
+const pdf = (name: string): ContentBlock => ({ type: 'file', mimeType: 'application/pdf', name, source: { kind: 'asset', assetId: name } });
 const key = { providerId: 'p', model: 'm', contextStart: null };
 const state: CliSessionState = { ...key, sessionId: 's', lastMessageId: 'a1' };
 const history = [msg('u1', 'user', text('一')), msg('a1', 'assistant', text('答一')), msg('u2', 'user', text('二'))];
 
 describe('planTurn', () => {
   it('历史对得上就续接，只发新消息', () => {
-    expect(planTurn(history, key, state)).toEqual({ prompt: '二', resume: 's' });
+    expect(planTurn(history, key, state)).toEqual({ messages: [history[2]], resume: 's' });
   });
 
   it('首轮没有历史，只发消息本身', () => {
-    expect(planTurn([history[0]!], key, null)).toEqual({ prompt: '一' });
+    expect(planTurn([history[0]!], key, null)).toEqual({ messages: [history[0]] });
   });
 
   it.each([
@@ -26,16 +28,34 @@ describe('planTurn', () => {
   ])('%s：新开会话并带上历史', (_n, k, s) => {
     const plan = planTurn(history, k, s);
     expect(plan.resume).toBeUndefined();
-    expect(plan.prompt).toContain('答一');
-    expect(plan.prompt.endsWith('\n\n二')).toBe(true);
+    expect(plan.transcript).toContain('答一');
+    expect(plan.messages).toEqual([history[2]]);
   });
 
   it('末尾连续的用户消息（排队）一起发送', () => {
-    expect(planTurn([...history, msg('u3', 'user', text('三'))], key, state).prompt).toBe('二\n\n三');
+    expect(planTurn([...history, msg('u3', 'user', text('三'))], key, state).messages.map((m) => m.id)).toEqual(['u2', 'u3']);
   });
 
   it('没有用户消息时报错', () => {
     expect(() => planTurn(history.slice(0, 2), key, null)).toThrow();
+  });
+
+  it('只有附件也能发送', () => {
+    expect(planTurn([msg('u', 'user', image('a'))], key, null).messages).toHaveLength(1);
+  });
+
+  it('重建时历史附件按顺序编号；只带最近 20 个，其余注明没有附上', () => {
+    const past = [
+      msg('u0', 'user', text('看图'), image('old')),
+      msg('u1', 'user', ...Array.from({ length: 19 }, (_, i) => image(String(i))), pdf('b.pdf'), { type: 'file', mimeType: 'application/zip', name: 'c.zip', source: { kind: 'asset', assetId: 'z' } }),
+      msg('a1', 'assistant', text('答')),
+    ];
+    const plan = planTurn([...past, msg('u2', 'user', text('再看看'))], key, null);
+    expect(plan.attachments).toHaveLength(20);
+    expect(plan.attachments?.at(-1)).toMatchObject({ label: '附件 20（b.pdf）', block: { name: 'b.pdf' } });
+    expect(plan.transcript).toContain('[附件 20（b.pdf）]');
+    expect(plan.transcript).toContain('看图\n[图片，未附上]');
+    expect(plan.transcript).toContain('[文件 c.zip，未附上]');
   });
 });
 

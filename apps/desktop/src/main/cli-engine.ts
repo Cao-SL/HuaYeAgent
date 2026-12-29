@@ -1,5 +1,5 @@
-import { isCliArtifact, runClaudeCli, type ClaudeCliParams, type ClaudeCliResult, type CliCommand, type CliSessionState, type GateCall, type GateDecision } from '@huaye/claude-cli';
-import { ANTHROPIC_STYLE, diffContext, reminderBlock, type AgentDeps, type HarnessProfile, type Tool, type ToolOutput } from '@huaye/agent-core';
+import { canSendToCli, isAttachment, isCliArtifact, isSteeredResult, runClaudeCli, type ClaudeCliParams, type ClaudeCliResult, type CliCommand, type CliSessionState, type CliThinking, type GateCall, type GateDecision } from '@huaye/claude-cli';
+import { ANTHROPIC_STYLE, diffContext, reminderBlock, type AgentDeps, type HarnessProfile, type StepInterrupter, type Tool, type ToolOutput } from '@huaye/agent-core';
 import {
   newId,
   type AgentEvent,
@@ -27,6 +27,8 @@ const CLI_PROFILE: HarnessProfile = { ...ANTHROPIC_STYLE, toolNames: { ...ANTHRO
 export interface CliSystemPromptInput {
   globalInstructions?: string;
   custom?: string;
+  /** 额外文件夹的说明（extraDirsSection） */
+  extraDirs?: string;
   projectMemory?: string;
 }
 
@@ -35,6 +37,7 @@ export function buildCliSystemPrompt(i: CliSystemPromptInput): string {
   const parts: string[] = [];
   if (i.globalInstructions?.trim()) parts.push(`## 用户的通用指示\n${i.globalInstructions.trim()}`);
   if (i.custom?.trim()) parts.push(`## 本会话的额外指示\n${i.custom.trim()}`);
+  if (i.extraDirs) parts.push(i.extraDirs);
   if (i.projectMemory?.trim()) parts.push(`## 项目说明（来自项目中的 AGENTS.md / CLAUDE.md，请遵守）\n${i.projectMemory.trim().slice(0, 20_000)}`);
   return parts.join('\n\n');
 }
@@ -51,9 +54,10 @@ export function withTurnContext(history: CanonicalMessage[], context: TurnContex
   return [...history.slice(0, -1), { ...last, content: [...last.content, { type: 'text', text: `\n\n${reminderBlock(lines)}` }] }];
 }
 
-/** 图片和文件传不进 CLI；只看用户发的，工具读到的图片由 CLI 自己处理 */
-export function hasUserAttachments(history: CanonicalMessage[]): boolean {
-  return history.some((m) => m.role === 'user' && m.content.some((b) => b.type === 'image' || b.type === 'file'));
+/** 只看本轮：历史里传不了的附件会换成文字占位，不能因为一个文件让整个会话都离开 CLI */
+export function hasUnsupportedAttachments(history: CanonicalMessage[]): boolean {
+  const last = history.findLastIndex((m) => m.role !== 'user');
+  return history.slice(last + 1).some((m) => m.content.some((b) => isAttachment(b) && !canSendToCli(b)));
 }
 
 export interface CliTurnParams {
@@ -65,12 +69,18 @@ export interface CliTurnParams {
   info: Pick<ModelInfo, 'contextWindow'> & { limitOverrides?: { maxOutputTokens?: number } };
   cwd: string;
   projectRoot: string | null;
+  /** 主文件夹之外也可以读写的文件夹 */
+  extraDirs?: readonly string[];
   configDir: string;
   systemPrompt: string;
   history: CanonicalMessage[];
   contextStart: string | null;
   session: CliSessionState | null;
   maxSteps: number;
+  thinking: CliThinking;
+  /** 立即插话；与自研引擎共用同一个打断器和队列 */
+  interrupter: StepInterrupter;
+  takeQueued(): Promise<CanonicalMessage[]>;
   signal: AbortSignal;
   /** 越界与敏感目录检查；不要传带快照的包装 */
   fs: GuardedFs;
@@ -87,6 +97,8 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
   const outputs = new Map<string, ToolOutput>();
   const audits = new Map<string, number>();
   let snapshots = Promise.resolve();
+  /** 每次插话换一个：只停掉当时正在执行的宿主工具 */
+  let step = new AbortController();
 
   const settleAudit = (callId: string, outcome: 'ok' | 'error' | 'denied' | 'cancelled') => {
     const id = audits.get(callId);
@@ -107,7 +119,7 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
     let violation: string | undefined;
     if (action.paths?.length && (action.kind === 'read' || action.kind === 'write')) {
       try {
-        const r = await resolveRealPaths(action.paths, action.kind, p.fs, p.projectRoot);
+        const r = await resolveRealPaths(action.paths, action.kind, p.fs, p.projectRoot, p.extraDirs);
         real = r.real;
         action.paths = action.kind === 'read' && real.every((f) => isCliArtifact(p.configDir, f)) ? [] : r.check;
       } catch (e) {
@@ -135,7 +147,9 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
       try {
         resp = await deps.requestApproval(request, signal);
       } catch {
-        return deny(call.id, '运行已结束', 'cancelled');
+        // 只是被插话打断时运行还在继续，审批卡片要自己收起
+        if (!p.signal.aborted) deps.emit({ type: 'approval_resolved', runId: p.runId, requestId: request.id, choice: 'deny' });
+        return deny(call.id, '操作已取消', 'cancelled');
       }
       deps.emit({ type: 'approval_resolved', runId: p.runId, requestId: request.id, choice: resp.choice });
       if (resp.choice === 'deny') {
@@ -160,13 +174,13 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
     approved.delete(callId);
     const tool = tools.get(fullName);
     if (!ok || !tool || ok.cliName !== fullName) return { content: [{ type: 'text', text: '调用未经批准，已拒绝。' }], isError: true };
-    const out = await runHostTool(deps, tool, { id: callId, input: ok.input, runId: p.runId, signal: p.signal });
+    const out = await runHostTool(deps, tool, { id: callId, input: ok.input, runId: p.runId, signal: AbortSignal.any([p.signal, step.signal]) });
     outputs.set(callId, out);
     return out;
   };
 
   const emit = (e: AgentEvent) => {
-    if (e.type === 'tool_result') settleAudit(e.result.callId, p.signal.aborted ? 'cancelled' : e.result.isError ? 'error' : 'ok');
+    if (e.type === 'tool_result') settleAudit(e.result.callId, p.signal.aborted || isSteeredResult(e.result) ? 'cancelled' : e.result.isError ? 'error' : 'ok');
     deps.emit(e);
   };
 
@@ -186,6 +200,7 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
       },
       providerId: p.provider.id,
       cwd: p.cwd,
+      ...(p.extraDirs ? { addDirs: p.extraDirs } : {}),
       configDir: p.configDir,
       appendSystemPrompt: p.systemPrompt,
       history: p.history,
@@ -196,6 +211,14 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
       tools: p.projectRoot ? PROJECT_TOOLS : [],
       mcpServers: server.servers,
       decorateResult: (r) => withHostOutput(r, outputs.get(r.callId)),
+      thinking: p.thinking,
+      ...(deps.resolveMedia ? { resolveMedia: deps.resolveMedia } : {}),
+      interrupter: p.interrupter,
+      takeQueued: p.takeQueued,
+      onInterrupted: () => {
+        step.abort();
+        step = new AbortController();
+      },
       signal: p.signal,
       gate,
       emit,

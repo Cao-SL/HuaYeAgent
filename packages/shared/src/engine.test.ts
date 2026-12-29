@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { routeEngine, type EngineRouteInput } from './engine';
 
-const base: EngineRouteInput = { protocol: 'anthropic', modelId: 'claude-opus-5-6', hasAttachments: false, cli: 'ok' };
+const base: EngineRouteInput = { protocol: 'anthropic', modelId: 'claude-opus-5-6', unsupportedAttachments: false, cli: 'ok' };
 
 describe('routeEngine', () => {
   it.each<[string, Partial<EngineRouteInput>, ReturnType<typeof routeEngine>]>([
@@ -12,7 +12,7 @@ describe('routeEngine', () => {
     ['其他 Anthropic 协议模型手动开启', { modelId: 'deepseek-v4.1', engine: 'cli' }, { engine: 'cli' }],
     ['OpenAI 协议即使开启也不走 CLI', { protocol: 'openai', engine: 'cli' }, { engine: 'builtin' }],
     ['Docker 沙箱', { sandbox: 'docker' }, { engine: 'builtin', fallback: 'docker' }],
-    ['带附件', { hasAttachments: true }, { engine: 'builtin', fallback: 'attachments' }],
+    ['带 CLI 传不了的附件', { unsupportedAttachments: true }, { engine: 'builtin', fallback: 'attachments' }],
     ['未安装', { cli: 'not_found' }, { engine: 'builtin', fallback: 'cli_missing' }],
     ['版本过低', { cli: 'too_old' }, { engine: 'builtin', fallback: 'cli_outdated' }],
     ['无法运行', { cli: 'unusable' }, { engine: 'builtin', fallback: 'cli_unusable' }],
