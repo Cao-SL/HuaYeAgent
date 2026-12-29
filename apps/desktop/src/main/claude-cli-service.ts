@@ -1,7 +1,9 @@
+import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { detectClaudeCli, MIN_CLI_VERSION, type CliCommand, type CliDetection } from '@huaye/claude-cli';
 import type { CliAvailability } from '@huaye/shared';
 import type { CliStatus } from '../shared/api';
+import { resolveBin } from './resolve-bin';
 
 const CommandSchema = z.object({ path: z.string().min(1), prefixArgs: z.array(z.string()).optional() });
 
@@ -15,11 +17,24 @@ export function commandOverride(raw: string | undefined): CliCommand | undefined
   }
 }
 
+async function detectInstalled(): Promise<CliDetection> {
+  const override = commandOverride(process.env.HUAYE_CLAUDE_CLI);
+  if (!override || isAbsolute(override.path)) return detectClaudeCli(process.env, override);
+  // 之后会以项目目录为工作目录启动，只写了名字时不能留给系统去找
+  let file: string;
+  try {
+    file = resolveBin(override.path);
+  } catch {
+    return { ok: false, reason: 'not_found' };
+  }
+  return detectClaudeCli(process.env, { ...override, path: file });
+}
+
 /** 检测本机的 Claude CLI 并缓存结果：每轮对话都要用到，而启动一次进程要几百毫秒。 */
 export class ClaudeCliService {
   private cached: Promise<CliDetection> | null = null;
 
-  constructor(private readonly detectFn: () => Promise<CliDetection> = () => detectClaudeCli(process.env, commandOverride(process.env.HUAYE_CLAUDE_CLI))) {}
+  constructor(private readonly detectFn: () => Promise<CliDetection> = detectInstalled) {}
 
   detect(refresh = false): Promise<CliDetection> {
     if (refresh || !this.cached) this.cached = this.detectFn();

@@ -39,7 +39,18 @@ function themeFromTokens(): ITheme {
 async function start(projectId: string, s: Session): Promise<void> {
   s.exited = false;
   s.offs.forEach((off) => off());
-  const id = await api.terminal.create(projectId);
+  let id: string;
+  try {
+    id = await api.terminal.create(projectId);
+  } catch (e) {
+    // 找不到 shell 这类失败要写在终端里：否则只是一块空白，看不出发生了什么
+    s.id = null;
+    s.exited = true;
+    s.offs = [];
+    const reason = e instanceof Error ? e.message : String(e);
+    s.term.write(`\x1b[31m${t('terminal.startFailed', { reason })}\x1b[0m\r\n`);
+    return;
+  }
   s.id = id;
   s.offs = [
     onEvent('terminal:data', (e) => e.id === id && s.term.write(e.data)),

@@ -5,6 +5,7 @@ import { PathViolationError, type ExecEvent, type ExecOptions, type SandboxExecu
 import { FIXED_ENV } from './env';
 import { isWithin, realpathNearest, toSlash } from './path-guard';
 import { DEFAULT_MAX_OUTPUT_BYTES, killProcessTree, runProcess, type SpawnFn } from './process-runner';
+import { resolveProgram } from './win-program';
 
 export const DEFAULT_DOCKER_IMAGE = 'node:22-bookworm';
 export const CONTAINER_WORKSPACE = '/workspace';
@@ -40,6 +41,9 @@ export interface DockerExecutorOptions {
   spawn?: SpawnFn;
 }
 
+/** 没指定工作目录时用的是应用的当前目录，从项目里启动应用时那就是项目，所以同样不能只给名字 */
+const spawnDocker: SpawnFn = (file, args, options) => nodeSpawn(resolveProgram(file), args, options);
+
 function defaultUser(): string | undefined {
   if (process.platform === 'win32' || process.platform === 'darwin') return undefined;
   const getuid = process.getuid?.bind(process);
@@ -61,7 +65,7 @@ export class DockerExecutor implements SandboxExecutor {
   private readonly spawnFn: SpawnFn;
 
   constructor(private readonly opts: DockerExecutorOptions) {
-    this.spawnFn = opts.spawn ?? nodeSpawn;
+    this.spawnFn = opts.spawn ?? spawnDocker;
   }
 
   get image(): string {
@@ -167,7 +171,7 @@ export async function detectDocker(opts: DetectDockerOptions = {}): Promise<{ av
       timeoutMs: opts.timeoutMs ?? 5000,
       maxOutputBytes: 64 * 1024,
       signal: ac.signal,
-      spawn: opts.spawn ?? nodeSpawn,
+      spawn: opts.spawn ?? spawnDocker,
     })) {
       if (ev.type === 'stdout') stdout += ev.data;
       else if (ev.type === 'exit') code = ev.code;

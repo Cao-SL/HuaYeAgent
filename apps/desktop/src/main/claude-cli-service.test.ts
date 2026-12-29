@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MIN_CLI_VERSION, type CliDetection } from '@huaye/claude-cli';
 import { ClaudeCliService, commandOverride } from './claude-cli-service';
 
@@ -21,6 +21,15 @@ describe('ClaudeCliService', () => {
     expect(await new ClaudeCliService(async () => ok).status()).toEqual({ state: 'ok', version: '2.1.358', minVersion: MIN_CLI_VERSION });
     const old = new ClaudeCliService(async () => ({ ok: false, reason: 'too_old', version: '2.0.1' }) as CliDetection);
     expect(await old.status()).toMatchObject({ state: 'too_old', version: '2.0.1' });
+  });
+});
+
+describe('HUAYE_CLAUDE_CLI 只写了程序名', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.runIf(process.platform === 'win32')('Windows：只在 PATH 里找，没有就是未安装', async () => {
+    vi.stubEnv('HUAYE_CLAUDE_CLI', '{"path":"huaye-no-such-cli"}');
+    expect(await new ClaudeCliService().detect()).toEqual({ ok: false, reason: 'not_found' });
   });
 });
 

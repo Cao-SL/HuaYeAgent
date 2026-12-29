@@ -9,6 +9,9 @@ const LAUNCHABLE = ['.COM', '.EXE'];
 
 const cache = new Map<string, { key: string; file: string }>();
 
+/** 「\x」「C:x」也取决于当前盘符和目录，不算绝对路径 */
+const ABSOLUTE = /^(?:[a-z]:[\\/]|[\\/]{2})/i;
+
 const isFile = (p: string): boolean => statSync(p, { throwIfNoEntry: false })?.isFile() ?? false;
 
 /** 环境变量名在 Windows 上不分大小写，但展开过的普通对象分 */
@@ -16,8 +19,13 @@ function envValue(env: NodeJS.ProcessEnv, name: string): string {
   return Object.entries(env).find(([k]) => k.toUpperCase() === name)?.[1] ?? '';
 }
 
+/** PATH 里的目录。空条目、「.」和其他相对路径最终都会落到某个当前目录，所以不要 */
+export function absolutePathDirs(pathVar: string): string[] {
+  return pathVar.split(';').map((d) => d.trim().replace(/^"(.*)"$/, '$1')).filter((d) => ABSOLUTE.test(d));
+}
+
 /** 与 execFile 找不到程序时的错误同形，调用方按 code 判断「没安装」的代码不用改 */
-function notFound(name: string): NodeJS.ErrnoException {
+export function notFound(name: string): NodeJS.ErrnoException {
   return Object.assign(new Error(`spawn ${name} ENOENT`), { code: 'ENOENT', syscall: `spawn ${name}`, path: name });
 }
 
@@ -37,10 +45,7 @@ export function resolveBin(name: string, env: NodeJS.ProcessEnv = process.env, p
 
   const listed = pathExt.split(';').map((e) => e.trim().toUpperCase()).filter((e) => LAUNCHABLE.includes(e));
   const exts = listed.length ? listed : LAUNCHABLE;
-  for (const raw of pathVar.split(';')) {
-    const dir = raw.trim().replace(/^"(.*)"$/, '$1');
-    // 空条目、「.」和其他相对路径最终都会落到某个当前目录；「\x」「C:x」同样取决于当前盘符和目录
-    if (!/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(dir)) continue;
+  for (const dir of absolutePathDirs(pathVar)) {
     for (const ext of exts) {
       const file = path.win32.join(dir, name + ext.toLowerCase());
       if (isFile(file)) {
@@ -50,4 +55,17 @@ export function resolveBin(name: string, env: NodeJS.ProcessEnv = process.env, p
     }
   }
   throw notFound(name);
+}
+
+/**
+ * Windows 自带的程序，relative 相对 System32。
+ * env 必须是应用自己的环境：合并过项目配置的那份里，SystemRoot 可能指向项目里的目录。
+ */
+export function systemBin(relative: string, env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = isFile): string {
+  const root = envValue(env, 'SYSTEMROOT');
+  if (ABSOLUTE.test(root)) {
+    const file = path.win32.join(root, 'System32', relative);
+    if (exists(file)) return file;
+  }
+  return resolveBin(path.win32.parse(relative).name, env, 'win32');
 }

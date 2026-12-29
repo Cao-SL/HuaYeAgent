@@ -1,6 +1,7 @@
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import type { ExecEvent } from '@huaye/shared';
+import { system32 } from './win-program';
 
 export type SpawnFn = (file: string, args: string[], options: SpawnOptions) => ChildProcess;
 
@@ -17,7 +18,7 @@ export function killProcessTree(child: ChildProcess, spawnFn: SpawnFn = nodeSpaw
   }
   if (process.platform === 'win32') {
     try {
-      const killer = spawnFn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      const killer = spawnFn(system32('taskkill.exe'), ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
       killer.on('error', () => child.kill('SIGKILL'));
     } catch {
       child.kill('SIGKILL');

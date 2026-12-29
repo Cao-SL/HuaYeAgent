@@ -36,12 +36,15 @@ export function findClaudeCli(
 ): CliCommand | null {
   const p = platform === 'win32' ? path.win32 : path.posix;
   const pathVar = Object.entries(env).find(([k]) => k.toUpperCase() === 'PATH')?.[1] ?? '';
-  for (const dir of pathVar.split(p.delimiter).filter(Boolean)) {
+  for (const raw of pathVar.split(p.delimiter).filter(Boolean)) {
     if (platform !== 'win32') {
-      const file = p.join(dir, 'claude');
+      const file = p.join(raw, 'claude');
       if (exists(file)) return { path: file };
       continue;
     }
+    const dir = raw.trim().replace(/^"(.*)"$/, '$1');
+    // CLI 以项目目录为工作目录启动，相对的条目（包括「\x」「C:x」）会让项目里的 claude.exe 被执行
+    if (!/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(dir)) continue;
     const exe = p.join(dir, 'claude.exe');
     if (exists(exe)) return { path: exe };
     // npm 全局安装只在 PATH 里放 .cmd 包装。直接用它指向的 exe：经 cmd.exe 启动需要转义，且多一层进程

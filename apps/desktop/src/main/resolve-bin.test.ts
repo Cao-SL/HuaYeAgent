@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isGitRepo } from './git';
-import { resolveBin } from './resolve-bin';
+import { resolveBin, systemBin } from './resolve-bin';
 
 it('其他系统直接返回名字', () => {
   expect(resolveBin('gh', {}, 'linux')).toBe('gh');
@@ -68,6 +68,18 @@ describe.runIf(process.platform === 'win32')('Windows', () => {
     expect(find('tool', other)).toBe(join(other, 'tool.exe').toLowerCase());
     rmSync(join(other, 'tool.exe'));
     expect(find('tool', `${other};${bin}`)).toBe(join(bin, 'tool.exe').toLowerCase());
+  });
+
+  it('系统程序取自 SystemRoot；没有时从 PATH 找，不看当前目录', () => {
+    const windows = join(dir, 'windows');
+    put(join(windows, 'System32'), 'cmd.exe');
+    put(bin, 'cmd.exe');
+    put(project, 'cmd.exe');
+    put(join(project, 'System32'), 'cmd.exe');
+    const sys = (root: string | undefined, path: string): string => systemBin('cmd.exe', { SystemRoot: root, PATH: path }).toLowerCase();
+    expect(sys(windows, bin)).toBe(join(windows, 'System32', 'cmd.exe').toLowerCase());
+    for (const root of [undefined, '.', join(dir, 'none')]) expect(sys(root, `.;${bin}`)).toBe(join(bin, 'cmd.exe').toLowerCase());
+    expect(() => sys('.', '.')).toThrow(expect.objectContaining({ code: 'ENOENT' }));
   });
 
   it('项目根目录里的 git.exe 不会被执行', async () => {

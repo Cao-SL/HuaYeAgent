@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { newId } from '@huaye/shared';
 import { mt } from './i18n';
+import { systemBin } from './resolve-bin';
 
 interface PtyLike {
   write(data: string): void;
@@ -11,7 +12,7 @@ interface PtyLike {
   kill(): void;
 }
 
-interface NodePtyModule {
+export interface NodePtyModule {
   spawn(
     file: string,
     args: string[],
@@ -49,17 +50,36 @@ export function ensureSpawnHelperExecutable(
   return fixed;
 }
 
+/** Windows 上必须是绝对路径：终端的工作目录就是项目，只给名字会先运行项目里的 powershell.exe */
+export function terminalShell(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  exists?: (p: string) => boolean,
+): { file: string; args: string[] } {
+  if (platform === 'win32') {
+    try {
+      return { file: systemBin('WindowsPowerShell\\v1.0\\powershell.exe', env, exists), args: ['-NoLogo'] };
+    } catch {
+      throw new Error(mt('terminal.noShell'));
+    }
+  }
+  // macOS 的终端应用惯例是登录 shell（读 .zprofile，Homebrew 的 PATH 就写在那里）；默认 shell 自 Catalina 起是 zsh
+  if (platform === 'darwin') return { file: env.SHELL || '/bin/zsh', args: ['-l'] };
+  return { file: env.SHELL || '/bin/bash', args: ['-i'] };
+}
+
 /**
  * 内置终端。优先使用 node-pty（真正的伪终端，支持交互程序）；
  * 未安装或原生模块加载失败时退化为管道模式，仍可执行普通命令。
  */
 export class TerminalService {
   private readonly terms = new Map<string, PtyLike>();
-  private pty: NodePtyModule | null | undefined;
 
   constructor(
     private readonly onData: (id: string, data: string) => void,
     private readonly onExit: (id: string, code: number | null) => void,
+    /** 测试注入；null 表示用管道模式 */
+    private pty?: NodePtyModule | null,
   ) {}
 
   private loadPty(): NodePtyModule | null {
@@ -76,18 +96,9 @@ export class TerminalService {
     return this.pty;
   }
 
-  private shell(): { file: string; args: string[] } {
-    if (process.platform === 'win32') {
-      return { file: 'powershell.exe', args: ['-NoLogo'] };
-    }
-    // macOS 的终端应用惯例是登录 shell（读 .zprofile，Homebrew 的 PATH 就写在那里）；默认 shell 自 Catalina 起是 zsh
-    if (process.platform === 'darwin') return { file: process.env.SHELL || '/bin/zsh', args: ['-l'] };
-    return { file: process.env.SHELL || '/bin/bash', args: ['-i'] };
-  }
-
   create(cwd: string): string {
     const id = newId('term');
-    const { file, args } = this.shell();
+    const { file, args } = terminalShell();
     const env = { ...process.env, TERM: 'xterm-256color' } as NodeJS.ProcessEnv;
     const pty = this.loadPty();
     if (pty) {

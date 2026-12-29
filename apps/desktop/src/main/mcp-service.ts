@@ -8,6 +8,7 @@ import type { Store } from '@huaye/storage';
 import type { ToolServices } from '@huaye/tools';
 import type { McpStatus } from '../shared/api';
 import { mt } from './i18n';
+import { absoluteCommand } from './win-command';
 
 interface McpToolDef {
   name: string;
@@ -90,11 +91,12 @@ export class McpService {
       const client = new Client({ name: 'huaye-agent', version: '0.1.0' });
       if (server.transport === 'stdio') {
         if (!server.command) throw new Error(mt('mcp.noCommand'));
+        const env = { ...(process.env as Record<string, string>), ...(server.env ?? {}) };
         await client.connect(
           new StdioClientTransport({
-            command: server.command,
+            command: absoluteCommand(server.command, env),
             args: server.args ?? [],
-            env: { ...(process.env as Record<string, string>), ...(server.env ?? {}) },
+            env,
             stderr: 'ignore',
           }),
         );

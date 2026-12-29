@@ -98,6 +98,13 @@ describe('查找 CLI', () => {
     expect(findClaudeCli(env, 'win32', (p) => files.has(p))).toBeNull();
   });
 
+  it('Windows：跳过 PATH 里的相对条目，否则会运行项目里的 claude.exe', () => {
+    const isAbsolute = (p: string) => /^[A-Z]:\\/.test(p);
+    const relative = '.;bin;\\x;C:x';
+    expect(findClaudeCli({ PATH: relative }, 'win32', () => true)).toBeNull();
+    expect(findClaudeCli({ PATH: `${relative};"C:\\my cli"` }, 'win32', (p) => !isAbsolute(p) || p === 'C:\\my cli\\claude.exe')).toEqual({ path: 'C:\\my cli\\claude.exe' });
+  });
+
   it('POSIX', () => {
     expect(findClaudeCli({ PATH: '/x:/y' }, 'linux', (p) => p === '/y/claude')).toEqual({ path: '/y/claude' });
   });
