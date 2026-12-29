@@ -17,13 +17,18 @@ import {
   Zap,
 } from 'lucide-react';
 import { Button, IconButton, Markdown, Textarea, ZoomableImage, copyText, cn, toast } from '@huaye/ui';
-import type { CanonicalMessage, ContentBlock, RunEndInfo, ToolResultBlock } from '@huaye/shared';
+import type { CanonicalMessage, ContentBlock, RunEndInfo, ToolCallBlock } from '@huaye/shared';
 import { messageText } from '@huaye/shared';
 import { api, assetUrl } from '../../lib/api';
 import { formatTokens } from '../../lib/format';
+import type { MessageLayout } from '../../lib/tool-summary';
+import type { TurnChange } from '../../lib/turn-changes';
 import { useApp } from '../../stores/app';
-import type { LiveMessage, LiveRun } from '../../stores/chat';
-import { ToolCallItem, type ToolStatus } from './ToolCallItem';
+import type { LiveMessage } from '../../stores/chat';
+import { ToolGroup } from './ToolGroup';
+import { TurnSummary } from './TurnSummary';
+import { useExpanded } from './expanded';
+import type { ToolContextInfo } from './tool-status';
 import { DisplayBlocks } from './DisplayBlocks';
 import { EngineBadge } from './EngineBadge';
 import { openLink } from '../../lib/open-link';
@@ -95,14 +100,15 @@ export const UserMessage = memo(function UserMessage({
   conversationId,
   editable,
   editing,
-  onEditChange,
+  onEdit,
   branch,
 }: {
   message: CanonicalMessage;
   conversationId: string;
   editable: boolean;
   editing: boolean;
-  onEditChange(editing: boolean): void;
+  /** 传稳定的函数：每次渲染都换新的会让 memo 失效 */
+  onEdit(messageId: string | null): void;
   branch?: BranchControl;
 }): ReactElement {
   const text = messageText(message);
@@ -121,7 +127,7 @@ export const UserMessage = memo(function UserMessage({
   const submit = () => {
     const next = draft.trim();
     if (!next) return;
-    onEditChange(false);
+    onEdit(null);
     void api.chat.editAndResend(conversationId, message.id, next).catch((e: Error) => toast.error(e.message));
   };
 
@@ -140,12 +146,12 @@ export const UserMessage = memo(function UserMessage({
                 e.preventDefault();
                 submit();
               }
-              if (e.key === 'Escape') onEditChange(false);
+              if (e.key === 'Escape') onEdit(null);
             }}
             className="border-0 bg-transparent text-md shadow-none focus-visible:ring-0"
           />
           <div className="flex justify-end gap-2 pt-1">
-            <Button size="sm" variant="ghost" onClick={() => onEditChange(false)}>
+            <Button size="sm" variant="ghost" onClick={() => onEdit(null)}>
               {t('common.cancel')}
             </Button>
             <Button size="sm" variant="primary" onClick={submit}>
@@ -197,7 +203,7 @@ export const UserMessage = memo(function UserMessage({
               icon={<Pencil />}
               onClick={() => {
                 setDraft(visibleText);
-                onEditChange(true);
+                onEdit(message.id);
               }}
             />
           )}
@@ -209,15 +215,17 @@ export const UserMessage = memo(function UserMessage({
 
 // ───────────────────────────── 助手消息 ─────────────────────────────
 
-function Thinking({ text, live }: { text: string; live?: boolean }): ReactElement {
-  const [open, setOpen] = useState(false);
+/** 思考内容。只在「带思考」和「详细」下出现，既然选了要看就默认展开，太长可以收起 */
+function Thinking({ id, text, live }: { id: string; text: string; live?: boolean }): ReactElement {
+  const [open, toggle] = useExpanded(`thinking:${id}`, true);
   const t = useT();
   return (
     <div className="mb-2">
       <button
         type="button"
-        onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 rounded-md py-0.5 text-sm text-tertiary transition-colors hover:text-secondary"
+        onClick={toggle}
+        aria-expanded={open}
+        className="flex items-center gap-1.5 rounded-md py-0.5 text-sm text-tertiary outline-none transition-colors hover:text-secondary focus-visible:ring-2 focus-visible:ring-accent"
       >
         <Brain className={cn('size-3.5', live && 'pulse-dot text-accent')} strokeWidth={1.75} />
         {live ? t('message.thinking') : t('message.thoughts')}
@@ -314,44 +322,33 @@ function RunEndNotice({ info, onContinue }: { info: RunEndInfo; onContinue?: () 
   );
 }
 
-export interface ToolContextInfo {
-  results: Map<string, ToolResultBlock>;
-  durations: Record<string, number>;
-  run?: LiveRun;
-}
-
-function toolStatus(callId: string, ctx: ToolContextInfo): ToolStatus {
-  const r = ctx.results.get(callId);
-  if (r) return r.isError ? 'error' : 'done';
-  if (ctx.run?.approvals.some((a) => a.callId === callId)) return 'waiting';
-  if (ctx.run?.running[callId]) return 'running';
-  return ctx.run ? 'pending' : 'error';
-}
-
 export const AssistantMessage = memo(function AssistantMessage({
   message,
+  conversationId,
+  layout,
   tools,
+  liveCalls,
+  change,
   showActions,
-  continuation,
   onRegenerate,
   onContinue,
   branch,
 }: {
   message: CanonicalMessage;
+  conversationId: string;
+  layout: MessageLayout;
   tools: ToolContextInfo;
+  /** 正在流式输出、接着并进末尾那组的调用 */
+  liveCalls?: ToolCallBlock[];
+  /** 这一轮的改动合计，只给一轮的最后一条 */
+  change?: TurnChange;
   showActions: boolean;
-  continuation?: boolean;
   onRegenerate?: () => void;
   /** 只给最新一轮：老的轮次「继续」没有意义 */
   onContinue?: () => void;
   branch?: BranchControl;
-}): ReactElement {
+}): ReactElement | null {
   const text = messageText(message);
-  const thinking = message.content
-    .filter((b) => b.type === 'thinking')
-    .map((b) => (b.type === 'thinking' ? b.text : ''))
-    .join('\n')
-    .trim();
   const calls = message.content.filter((b) => b.type === 'tool_call');
   const media = message.content.filter((b) => b.type === 'media_output');
   const usage = message.meta?.usage;
@@ -359,32 +356,25 @@ export const AssistantMessage = memo(function AssistantMessage({
   const runEnd = message.meta?.runEnd;
   const t = useT();
   const actions = showActions && (text || calls.length > 0);
+  // 空的 div 也会占一份行距
+  if (layout.blank && !actions && !change) return null;
 
   return (
-    <div className={cn('group', continuation && '-mt-3')}>
-      {thinking && <Thinking text={thinking} />}
-      {message.content.map((b, i) => {
-        if (b.type === 'text' && b.text.trim()) {
-          return (
-            <div key={i} className="selectable text-md text-primary">
-              <Markdown content={b.text} onLinkClick={onLinkClick} />
-            </div>
-          );
-        }
-        if (b.type === 'tool_call') {
-          return (
-            <ToolCallItem
-              key={b.id}
-              call={b}
-              result={tools.results.get(b.id)}
-              status={toolStatus(b.id, tools)}
-              progress={tools.run?.progress[b.id]}
-              durationMs={tools.durations[b.id]}
-            />
-          );
-        }
-        return null;
-      })}
+    <div className={cn('group', layout.continuation && '-mt-3')}>
+      {layout.thinking && <Thinking id={message.id} text={layout.thinking} />}
+      {layout.items.map((item, i) =>
+        item.kind === 'text' ? (
+          <div key={item.key} className="selectable text-md text-primary">
+            <Markdown content={item.text} onLinkClick={onLinkClick} />
+          </div>
+        ) : (
+          <ToolGroup
+            key={item.key}
+            calls={liveCalls && i === layout.items.length - 1 ? [...item.calls, ...liveCalls] : item.calls}
+            tools={tools}
+          />
+        ),
+      )}
       {media.length > 0 && (
         <DisplayBlocks
           blocks={media.map((b) => (b.type === 'media_output' ? b : null)).filter((b) => b !== null)}
@@ -400,6 +390,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       {message.meta?.stopReason === 'max_tokens' && runEnd?.reason !== 'incomplete' && (
         <div className="my-1 text-xs text-warning">{t('message.truncated')}</div>
       )}
+      {change && <TurnSummary conversationId={conversationId} change={change} />}
       {runEnd && runEnd.reason !== 'done' && <RunEndNotice info={runEnd} onContinue={onContinue} />}
       {(actions || runEnd?.reason === 'done') && (
         <div className="mt-1 flex h-6 items-center gap-0.5">
@@ -425,27 +416,31 @@ export const AssistantMessage = memo(function AssistantMessage({
   );
 });
 
+/** 正在流式输出的回复。merge 为 false 时每个调用单独一行 */
 export function LiveAssistant({
   live,
   tools,
+  merge,
+  showThinking,
   continuation,
 }: {
   live: LiveMessage;
   tools: ToolContextInfo;
-  continuation?: boolean;
+  merge: boolean;
+  showThinking: boolean;
+  continuation: boolean;
 }): ReactElement {
-  const streamingText = live.toolCalls.length === 0;
+  const streaming = live.toolCalls.length === 0;
+  const groups = merge ? [live.toolCalls] : live.toolCalls.map((c) => [c]);
   return (
     <div className={cn(continuation && '-mt-3')}>
-      {live.thinking && <Thinking text={live.thinking} live={!live.text && live.toolCalls.length === 0} />}
+      {showThinking && live.thinking && <Thinking id={live.id} text={live.thinking} live={!live.text && streaming} />}
       {live.text && (
-        <div className={cn('selectable text-md text-primary', streamingText && 'stream-caret')}>
+        <div className={cn('selectable text-md text-primary', streaming && 'stream-caret')}>
           <Markdown content={live.text} streaming onLinkClick={onLinkClick} />
         </div>
       )}
-      {live.toolCalls.map((c) => (
-        <ToolCallItem key={c.id} call={c} status="pending" progress={tools.run?.progress[c.id]} />
-      ))}
+      {groups.map((g) => g[0] && <ToolGroup key={g[0].id} calls={g} tools={tools} />)}
     </div>
   );
 }

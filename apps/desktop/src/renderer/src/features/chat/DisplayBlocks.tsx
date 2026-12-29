@@ -3,7 +3,9 @@ import { Download, Maximize2, Presentation } from 'lucide-react';
 import { Button, IconButton, Skeleton, ZoomableImage, cn } from '@huaye/ui';
 import { validateDeck, type Deck, type ImageRef } from '@huaye/pptx';
 import { SlideView } from '@huaye/pptx/react';
-import type { DeckBlock, MediaOutputBlock } from '@huaye/shared';
+import type { DeckBlock, DisplayBlock, MediaOutputBlock } from '@huaye/shared';
+import { ReviewCard } from './ReviewCard';
+import { TaskSuggestionCard } from './TaskSuggestionCard';
 import { api, assetUrl, onEvent } from '../../lib/api';
 import { useApp } from '../../stores/app';
 import { useT } from '../../i18n';
@@ -101,8 +103,8 @@ function DeckCard({ b }: { b: DeckBlock }): ReactElement {
   );
 }
 
-/** 工具产物：生成的图片 / 视频网格、演示文稿卡片 */
-export function DisplayBlocks({ blocks }: { blocks: Array<MediaOutputBlock | DeckBlock> }): ReactElement {
+/** 工具产物：生成的图片 / 视频网格、演示文稿卡片、代码审查结果、建议的任务 */
+export function DisplayBlocks({ blocks }: { blocks: DisplayBlock[] }): ReactElement {
   const media = blocks.filter((b): b is MediaOutputBlock => b.type === 'media_output');
   const decks = blocks.filter((b): b is DeckBlock => b.type === 'deck');
   return (
@@ -117,6 +119,7 @@ export function DisplayBlocks({ blocks }: { blocks: Array<MediaOutputBlock | Dec
       {decks.map((b) => (
         <DeckCard key={b.deckId} b={b} />
       ))}
+      {blocks.map((b, i) => (b.type === 'review' ? <ReviewCard key={i} block={b} /> : b.type === 'task_suggestion' ? <TaskSuggestionCard key={i} block={b} /> : null))}
     </div>
   );
 }

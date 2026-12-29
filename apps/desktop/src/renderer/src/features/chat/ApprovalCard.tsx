@@ -11,7 +11,12 @@ import {
 } from '@huaye/ui';
 import type { ApprovalChoice, ApprovalRequest } from '@huaye/shared';
 import { api } from '../../lib/api';
+import { sameFile } from '../../lib/approval-preview';
+import { asInput, toolPath } from '../../lib/tool-call';
+import { useApp } from '../../stores/app';
 import { useT } from '../../i18n';
+import { ApprovalPreview, useApprovalPreview, useRequestCall } from './ApprovalPreview';
+import { LineCount } from './LineCount';
 
 function isTyping(el: EventTarget | null): boolean {
   const t = el as HTMLElement | null;
@@ -25,6 +30,17 @@ export function ApprovalCard({ request, primary }: { request: ApprovalRequest; p
   const [feedback, setFeedback] = useState('');
   const { action } = request;
   const t = useT();
+  const call = useRequestCall(request);
+  const preview = useApprovalPreview(request, call);
+  const root = useApp((s) => {
+    const projectId = s.conversations.find((c) => c.id === request.conversationId)?.projectId;
+    return s.projects.find((p) => p.id === projectId)?.path;
+  });
+  const paths = action.command ? [] : (action.paths ?? []);
+  // 看得到改动时，标题里已有的路径不必再列一遍
+  const showPaths = paths.length > 0 && !(preview && call && paths.length === 1 && sameFile(toolPath(asInput(call.input)), paths[0]!, root));
+  const lines = preview && preview !== 'loading' ? preview.lines : null;
+  const title = t.text(action.summaryRef, action.summary);
 
   const respond = (choice: ApprovalChoice, fb?: string) => {
     if (busy) return;
@@ -48,23 +64,26 @@ export function ApprovalCard({ request, primary }: { request: ApprovalRequest; p
   });
 
   return (
-    <div className="msg-in my-2 overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
+    <div role="group" aria-label={t('approval.title')} className="msg-in my-2 overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
       <div className="flex">
         <div className="w-1 shrink-0 bg-warning" />
         <div className="min-w-0 flex-1 px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-medium text-primary">
-            <ShieldAlert className="size-4 text-warning" strokeWidth={1.75} />
-            {t('approval.title')}
+            <ShieldAlert className="size-4 shrink-0 text-warning" strokeWidth={1.75} />
+            <span className="line-clamp-2 min-w-0 flex-1 break-words" title={title}>
+              {title}
+            </span>
+            {lines && <LineCount lines={lines} />}
           </div>
-          <div className="mt-1.5 text-sm text-primary">{t.text(action.summaryRef, action.summary)}</div>
           {action.command && (
             <pre className="selectable mt-2 max-h-40 overflow-auto rounded-md bg-subtle px-3 py-2 font-mono text-xs whitespace-pre-wrap break-all text-primary">
               {action.command}
             </pre>
           )}
-          {!action.command && action.paths && action.paths.length > 0 && (
+          {preview && <ApprovalPreview preview={preview} />}
+          {showPaths && (
             <div className="selectable mt-2 space-y-0.5 font-mono text-xs text-secondary">
-              {action.paths.slice(0, 5).map((p) => (
+              {paths.slice(0, 5).map((p) => (
                 <div key={p} className="truncate">
                   {p}
                 </div>

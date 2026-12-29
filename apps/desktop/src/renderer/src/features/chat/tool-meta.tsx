@@ -12,19 +12,19 @@ import {
   FolderTree,
   Globe,
   ImagePlus,
+  Lightbulb,
+  MessagesSquare,
   Plug,
   Presentation,
   Search,
+  Server,
   SquareTerminal,
   Video,
   Wrench,
 } from 'lucide-react';
 import { basename } from '../../lib/format';
+import { patchFiles, str, toolId, toolPath, type ToolInput as Input } from '../../lib/tool-call';
 import { t, type MessageKey } from '../../i18n/core';
-
-type Input = Record<string, unknown>;
-
-const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 interface ToolMeta {
   icon: ReactElement;
@@ -43,10 +43,11 @@ interface ToolDef {
 const I = { className: 'size-3.5', strokeWidth: 1.75 };
 
 const META: Record<string, ToolDef> = {
-  read_file: { icon: <FileText {...I} />, verb: ['tool.read_file.active', 'tool.read_file'], target: (i) => basename(str(i.path)) },
-  write_file: { icon: <FilePlus2 {...I} />, verb: ['tool.write_file.active', 'tool.write_file'], target: (i) => basename(str(i.path)) },
-  edit_file: { icon: <FilePen {...I} />, verb: ['tool.edit_file.active', 'tool.edit_file'], target: (i) => basename(str(i.path)) },
-  NotebookEdit: { icon: <FilePen {...I} />, verb: ['tool.edit_file.active', 'tool.edit_file'], target: (i) => basename(str(i.notebook_path)) },
+  read_file: { icon: <FileText {...I} />, verb: ['tool.read_file.active', 'tool.read_file'], target: (i) => basename(toolPath(i)) },
+  write_file: { icon: <FilePlus2 {...I} />, verb: ['tool.write_file.active', 'tool.write_file'], target: (i) => basename(toolPath(i)) },
+  edit_file: { icon: <FilePen {...I} />, verb: ['tool.edit_file.active', 'tool.edit_file'], target: (i) => basename(toolPath(i)) },
+  multi_edit: { icon: <FilePen {...I} />, verb: ['tool.edit_file.active', 'tool.edit_file'], target: (i) => basename(toolPath(i)) },
+  notebook_edit: { icon: <FilePen {...I} />, verb: ['tool.edit_file.active', 'tool.edit_file'], target: (i) => basename(toolPath(i)) },
   list_dir: { icon: <FolderTree {...I} />, verb: ['tool.list_dir.active', 'tool.list_dir'], target: (i) => str(i.path) || '.' },
   glob: { icon: <FileSearch {...I} />, verb: ['tool.glob.active', 'tool.glob'], target: (i) => str(i.pattern) },
   grep: { icon: <Search {...I} />, verb: ['tool.grep.active', 'tool.grep'], target: (i) => str(i.pattern) },
@@ -70,7 +71,7 @@ const META: Record<string, ToolDef> = {
     icon: <FileDiff {...I} />,
     verb: ['tool.apply_patch.active', 'tool.apply_patch'],
     target: (i) => {
-      const files = [...str(i.patch).matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((m) => basename(m[1]!.trim()));
+      const files = patchFiles(str(i.patch)).map(basename);
       const sep = t('tool.listSeparator');
       return files.length > 2
         ? t('tool.apply_patch.many', { files: files.slice(0, 2).join(sep), count: files.length })
@@ -86,6 +87,27 @@ const META: Record<string, ToolDef> = {
     },
   },
   task: { icon: <Bot {...I} />, verb: ['tool.task.active', 'tool.task'], target: (i) => str(i.description) },
+  shell_background: { icon: <SquareTerminal {...I} />, verb: ['tool.shell_background.active', 'tool.shell_background'], target: (i) => str(i.description) || str(i.command) },
+  shell_output: { icon: <SquareTerminal {...I} />, verb: ['tool.shell_output.active', 'tool.shell_output'], target: (i) => str(i.id) },
+  shell_kill: { icon: <SquareTerminal {...I} />, verb: ['tool.shell_kill.active', 'tool.shell_kill'], target: (i) => str(i.id) },
+  shell_list: { icon: <SquareTerminal {...I} />, verb: ['tool.shell_list.active', 'tool.shell_list'], target: () => '' },
+  browser_navigate: { icon: <Globe {...I} />, verb: ['tool.browser_navigate.active', 'tool.browser_navigate'], target: (i) => str(i.url).replace(/^https?:\/\//, '') },
+  browser_screenshot: { icon: <Globe {...I} />, verb: ['tool.browser_screenshot.active', 'tool.browser_screenshot'], target: () => '' },
+  browser_read_text: { icon: <Globe {...I} />, verb: ['tool.browser_read_text.active', 'tool.browser_read_text'], target: () => '' },
+  browser_console: { icon: <Globe {...I} />, verb: ['tool.browser_console.active', 'tool.browser_console'], target: () => '' },
+  browser_click: { icon: <Globe {...I} />, verb: ['tool.browser_click.active', 'tool.browser_click'], target: (i) => str(i.text) || str(i.selector) },
+  browser_type: { icon: <Globe {...I} />, verb: ['tool.browser_type.active', 'tool.browser_type'], target: (i) => str(i.selector) },
+  dev_server_start: { icon: <Server {...I} />, verb: ['tool.dev_server_start.active', 'tool.dev_server_start'], target: (i) => str(i.name) },
+  dev_server_stop: { icon: <Server {...I} />, verb: ['tool.dev_server_stop.active', 'tool.dev_server_stop'], target: (i) => str(i.name) },
+  dev_server_list: { icon: <Server {...I} />, verb: ['tool.dev_server_list.active', 'tool.dev_server_list'], target: () => '' },
+  dev_server_logs: { icon: <Server {...I} />, verb: ['tool.dev_server_logs.active', 'tool.dev_server_logs'], target: (i) => str(i.name) },
+  report_review: { icon: <FileSearch {...I} />, verb: ['tool.report_review.active', 'tool.report_review'], target: () => '' },
+  session_list: { icon: <MessagesSquare {...I} />, verb: ['tool.session_list.active', 'tool.session_list'], target: () => '' },
+  session_read: { icon: <MessagesSquare {...I} />, verb: ['tool.session_read.active', 'tool.session_read'], target: () => '' },
+  session_send: { icon: <MessagesSquare {...I} />, verb: ['tool.session_send.active', 'tool.session_send'], target: (i) => str(i.message).split('\n')[0] ?? '' },
+  session_rename: { icon: <MessagesSquare {...I} />, verb: ['tool.session_rename.active', 'tool.session_rename'], target: (i) => str(i.title) },
+  session_archive: { icon: <MessagesSquare {...I} />, verb: ['tool.session_archive.active', 'tool.session_archive'], target: () => '' },
+  suggest_task: { icon: <Lightbulb {...I} />, verb: ['tool.suggest_task.active', 'tool.suggest_task'], target: (i) => str(i.title) },
   tool_search: { icon: <PackagePlus {...I} />, verb: ['tool.tool_search.active', 'tool.tool_search'], target: (i) => str(i.query).replace(/^select:/, '') },
   skill: { icon: <BookOpen {...I} />, verb: ['tool.skill.active', 'tool.skill'], target: (i) => str(i.skill) },
   update_slide: {
@@ -100,15 +122,11 @@ const META: Record<string, ToolDef> = {
 };
 
 export function toolMeta(name: string): ToolMeta {
-  const m = META[name];
+  const m = META[toolId(name)];
   if (m) return { icon: m.icon, verb: [t(m.verb[0]), t(m.verb[1])], target: m.target };
   if (name.startsWith('mcp__')) {
     const [, server = '', tool] = name.split('__');
     return { icon: <Plug {...I} />, verb: [t('tool.mcp.active', { server }), t('tool.mcp', { server })], target: () => tool ?? '' };
   }
   return { icon: <Wrench {...I} />, verb: [t('tool.generic.active'), t('tool.generic')], target: () => name };
-}
-
-export function asInput(v: unknown): Input {
-  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Input) : {};
 }
