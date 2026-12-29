@@ -158,9 +158,9 @@ interface ToolContext {
 - 上下文压缩：接近窗口 80% 时，把早期轮次摘要为一条 system 消息，保留最近 N 轮原文。
 - 工具对外名称与描述按模型 profile 区分（`anthropic-style` / `codex-style`），工具护栏规格、上下文组装与缓存策略、按需加载、评测集见 [ADR 0002](adr/0002-self-built-harness.md)。
 
-#### 3.3.1 Claude CLI 引擎（packages/claude-cli）
+#### 3.3.1 Claude CLI 引擎（packages/claude-cli + apps/desktop/src/main/cli-*.ts）
 
-> 引擎包已完成（M6-26），尚未接入桌面端；M6-27 接入前所有模型仍走上面的自研循环。
+每轮开始时由 `routeEngine`（`packages/shared/src/engine.ts`）选择引擎：Anthropic 协议、模型开关为开（ID 含 `claude` 默认开）、不是 Docker 沙箱、用户没有发图片或文件、CLI 可用，全部满足才走 CLI，否则走上面的自研循环。实际引擎和退回原因记在助手消息的 `meta.engine` / `meta.engineFallback`。
 
 ```
 runClaudeCli(历史, 端点, gate 回调) → 启动 claude -p → stream-json → CliEventMapper → AgentEvent（顺序与自研循环一致）
@@ -169,7 +169,10 @@ runClaudeCli(历史, 端点, gate 回调) → 启动 claude -p → stream-json �
 
 - 一轮一个进程。`gate` 由宿主注入，负责权限检查、审批、检查点；没有明确放行就不执行。
 - CLI 的 session 只是缓存。`planTurn` 判断能否 `--resume`，对不上就把 HuaYe 的历史整理成文本带入新 session。
-- 引擎不限制模型，哪些模型走 CLI 由宿主的分流规则决定（[ADR 0003](adr/0003-claude-models-via-cli.md)）。
+- 引擎不限制模型，哪些模型走 CLI 由上面的分流规则决定（[ADR 0003](adr/0003-claude-models-via-cli.md)）。
+- 桌面端的闸门（`cli-engine.ts`）：`describeCliCall` 把 CLI 的工具调用转成 `ActionDescriptor` → 解析真实路径（含符号链接、`~`、`/c/…`）→ 权限引擎 → 审批 → 审计 → 文件快照 → 放行。认不出的工具按「执行」处理。
+- HuaYe 自有工具和用户的 MCP 工具由本机 MCP 服务提供（`cli-host-tools.ts`，仅监听 127.0.0.1，带一次性令牌）。它只执行闸门刚放行的调用，参数以放行时的为准，不用请求里的。
+- CLI 的 session 状态存 kv `cliSession:<会话ID>`，切换分支、`/clear`、`/compact` 时清空。CLI 自己的配置和会话文件在 `<数据目录>/claude-cli`，与用户的 `~/.claude` 隔离。
 
 ### 3.4 权限引擎（packages/permissions）
 
