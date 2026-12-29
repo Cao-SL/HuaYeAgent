@@ -191,6 +191,21 @@ importers:
         specifier: ^4
         version: 4.6.7
 
+  packages/claude-cli:
+    dependencies:
+      '@huaye/agent-core':
+        specifier: workspace:*
+        version: link:../agent-core
+      '@huaye/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
+      '@huaye/shared':
+        specifier: workspace:*
+        version: link:../shared
+      zod:
+        specifier: ^4
+        version: 4.6.7
+
   packages/media:
     dependencies:
       '@google/genai':

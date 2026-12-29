@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest';
+import { buildCliArgs, buildCliEnv, buildCliSettings } from './launch';
+import { compareVersions, detectClaudeCli, findClaudeCli } from './locate';
+import { fileURLToPath } from 'node:url';
+
+const third = { baseURL: 'https://gw.test', apiKey: 'sk-third', model: 'claude-x' };
+
+describe('buildCliEnv', () => {
+  it('清掉宿主留下的身份与运行参数，以及其他密钥', () => {
+    const env = buildCliEnv(
+      {
+        PATH: '/bin',
+        CLAUDECODE: '1',
+        CLAUDE_CODE_SIMPLE: '1',
+        CLAUDE_CODE_MESSAGING_TOKEN: 'x',
+        ANTHROPIC_API_KEY: 'sk-host',
+        anthropic_base_url: 'https://host',
+        OPENAI_API_KEY: 'sk-openai',
+        CLAUDE_CODE_GIT_BASH_PATH: 'D:/git/bash.exe',
+      },
+      third,
+      '/cfg',
+    );
+    expect(env.PATH).toBe('/bin');
+    expect(env.CLAUDE_CODE_GIT_BASH_PATH).toBe('D:/git/bash.exe');
+    for (const k of ['CLAUDECODE', 'CLAUDE_CODE_SIMPLE', 'CLAUDE_CODE_MESSAGING_TOKEN', 'ANTHROPIC_API_KEY', 'anthropic_base_url', 'OPENAI_API_KEY']) {
+      expect(env).not.toHaveProperty(k);
+    }
+    expect(env).toMatchObject({ CLAUDE_CONFIG_DIR: '/cfg', CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1' });
+  });
+
+  it('第三方地址同时发 Bearer 与 x-api-key，官方地址只用 API key', () => {
+    const env = buildCliEnv({}, { ...third, headers: { 'X-Team': 'a\r\nInjected: 1' }, contextWindow: 200000 }, '/cfg');
+    expect(env.ANTHROPIC_AUTH_TOKEN).toBe('sk-third');
+    expect(env.ANTHROPIC_CUSTOM_HEADERS?.split('\n')).toEqual(['X-Team: a Injected: 1', 'x-api-key: sk-third']);
+    expect(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('200000');
+    const official = buildCliEnv({}, { apiKey: 'sk-off', model: 'claude-x' }, '/cfg');
+    expect(official.ANTHROPIC_API_KEY).toBe('sk-off');
+    expect(official).not.toHaveProperty('ANTHROPIC_AUTH_TOKEN');
+    expect(official).not.toHaveProperty('ANTHROPIC_BASE_URL');
+  });
+
+  it('本机地址不走代理，保留用户原有的例外', () => {
+    expect(buildCliEnv({ no_proxy: 'corp.test' }, third, '/cfg').NO_PROXY).toBe('corp.test,127.0.0.1,localhost');
+  });
+});
+
+describe('启动参数', () => {
+  it('不含会绕过闸门的选项，且失联时拦截', () => {
+    const args = buildCliArgs({ settingsFile: 's.json', resume: 'id', maxTurns: 3 });
+    expect(args).not.toContain('--bare');
+    expect(args.join(' ')).not.toMatch(/bypassPermissions|dangerously/);
+    expect(args.join(' ')).toContain('--permission-prompts none --setting-sources user');
+    expect(args.join(' ')).toContain('--max-turns 3 --resume id');
+    expect(JSON.stringify(buildCliSettings({ url: 'u', token: 't' }))).toContain('"onFailure":"block"');
+  });
+});
+
+describe('查找 CLI', () => {
+  const env = { Path: 'C:\\a;C:\\npm' };
+  it('Windows：npm 的 .cmd 解析到真正的 exe', () => {
+    const real = 'C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe';
+    const files = new Set(['C:\\npm\\claude.cmd', real]);
+    expect(findClaudeCli(env, 'win32', (p) => files.has(p))).toEqual({ path: real });
+    files.delete(real);
+    expect(findClaudeCli(env, 'win32', (p) => files.has(p))).toBeNull();
+  });
+
+  it('POSIX', () => {
+    expect(findClaudeCli({ PATH: '/x:/y' }, 'linux', (p) => p === '/y/claude')).toEqual({ path: '/y/claude' });
+  });
+
+  it('比较版本', () => {
+    expect(compareVersions('2.1.358', '2.1.295')).toBeGreaterThan(0);
+    expect(compareVersions('2.1.9', '2.1.295')).toBeLessThan(0);
+    expect(compareVersions('2.1.295', '2.1.295')).toBe(0);
+  });
+
+  it('检测结果：可用、过低、无法启动、未安装，都不抛异常', async () => {
+    const fake = { path: process.execPath, prefixArgs: [fileURLToPath(new URL('./testing/fake-cli.mjs', import.meta.url))] };
+    const [ok, old, bad, none] = await Promise.all([
+      detectClaudeCli({}, fake),
+      detectClaudeCli({ FAKE_CLI_VERSION: '2.1.100' }, fake),
+      detectClaudeCli({}, { path: '/no/such/claude' }),
+      detectClaudeCli({ PATH: '' }),
+    ]);
+    expect(ok).toMatchObject({ ok: true, version: '2.1.358' });
+    expect(old).toEqual({ ok: false, reason: 'too_old', version: '2.1.100' });
+    expect(bad).toMatchObject({ ok: false, reason: 'unusable' });
+    expect(none).toEqual({ ok: false, reason: 'not_found' });
+  });
+});

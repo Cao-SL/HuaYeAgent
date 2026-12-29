@@ -1,0 +1,305 @@
+import { trimCutOff } from '@huaye/agent-core';
+import {
+  newId,
+  type AgentEvent,
+  type CanonicalMessage,
+  type ContentBlock,
+  type ImageBlock,
+  type StopReason,
+  type TextBlock,
+  type ToolCallBlock,
+  type ToolResultBlock,
+  type Usage,
+} from '@huaye/shared';
+import {
+  ImageBlockSchema,
+  RedactedBlockSchema,
+  TextBlockSchema,
+  ThinkingBlockSchema,
+  ToolResultSchema,
+  ToolUseBlockSchema,
+  type CliEvent,
+  type WireResult,
+  type WireUsage,
+} from './protocol';
+import { toInternalCall } from './tool-names';
+
+const STOP_REASONS: Record<string, StopReason> = {
+  end_turn: 'end',
+  tool_use: 'tool_use',
+  max_tokens: 'max_tokens',
+  stop_sequence: 'stop',
+  refusal: 'refusal',
+};
+
+/** CLI 自己生成的占位消息（API 报错等），不是模型说的话 */
+const SYNTHETIC_MODEL = '<synthetic>';
+
+interface OpenMessage {
+  apiId: string;
+  id: string;
+  content: ContentBlock[];
+  usage?: Usage;
+  stopReason?: StopReason;
+  /** 正在逐字接收；此时不能落库，后面还有内容块 */
+  streaming: boolean;
+  /** 已逐字发出、但完整内容块还没到的部分 */
+  partial: { kind: 'text' | 'thinking'; text: string } | null;
+}
+
+export interface MapperOptions {
+  runId: string;
+  providerId: string;
+  model: string;
+  emit(e: AgentEvent): void;
+}
+
+/**
+ * 把 CLI 事件转成与自研循环相同的事件序列：
+ * message_start → 增量 → usage → message_end(assistant) → tool_result… → message_end(tool)。
+ *
+ * CLI 与自研循环的两个差异在这里抹平：同一条回复按内容块拆成多个 assistant 事件；工具结果逐个、乱序返回。
+ */
+export class CliEventMapper {
+  readonly messages: CanonicalMessage[] = [];
+  steps = 0;
+  sessionId: string | undefined;
+  /** 最后一个 result：有后台子代理时一次运行会输出多个，以最后一个为准 */
+  result: WireResult | undefined;
+  apiError: string | undefined;
+  /** 鉴权失败的状态码。重试没有意义，由调用方提前结束 */
+  authStatus: number | undefined;
+
+  private open: OpenMessage | null = null;
+  private pending = new Map<string, { call: ToolCallBlock; started: number }>();
+  private order: string[] = [];
+  private results = new Map<string, ToolResultBlock>();
+  private deferred: CliEvent[] = [];
+  private readonly seen = new Set<string>();
+  private waiters = new Map<string, () => void>();
+
+  constructor(private readonly o: MapperOptions) {}
+
+  handle(ev: CliEvent): void {
+    if (ev.session_id) this.sessionId = ev.session_id;
+    if (ev.type === 'system') return this.onSystem(ev);
+    // 子代理内部的消息不属于主对话，进度走 task_progress
+    if (ev.parent_tool_use_id) return;
+    switch (ev.type) {
+      case 'stream_event':
+        return this.onStream(ev.event);
+      case 'assistant':
+        return this.onAssistant(ev.message);
+      case 'user':
+        // 工具可能在回复还没收完时就执行完了，先等这条回复落库
+        if (this.open?.streaming) this.deferred.push(ev);
+        else this.onToolResults(ev.message.content);
+        return;
+      case 'result':
+        this.flush();
+        this.result = ev;
+        return;
+    }
+  }
+
+  /** 等到包含该调用的助手消息已发出：审批卡片要挂在它下面。超时也继续，权限检查不能依赖界面顺序。 */
+  whenSeen(callId: string, timeoutMs: number): Promise<void> {
+    if (this.seen.has(callId)) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.waiters.delete(callId);
+        resolve();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      this.waiters.set(callId, done);
+    });
+  }
+
+  /** 流结束后收尾，保证历史合法：每个 tool_call 都有结果，半截正文保留 */
+  finish(cancelled: boolean): void {
+    if (this.open) {
+      const { partial, content } = this.open;
+      if (partial?.kind === 'text' && trimCutOff(partial.text)) content.push({ type: 'text', text: trimCutOff(partial.text) });
+      this.open.stopReason = cancelled ? 'cancelled' : (this.open.stopReason ?? 'incomplete');
+      // 只剩半截思考时不留：没有签名的思考回传不了，会变成一条空的助手消息
+      if (!content.some((b) => b.type !== 'thinking')) this.open = null;
+    }
+    this.flush();
+    this.closeBatch(cancelled ? '用户中断了操作。' : '没有收到执行结果。');
+  }
+
+  private onSystem(ev: Extract<CliEvent, { type: 'system' }>): void {
+    if (ev.subtype === 'api_retry' && (ev.error_status === 401 || ev.error_status === 403)) this.authStatus = ev.error_status;
+    if (ev.subtype === 'task_progress' && ev.tool_use_id && ev.description) {
+      this.o.emit({ type: 'tool_progress', runId: this.o.runId, callId: ev.tool_use_id, text: ev.description });
+    }
+  }
+
+  private onStream(e: Extract<CliEvent, { type: 'stream_event' }>['event']): void {
+    if (e.type === 'message_start' && e.message) {
+      this.start(e.message.id, true);
+      this.addUsage(e.message.usage);
+      return;
+    }
+    const m = this.open;
+    if (!m) return;
+    const base = { runId: this.o.runId, messageId: m.id };
+    if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta' && e.delta.text) {
+      m.partial = { kind: 'text', text: (m.partial?.kind === 'text' ? m.partial.text : '') + e.delta.text };
+      this.o.emit({ type: 'text_delta', ...base, text: e.delta.text });
+    } else if (e.type === 'content_block_delta' && e.delta?.type === 'thinking_delta' && e.delta.thinking) {
+      m.partial = { kind: 'thinking', text: (m.partial?.kind === 'thinking' ? m.partial.text : '') + e.delta.thinking };
+      this.o.emit({ type: 'thinking_delta', ...base, text: e.delta.thinking });
+    } else if (e.type === 'message_delta') {
+      this.addUsage(e.usage);
+      if (e.delta?.stop_reason) m.stopReason = STOP_REASONS[e.delta.stop_reason] ?? 'end';
+    } else if (e.type === 'message_stop') {
+      this.flush();
+    }
+  }
+
+  private onAssistant(msg: Extract<CliEvent, { type: 'assistant' }>['message']): void {
+    if (msg.model === SYNTHETIC_MODEL) {
+      this.apiError = msg.content.map((b) => TextBlockSchema.safeParse(b).data?.text ?? '').join('') || undefined;
+      return;
+    }
+    if (this.open?.apiId !== msg.id) {
+      this.start(msg.id, false);
+      this.addUsage(msg.usage);
+    }
+    const m = this.open!;
+    for (const raw of msg.content) this.addBlock(m, raw);
+  }
+
+  private addBlock(m: OpenMessage, raw: unknown): void {
+    const base = { runId: this.o.runId, messageId: m.id };
+    const streamed = m.partial;
+    m.partial = null;
+    const text = TextBlockSchema.safeParse(raw).data;
+    if (text) {
+      if (!text.text) return;
+      m.content.push({ type: 'text', text: text.text });
+      // 端点不支持流式时没有增量，补发一次，界面才有内容
+      if (streamed?.kind !== 'text') this.o.emit({ type: 'text_delta', ...base, text: text.text });
+      return;
+    }
+    const thinking = ThinkingBlockSchema.safeParse(raw).data;
+    if (thinking) {
+      const body = thinking.thinking || (streamed?.kind === 'thinking' ? streamed.text : '');
+      if (!body && !thinking.signature) return;
+      m.content.push({ type: 'thinking', text: body, ...(thinking.signature ? { signature: thinking.signature } : {}) });
+      if (streamed?.kind !== 'thinking' && body) this.o.emit({ type: 'thinking_delta', ...base, text: body });
+      return;
+    }
+    const redacted = RedactedBlockSchema.safeParse(raw).data;
+    if (redacted) {
+      m.content.push({ type: 'thinking', text: '', redacted: redacted.data });
+      return;
+    }
+    const use = ToolUseBlockSchema.safeParse(raw).data;
+    if (use) {
+      const call = toInternalCall(use.name, use.input);
+      m.content.push({ type: 'tool_call', id: use.id, name: call.name, input: call.input });
+    }
+  }
+
+  private start(apiId: string, streaming: boolean): void {
+    this.flush();
+    // 模型已开始下一步，上一批调用不会再有结果
+    this.closeBatch('没有收到执行结果。');
+    this.open = { apiId, id: newId('msg'), content: [], streaming, partial: null };
+    this.o.emit({ type: 'message_start', runId: this.o.runId, messageId: this.open.id, model: this.o.model });
+  }
+
+  private addUsage(u: WireUsage | null | undefined): void {
+    if (!u || !this.open) return;
+    // message_start 与 message_delta 报告的是同一次请求的累计值，后到的覆盖先到的
+    const usage: Usage = this.open.usage ?? { inputTokens: 0, outputTokens: 0 };
+    if (u.input_tokens != null) usage.inputTokens = u.input_tokens;
+    if (u.output_tokens != null) usage.outputTokens = u.output_tokens;
+    if (u.cache_read_input_tokens != null) usage.cacheReadTokens = u.cache_read_input_tokens;
+    if (u.cache_creation_input_tokens != null) usage.cacheWriteTokens = u.cache_creation_input_tokens;
+    this.open.usage = usage;
+  }
+
+  private flush(): void {
+    const m = this.open;
+    this.open = null;
+    if (m?.content.length) {
+      const calls = m.content.filter((b): b is ToolCallBlock => b.type === 'tool_call');
+      const stopReason: StopReason = m.stopReason ?? (calls.length ? 'tool_use' : 'end');
+      if (m.usage) this.o.emit({ type: 'usage', runId: this.o.runId, usage: { ...m.usage } });
+      this.steps++;
+      this.push({
+        id: m.id,
+        role: 'assistant',
+        content: m.content,
+        createdAt: Date.now(),
+        meta: { model: this.o.model, providerId: this.o.providerId, stopReason, ...(m.usage ? { usage: m.usage } : {}) },
+      });
+      const now = Date.now();
+      for (const call of calls) {
+        this.pending.set(call.id, { call, started: now });
+        this.order.push(call.id);
+        this.seen.add(call.id);
+        this.waiters.get(call.id)?.();
+      }
+    }
+    const waiting = this.deferred;
+    this.deferred = [];
+    for (const ev of waiting) if (ev.type === 'user') this.onToolResults(ev.message.content);
+  }
+
+  private onToolResults(content: string | unknown[]): void {
+    this.flush();
+    if (typeof content === 'string') return;
+    for (const raw of content) {
+      const r = ToolResultSchema.safeParse(raw).data;
+      const p = r && this.pending.get(r.tool_use_id);
+      if (!r || !p) continue;
+      this.settle(p, resultContent(r.content), r.is_error === true);
+    }
+    if (!this.pending.size) this.closeBatch('');
+  }
+
+  private settle(p: { call: ToolCallBlock; started: number }, content: Array<TextBlock | ImageBlock>, isError: boolean): void {
+    const result: ToolResultBlock = {
+      type: 'tool_result',
+      callId: p.call.id,
+      name: p.call.name,
+      content,
+      ...(isError ? { isError: true } : {}),
+    };
+    this.pending.delete(p.call.id);
+    this.results.set(p.call.id, result);
+    this.o.emit({ type: 'tool_result', runId: this.o.runId, result, durationMs: Date.now() - p.started });
+  }
+
+  private closeBatch(missing: string): void {
+    for (const p of [...this.pending.values()]) this.settle(p, [{ type: 'text', text: missing }], true);
+    if (!this.order.length) return;
+    // 按调用顺序排列，与自研循环一致
+    const content = this.order.map((id) => this.results.get(id)!);
+    this.order = [];
+    this.results.clear();
+    this.push({ id: newId('msg'), role: 'tool', content, createdAt: Date.now() });
+  }
+
+  private push(message: CanonicalMessage): void {
+    this.messages.push(message);
+    this.o.emit({ type: 'message_end', runId: this.o.runId, message });
+  }
+}
+
+function resultContent(content: string | unknown[] | null | undefined): Array<TextBlock | ImageBlock> {
+  if (typeof content === 'string') return [{ type: 'text', text: content }];
+  const out: Array<TextBlock | ImageBlock> = [];
+  for (const raw of content ?? []) {
+    const text = TextBlockSchema.safeParse(raw).data;
+    if (text) out.push({ type: 'text', text: text.text });
+    const img = ImageBlockSchema.safeParse(raw).data;
+    if (img) out.push({ type: 'image', mimeType: img.source.media_type, source: { kind: 'base64', data: img.source.data } });
+  }
+  return out;
+}
