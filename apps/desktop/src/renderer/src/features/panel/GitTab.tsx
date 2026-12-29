@@ -33,7 +33,7 @@ import {
 } from '@huaye/ui';
 import type { GitStatus } from '../../../../shared/api';
 import { api, modKey, onEvent } from '../../lib/api';
-import { useApp } from '../../stores/app';
+import { useActiveConversation, useApp } from '../../stores/app';
 import {
   DetailHeader,
   FileIcon,
@@ -46,6 +46,8 @@ import {
   rowClass,
   useDebouncedCallback,
 } from './shared';
+import { PrCard } from './PrCard';
+import { CommentCount, ReviewShell, useDiffReview } from './ReviewBar';
 import { useT, type MessageKey } from '../../i18n';
 
 /** 提交说明按项目暂存在模块级：切页签或关面板不会丢 */
@@ -87,8 +89,17 @@ function split(status: GitStatus): { staged: Entry[]; changes: Entry[] } {
   return { staged, changes };
 }
 
-export function GitTab({ projectId, active }: { projectId: string; active: boolean }): ReactElement {
+export function GitTab(props: { projectId: string; active: boolean }): ReactElement {
+  return (
+    <ReviewShell>
+      <GitChanges {...props} />
+    </ReviewShell>
+  );
+}
+
+function GitChanges({ projectId, active }: { projectId: string; active: boolean }): ReactElement {
   const t = useT();
+  const conversationId = useActiveConversation()?.id;
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessageState] = useState(() => messages.get(projectId) ?? '');
@@ -283,6 +294,11 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
         <IconButton label={t('common.refresh')} size="sm" icon={<RefreshCw />} onClick={() => void reload()} />
       </Toolbar>
 
+      {/* 检查项很多时让它自己滚动，不把提交框和文件列表挤出去 */}
+      <div className="max-h-1/2 shrink-0 overflow-y-auto border-b border-border p-2 empty:hidden">
+        <PrCard projectId={projectId} conversationId={conversationId} />
+      </div>
+
       <div className="flex shrink-0 flex-col gap-2 border-b border-border p-2">
         <Textarea
           autoResize
@@ -459,6 +475,7 @@ function GitRow({
       <FileIcon name={entry.path} className="text-secondary" />
       <span className="git-name shrink-0 truncate">{baseName(entry.path)}</span>
       <span className="min-w-0 flex-1 truncate text-xs text-tertiary">{dirName(entry.path)}</span>
+      <CommentCount file={entry.path} />
       {busy ? (
         <Spinner size="sm" className="text-tertiary" />
       ) : (
@@ -482,6 +499,7 @@ function GitDiff({
   target: { path: string; staged: boolean };
   onBack: () => void;
 }): ReactElement {
+  const review = useDiffReview(target.path, { original: 'head', modified: target.staged ? 'index' : 'worktree' });
   const [diff, setDiff] = useState<{ before: string; after: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const t = useT();
@@ -512,7 +530,7 @@ function GitDiff({
       ) : (
         <div className="selectable relative min-h-0 flex-1">
           <div className="absolute inset-0">
-            <DiffView original={diff.before} modified={diff.after} language={baseName(target.path)} />
+            <DiffView original={diff.before} modified={diff.after} language={baseName(target.path)} {...review} />
           </div>
         </div>
       )}
