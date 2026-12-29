@@ -7,6 +7,7 @@ import {
   ToolRegistry,
   compactIfNeeded,
   estimateMessagesTokens,
+  extraDirsSection,
   createSkillTool,
   createTaskTool,
   createTodoWriteTool,
@@ -14,6 +15,7 @@ import {
   generateTitle,
   lastUserMessage,
   runAgent,
+  externalName,
   selectProfile,
   StepInterrupter,
   textResult,
@@ -26,7 +28,7 @@ import {
   type ToolDescribeContext,
 } from '@huaye/agent-core';
 import { createPermissionChecker, suggestPattern } from '@huaye/permissions';
-import { createExecutor, createGuardedFs, detectShell } from '@huaye/sandbox';
+import { containerExtraPath, createExecutor, createGuardedFs, detectShell } from '@huaye/sandbox';
 import { createBuiltinTools, type ToolServices } from '@huaye/tools';
 import type { CliCommand, CliSessionState } from '@huaye/claude-cli';
 import {
@@ -41,7 +43,6 @@ import {
   type CanonicalMessage,
   type ContentBlock,
   type ConversationRecord,
-  type EngineKind,
   type EngineRoute,
   type PermissionRule,
   type ProjectRecord,
@@ -65,8 +66,12 @@ import type { ProviderService } from './provider-service';
 import type { WebService } from './web-service';
 import type { SkillsService } from './skills-service';
 import { gitSnapshot } from './git';
+import { usableExtraDirs } from './extra-dirs';
+import { ruleOwnerId, rulesForProject } from './project-rules';
 import type { ClaudeCliService } from './claude-cli-service';
-import { buildCliSystemPrompt, hasUserAttachments, runCliTurn, withTurnContext } from './cli-engine';
+import { appendTurnNote, autoVerifyTurnNote, createAutoVerify, type VerifyState } from './auto-verify';
+import { hostToolName } from './cli-host-tools';
+import { buildCliSystemPrompt, hasUnsupportedAttachments, runCliTurn, withTurnContext } from './cli-engine';
 import { afterContextStart, cliSessionKey, contextStartKey, goalKey, normalizeGoal } from './session-state';
 import { InputQueue, type RunReason } from './input-queue';
 import { placeRunEnd, type RunEndEvent } from './run-end';
@@ -93,8 +98,6 @@ interface ActiveRun {
   ctrl: AbortController;
   /** 立即插话用：只打断当前步骤，不结束整轮 */
   interrupter: StepInterrupter;
-  /** 决定引擎之前没有值 */
-  engine?: EngineKind;
 }
 
 interface PendingApproval {
@@ -117,6 +120,12 @@ export interface AgentServiceDeps {
   conversationUpdated(c: ConversationRecord): void;
   notify(title: string, body: string): void;
   extraTools?(): import('@huaye/agent-core').Tool<unknown, ToolServices>[];
+  /** 主进程自己实现的工具（浏览器、后台任务、跨会话…），见 main/tools；两种引擎都能用 */
+  hostTools?(scope: { conversationId: string; projectId?: string; projectRoot: string | null }): import('@huaye/agent-core').Tool<unknown, ToolServices>[];
+  /** 这个会话的后台命令有需要让模型知道的情况时，返回一段提醒 */
+  backgroundReminder?(conversationId: string): string | null;
+  /** 项目的开发服务器状态与自动验证开关 */
+  autoVerify?(projectId: string): VerifyState;
 }
 
 /** 本地日期：模型要的是用户所在时区的"今天"，不是 UTC */
@@ -168,6 +177,11 @@ export class AgentService {
     return [...this.runs.values()].map((r) => ({ conversationId: r.conversationId, runId: r.runId }));
   }
 
+  /** 停在等用户批准的会话 */
+  awaitingApproval(): string[] {
+    return [...this.approvals.values()].map((p) => p.request.conversationId);
+  }
+
   // ───────────────────────── 入口 ─────────────────────────
 
   async send(input: SendInput): Promise<SendResult> {
@@ -184,8 +198,8 @@ export class AgentService {
     const active = this.runs.get(conv.id);
     if (active) {
       const r = this.enqueue(conv.id, active.runId, input);
-      if (!input.steer) return r;
-      return this.interrupt(active) ? r : { ...r, steerDeferred: true };
+      if (input.steer) active.interrupter.interrupt();
+      return r;
     }
 
     const content = await this.buildUserContent(input.text, input.attachments ?? [], conv.id);
@@ -340,14 +354,8 @@ export class AgentService {
   steer(conversationId: string): SteerResult {
     const active = this.runs.get(conversationId);
     if (!active || !this.queue.size(conversationId)) return 'none';
-    return this.interrupt(active) ? 'interrupted' : 'deferred';
-  }
-
-  /** CLI 一轮一个进程，中途塞不进新消息：排队的内容等本轮结束后自动发送 */
-  private interrupt(run: ActiveRun): boolean {
-    if (run.engine === 'cli') return false;
-    run.interrupter.interrupt();
-    return true;
+    active.interrupter.interrupt();
+    return 'interrupted';
   }
 
   stop(conversationId: string): void {
@@ -376,7 +384,7 @@ export class AgentService {
           effect: 'allow',
           pattern,
           scope: project ? 'project' : 'global',
-          scopeId: project?.id,
+          scopeId: project && ruleOwnerId(project),
         });
       }
     }
@@ -538,11 +546,13 @@ export class AgentService {
     const workspace = join(this.d.dataDir, 'workspace', conv.id);
     if (!projectRoot) mkdirSync(workspace, { recursive: true });
     const cwd = projectRoot ?? workspace;
+    // 开跑时定下来：中途增删文件夹从下一轮起生效，免得同一轮里提示词、沙箱、权限各说各话
+    const extraDirs = projectRoot ? await usableExtraDirs(projectRoot, conv.extraDirs) : [];
 
     const baseFs = createGuardedFs({
       cwd,
       readRoots: [],
-      writeRoots: projectRoot ? [projectRoot] : [workspace],
+      writeRoots: projectRoot ? [projectRoot, ...extraDirs] : [workspace],
       trash: async (p) => {
         const { shell } = await import('electron');
         await shell.trashItem(p);
@@ -552,7 +562,9 @@ export class AgentService {
       ? this.d.checkpoints.wrapFs(baseFs, { conversationId: conv.id, runId, projectRoot })
       : baseFs;
     const shellInfo = detectShell();
-    const exec = projectRoot ? createExecutor(project?.sandbox ?? 'host-restricted', { workspaceRoot: projectRoot, allowedRoots: [projectRoot] }) : null;
+    const sandbox = project?.sandbox ?? 'host-restricted';
+    const exec = projectRoot ? createExecutor(sandbox, { workspaceRoot: projectRoot, extraRoots: extraDirs }) : null;
+    const extraDirInfo = extraDirs.map((path, i) => ({ path, ...(sandbox === 'docker' ? { commandPath: containerExtraPath(i) } : {}) }));
 
     const imageAvailable = this.d.media.imageAvailable();
     const videoAvailable = this.d.media.videoAvailable();
@@ -568,6 +580,7 @@ export class AgentService {
     });
     // MCP 工具数量和 schema 都不可控，一律 deferred，按需加载
     for (const t of this.d.extraTools?.() ?? []) tools.register({ ...t, loading: 'deferred' });
+    for (const t of this.d.hostTools?.({ conversationId: conv.id, projectId: project?.id, projectRoot: projectRoot ?? null }) ?? []) tools.register(t);
     const profile = selectProfile(model, provider.config.protocol);
     const skillSource = this.d.skills.source(projectRoot);
     const skills = skillSource.list();
@@ -605,6 +618,7 @@ export class AgentService {
       platform: process.platform,
       projectRoot,
       projectName: project?.name,
+      extraDirs: extraDirInfo,
       projectMemory: memory,
       shell: projectRoot ? shellInfo : null,
       sandboxLevel: projectRoot ? project?.sandbox : undefined,
@@ -613,17 +627,12 @@ export class AgentService {
       profile,
     });
 
-    const permissionContext = () => {
-      const rules = store
-        .listRules()
-        .filter((r) => r.scope === 'global' || (r.scope === 'project' && r.scopeId === project?.id));
-      return {
-        mode: conv.mode,
-        projectRoot,
-        extraWritableRoots: projectRoot ? [] : [workspace],
-        rules: [...rules, ...(this.sessionRules.get(conv.id) ?? [])],
-      };
-    };
+    const permissionContext = () => ({
+      mode: conv.mode,
+      projectRoot,
+      extraWritableRoots: projectRoot ? extraDirs : [workspace],
+      rules: [...rulesForProject(store.listRules(), project), ...(this.sessionRules.get(conv.id) ?? [])],
+    });
 
     // info 来自存储时已合并用户的手动修正，所以手动开启「思考」的模型也会带上思考参数
     const thinkingOn = (opts.thinking ?? settings.thinkingEnabled) && info.capabilities.thinking;
@@ -649,8 +658,6 @@ export class AgentService {
       { protocol: provider.config.protocol, modelId: model, engine: info.engine, sandbox: project?.sandbox },
       visibleHistory,
     );
-    const active = this.runs.get(conv.id);
-    if (active) active.engine = route.engine;
     const isFirstExchange = history.filter((m) => m.role === 'user').length === 1;
 
     // 本轮环境快照写进用户消息的 meta.context，由 reminders 渲染（ADR 0002 §4）
@@ -667,6 +674,7 @@ export class AgentService {
         .sort((a, b) => (a[0] < b[0] ? -1 : 1));
       const goal = this.goal(conv.id);
       const git = isFirst && projectRoot ? (turnUser.meta?.context?.git ?? (await gitSnapshot(projectRoot))) : undefined;
+      const background = this.d.backgroundReminder?.(conv.id);
       const context: TurnContext = {
         date: localDate(),
         mode: conv.mode,
@@ -674,6 +682,7 @@ export class AgentService {
         ...(deferred.length ? { deferredTools: deferred } : {}),
         ...(skills.length ? { skills: skills.map((s): [string, string] => [s.name, s.description]) } : {}),
         ...(goal ? { goal } : {}),
+        ...(background ? { background } : {}),
       };
       if (JSON.stringify(turnUser.meta?.context) !== JSON.stringify(context)) {
         turnUser.meta = { ...turnUser.meta, context };
@@ -794,6 +803,11 @@ export class AgentService {
       return textResult(r.reason === 'done' ? text : `${text}\n\n（子代理未正常结束：${r.error ?? r.reason}）`);
     };
     if (projectRoot && info.capabilities.tools) tools.register(createTaskTool(runSubagent));
+    if (project && this.d.autoVerify) {
+      const state = this.d.autoVerify;
+      const wrap = createAutoVerify<ToolServices>(() => state(project.id), (id) => externalName(profile, id));
+      for (const t of tools.list()) tools.register(wrap(t));
+    }
 
     let lastAssistant: CanonicalMessage | undefined;
     const onEvent = (event: AgentEvent) => {
@@ -819,12 +833,24 @@ export class AgentService {
         info,
         cwd,
         projectRoot,
+        extraDirs,
         configDir: join(this.d.dataDir, 'claude-cli'),
-        systemPrompt: buildCliSystemPrompt({ globalInstructions: settings.globalInstructions, custom: conv.systemPrompt, projectMemory: memory }),
-        history: context ? withTurnContext(visible, context, previous?.goal) : visible,
+        systemPrompt: buildCliSystemPrompt({
+          globalInstructions: settings.globalInstructions,
+          custom: conv.systemPrompt,
+          extraDirs: extraDirsSection(extraDirInfo),
+          projectMemory: memory,
+        }),
+        history: appendTurnNote(
+          context ? withTurnContext(visible, context, previous?.goal) : visible,
+          project && this.d.autoVerify ? autoVerifyTurnNote(this.d.autoVerify(project.id), hostToolName) : null,
+        ),
         contextStart: this.contextStart(conv.id),
         session: store.getKv<CliSessionState | null>(cliSessionKey(conv.id), null),
         maxSteps: settings.maxSteps ?? MAX_STEPS_DEFAULT,
+        thinking: { enabled: thinkingOn, effort: thinkingEffort },
+        interrupter,
+        takeQueued: () => this.takeQueued(conv.id, runId),
         signal: ctrl.signal,
         fs: baseFs,
         snapshot: async (p) => {
@@ -909,12 +935,12 @@ export class AgentService {
     base: Pick<Parameters<typeof routeEngine>[0], 'protocol' | 'modelId' | 'engine' | 'sandbox'>,
     visibleHistory: () => Promise<CanonicalMessage[]>,
   ): Promise<EngineRoute & { command?: CliCommand }> {
-    const optimistic = routeEngine({ ...base, hasAttachments: false, cli: 'ok' });
+    const optimistic = routeEngine({ ...base, unsupportedAttachments: false, cli: 'ok' });
     if (optimistic.engine === 'builtin') return optimistic;
     const detection = await this.d.cli.detect();
     const route = routeEngine({
       ...base,
-      hasAttachments: hasUserAttachments(await visibleHistory()),
+      unsupportedAttachments: hasUnsupportedAttachments(await visibleHistory()),
       cli: detection.ok ? 'ok' : detection.reason,
     });
     return route.engine === 'cli' && detection.ok ? { ...route, command: detection.command } : route;

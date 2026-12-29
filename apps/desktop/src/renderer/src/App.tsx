@@ -1,11 +1,19 @@
-import { useEffect, useMemo, type ReactElement } from 'react';
+import { useEffect, useMemo, useSyncExternalStore, type ReactElement } from 'react';
 import { Toaster, TooltipProvider, UiStringsProvider, useResolvedTheme, type UiStrings } from '@huaye/ui';
 import { api, onEvent } from './lib/api';
 import { useApp } from './stores/app';
 import { useChat } from './stores/chat';
 import { Sidebar } from './features/sidebar/Sidebar';
-import { ChatView } from './features/chat/ChatView';
-import { RightPanel } from './features/panel/RightPanel';
+import { SplitView } from './features/chat/SplitView';
+import { MIN_SPLIT_WIDTH, splitSides } from './lib/split';
+import { syncWindowConversation } from './lib/window-scope';
+import { PaneStack } from './features/panel/PaneStack';
+import { WorksView } from './features/works/WorksView';
+import { ScheduledView } from './features/scheduled/ScheduledView';
+import { ArchivedView } from './features/sidebar/ArchivedView';
+import { useChanges } from './stores/changes';
+import { useSideChat } from './stores/side-chat';
+import { handleSuggestionEvent } from './stores/suggestions';
 import { SettingsDialog } from './features/settings/SettingsDialog';
 import { useUpdateReadyNotice } from './features/settings/use-update-status';
 import { Onboarding } from './features/onboarding/Onboarding';
@@ -56,7 +64,25 @@ function buildUiStrings(t: Translator): UiStrings {
     commandEmpty: t('command.empty'),
     commandSelect: t('command.hint.select'),
     commandRun: t('command.hint.run'),
+    diffAddComment: t('review.add'),
+    diffCommentPlaceholder: t('review.placeholder'),
+    diffCommentSave: t('common.save'),
+    diffCommentCancel: t('common.cancel'),
+    diffCommentEdit: t('review.edit'),
+    diffCommentDelete: t('common.delete'),
+    diffCommentOnLine: (line) => t('review.onLine', { line }),
+    diffCommentOnOriginal: (line) => t('review.onOriginal', { line }),
   };
+}
+
+/** 窗口打开（或刷新）之前就在等批准的请求，事件已经错过了，补进来才有地方点批准 */
+async function restoreApprovals(): Promise<void> {
+  for (const { conversationId, runId, approvals } of await api.chat.activeRuns()) {
+    const known = new Set(useChat.getState().runs[conversationId]?.approvals.map((a) => a.id));
+    for (const request of approvals ?? []) {
+      if (!known.has(request.id)) useChat.getState().handle({ type: 'approval_request', runId, request, conversationId });
+    }
+  }
 }
 
 function useEventBridge(): void {
@@ -64,8 +90,27 @@ function useEventBridge(): void {
     const offs = [
       onEvent('agent:event', (e) => useChat.getState().handle(e)),
       onEvent('conversation:updated', (c) => useApp.getState().upsertConversation(c)),
+      onEvent('conversation:deleted', ({ id }) => useApp.getState().removeConversation(id)),
+      // 删除独立副本时，用过它的会话也会改指向，所以会话列表一起重新拉取
+      onEvent('projects:changed', () => {
+        void useApp.getState().refreshProjects();
+        void useApp.getState().refreshConversations();
+      }),
+      onEvent('settings:changed', (settings) => useApp.setState({ settings })),
+      // 改动合计跟着文件变化和每轮结束刷新；只管屏幕上的会话，别的会话打开时再算
+      onEvent('files:changed', () => {
+        const { main, split } = splitSides(useApp.getState());
+        for (const id of [main, split]) if (id) useChanges.getState().refresh(id);
+      }),
+      onEvent('agent:event', (e) => {
+        if (e.type === 'run_end' || e.type === 'tool_result') useChanges.getState().refresh(e.conversationId);
+      }),
     ];
-    void useChat.getState().syncActiveRuns();
+    offs.push(
+      onEvent('side:event', (e) => useSideChat.getState().handle(e)),
+      onEvent('agent:event', handleSuggestionEvent),
+    );
+    void useChat.getState().syncActiveRuns().then(restoreApprovals);
     return () => offs.forEach((off) => off());
   }, []);
 }
@@ -75,12 +120,28 @@ const MIN_MAIN_WIDTH = 400;
 /** 面板自身的下限，侧栏很宽时宁可压缩对话区也不让面板缩成一条 */
 const MIN_PANEL_WIDTH = 280;
 
+function onWindowResize(cb: () => void): () => void {
+  window.addEventListener('resize', cb);
+  return () => window.removeEventListener('resize', cb);
+}
+
+/** 对话区要留多宽。分屏时尽量留够两侧；窗口实在放不下就按一个对话区算，由 SplitView 退成只显示一侧，免得白白挤压面板 */
+function useMainMinWidth(sidebarWidth: number): number {
+  const split = useApp((s) => s.splitId !== null);
+  const fits = useSyncExternalStore(onWindowResize, () => window.innerWidth - sidebarWidth - MIN_PANEL_WIDTH >= MIN_SPLIT_WIDTH * 2);
+  return split && fits ? MIN_SPLIT_WIDTH * 2 : MIN_MAIN_WIDTH;
+}
+
 export function App(): ReactElement | null {
   const ready = useApp((s) => s.ready);
   const needsOnboarding = useApp((s) => s.ready && !s.settings.onboarded && s.providers.length === 0);
   const collapsed = useApp((s) => s.sidebarCollapsed);
   const sidebarWidth = useApp((s) => s.sidebarWidth);
-  const panel = useApp((s) => s.panel);
+  const panelOpen = useApp((s) => s.panel.open);
+  const panelWidth = useApp((s) => s.panel.width);
+  const view = useApp((s) => s.view);
+  const activeId = useApp((s) => s.activeId);
+  const mainMinWidth = useMainMinWidth(collapsed ? 0 : sidebarWidth);
   const t = useT();
   const uiStrings = useMemo(() => buildUiStrings(t), [t]);
 
@@ -92,6 +153,9 @@ export function App(): ReactElement | null {
   useEffect(() => {
     void useApp.getState().init();
   }, []);
+  useEffect(() => {
+    if (ready) syncWindowConversation(activeId);
+  }, [ready, activeId]);
   useThemeSync();
   useEventBridge();
   useGlobalShortcuts();
@@ -118,27 +182,27 @@ export function App(): ReactElement | null {
             </>
           )}
           <main className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
-            <ChatView />
+            {view === 'works' ? <WorksView /> : view === 'archived' ? <ArchivedView /> : view === 'scheduled' ? <ScheduledView /> : <SplitView />}
           </main>
-          {panel.open && (
-            <>
-              <ResizeHandle
-                side="left"
-                onResize={(dx) => useApp.getState().setPanelWidth(useApp.getState().panel.width - dx)}
-              />
-              <section
-                // 窗口变窄时面板让出空间，保证对话区至少 MIN_MAIN_WIDTH；不写回 store，窗口变宽后恢复用户设定的宽度
-                style={{
-                  width: panel.width,
-                  minWidth: MIN_PANEL_WIDTH,
-                  maxWidth: `calc(100% - ${collapsed ? 0 : sidebarWidth}px - ${MIN_MAIN_WIDTH}px)`,
-                }}
-                className="flex h-full shrink-0 flex-col border-l border-border bg-surface"
-              >
-                <RightPanel />
-              </section>
-            </>
+          {panelOpen && (
+            <ResizeHandle
+              side="left"
+              onResize={(dx) => useApp.getState().setPanelWidth(useApp.getState().panel.width - dx)}
+            />
           )}
+          {/* 整列收起时只是隐藏：终端会话和文件树的状态要留着 */}
+          <section
+            hidden={!panelOpen}
+            // 窗口变窄时面板让出空间，保证对话区至少 mainMinWidth；不写回 store，窗口变宽后恢复用户设定的宽度
+            style={{
+              width: panelWidth,
+              minWidth: MIN_PANEL_WIDTH,
+              maxWidth: `calc(100% - ${collapsed ? 0 : sidebarWidth}px - ${mainMinWidth}px)`,
+            }}
+            className={panelOpen ? 'flex h-full shrink-0 flex-col border-l border-border bg-surface' : 'hidden'}
+          >
+            <PaneStack />
+          </section>
         </div>
         <SettingsDialog />
         <CommandMenu />

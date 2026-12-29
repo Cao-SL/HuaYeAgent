@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Eraser, Target, X } from 'lucide-react';
 import { IconButton, Tooltip } from '@huaye/ui';
 import { DRAFT_GOAL, useSession } from '../../stores/session';
+import { useIsFocusedSide } from '../../stores/app';
 import { useT } from '../../i18n';
 
 /** 让命令面板 / `/goal` 打开目标条的编辑态，避免把编辑状态提到全局 store */
@@ -17,6 +18,7 @@ export function GoalBar({ conversationId }: { conversationId: string | null }): 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const focused = useIsFocusedSide();
   const t = useT();
 
   useEffect(() => {
@@ -27,6 +29,7 @@ export function GoalBar({ conversationId }: { conversationId: string | null }): 
   }, [conversationId]);
 
   useEffect(() => {
+    if (!focused) return;
     const onEdit = () => {
       if (!useSession.getState().goals[key]) return;
       setDraft(useSession.getState().goals[key] ?? '');
@@ -34,7 +37,7 @@ export function GoalBar({ conversationId }: { conversationId: string | null }): 
     };
     window.addEventListener(EDIT_GOAL_EVENT, onEdit);
     return () => window.removeEventListener(EDIT_GOAL_EVENT, onEdit);
-  }, [key]);
+  }, [key, focused]);
 
   useEffect(() => {
     if (editing) inputRef.current?.select();
@@ -49,7 +52,7 @@ export function GoalBar({ conversationId }: { conversationId: string | null }): 
   };
 
   return (
-    <div className="mx-auto w-full max-w-[760px] shrink-0 px-6 pt-1">
+    <div className="mx-auto w-full max-w-[760px] shrink-0 px-6 pt-1 @max-[26rem]/side:px-3">
       <div className="flex h-8 items-center gap-2 rounded-lg border border-border bg-surface pr-1 pl-2.5 text-sm">
         <Target className="size-3.5 shrink-0 text-accent" strokeWidth={2} aria-hidden />
         <span className="shrink-0 text-xs text-tertiary">{t('goal.label')}</span>

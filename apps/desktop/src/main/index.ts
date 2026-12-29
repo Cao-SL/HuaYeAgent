@@ -6,8 +6,19 @@ import { app, BrowserWindow, Menu, Notification, protocol, safeStorage } from 'e
 import { Store, type SecretCodec } from '@huaye/storage';
 import { detectDocker, detectShell } from '@huaye/sandbox';
 import type { EventName, HuayeEvents } from '../shared/api';
+import { conversationHash, parseConversationHash } from '../shared/window-hash';
 import { SkillsService } from './skills-service';
 import { AgentService } from './agent-service';
+import { hostToolsFor, registerHostTools } from './tools';
+import { sessionTools } from './tools/session-tools';
+import { reviewTools } from './tools/review-tools';
+import { taskTools } from './tools/task-tools';
+import { browserTools } from './tools/browser-tools';
+import { BrowserService } from './browser-service';
+import { createBrowserView } from './browser-view';
+import { DevServers } from './dev-servers';
+import { backgroundTools } from './tools/background-tools';
+import { BackgroundTasks } from './background-tasks';
 import { AssetStore } from './assets';
 import { CheckpointManager } from './checkpoints';
 import { ClaudeCliService } from './claude-cli-service';
@@ -18,10 +29,14 @@ import { MediaService } from './media-service';
 import { ProviderService } from './provider-service';
 import { TerminalService } from './terminal-service';
 import { UpdateService } from './updater';
+import { SchedulerService } from './scheduler';
 import { WebService } from './web-service';
-import { createMainWindow } from './window';
+import { createConversationWindow, createMainWindow } from './window';
 import { initMainI18n, mt } from './i18n';
 import { mergeLoginEnv, readLoginShellEnv } from './login-env';
+import { createPrWatcher } from './pr-watch';
+import { PendingApprovals } from './pending-approvals';
+import { QuickAskService } from './quick-ask';
 
 // 允许测试 / 便携模式指定数据目录，避免污染真实用户数据
 if (process.env.HUAYE_DATA_DIR) app.setPath('userData', process.env.HUAYE_DATA_DIR);
@@ -37,7 +52,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
 
+/** 主窗口。另外还可以有若干个只显示一个会话的副窗口，都登记在 appWindows 里 */
 let win: BrowserWindow | null = null;
+const appWindows = new Set<BrowserWindow>();
+const liveWindows = (): BrowserWindow[] => [...appWindows].filter((w) => !w.isDestroyed());
 
 /** API Key 用系统钥匙串（DPAPI / Keychain / libsecret）加密后再落库 */
 const codec: SecretCodec = {
@@ -52,20 +70,27 @@ const codec: SecretCodec = {
   },
 };
 
-function send<E extends EventName>(event: E, payload: HuayeEvents[E]): void {
-  if (win && !win.isDestroyed()) win.webContents.send(event, payload);
+/** 广播给所有窗口。except：发起操作的窗口已经自己更新过，不必再收一遍 */
+function send<E extends EventName>(event: E, payload: HuayeEvents[E], except?: BrowserWindow | null): void {
+  for (const w of liveWindows()) if (w !== except) w.webContents.send(event, payload);
+}
+
+/** 菜单命令（新会话、折叠侧栏…）只该作用于用户正看着的那个窗口 */
+function sendToFocused<E extends EventName>(event: E, payload: HuayeEvents[E]): void {
+  const target = liveWindows().find((w) => w.isFocused()) ?? win;
+  if (target && !target.isDestroyed()) target.webContents.send(event, payload);
 }
 
 /**
  * macOS 原生菜单：菜单项加速键会先于页面捕获按键，因此通过 app:command 转发给渲染进程。
  * 切换界面语言时重新调用以刷新菜单文案（role 菜单项的文案由系统按系统语言提供，不受影响）。
  */
-function buildAppMenu(sendEvent: typeof send): void {
+function buildAppMenu(): void {
   if (process.platform !== 'darwin') {
     Menu.setApplicationMenu(null);
     return;
   }
-  const cmd = (command: string) => () => sendEvent('app:command', { command });
+  const cmd = (command: string) => () => sendToFocused('app:command', { command });
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       {
@@ -115,9 +140,10 @@ function buildAppMenu(sendEvent: typeof send): void {
   );
 }
 
-function notify(title: string, body: string): void {
+/** always：界面上没有别的地方会显示这件事，窗口在前台时也要通知 */
+function notify(title: string, body: string, always = false): void {
   // 窗口在前台时不打扰
-  if (win?.isFocused()) return;
+  if (!always && liveWindows().some((w) => w.isFocused())) return;
   if (Notification.isSupported()) {
     const n = new Notification({ title, body });
     n.on('click', () => {
@@ -179,6 +205,8 @@ async function bootstrap(): Promise<void> {
     emit: (s) => send('updates:status', s),
     feedUrl: process.env.HUAYE_UPDATE_URL || undefined,
   });
+  const backgroundTasks = new BackgroundTasks((conversationId) => send('tasks:changed', { conversationId }));
+  const approvals = new PendingApprovals();
   const agent = new AgentService({
     store,
     providers,
@@ -189,10 +217,102 @@ async function bootstrap(): Promise<void> {
     skills,
     cli,
     dataDir,
-    broadcast: (e) => send('agent:event', e),
+    broadcast: (e) => {
+      approvals.track(e);
+      send('agent:event', e);
+    },
     conversationUpdated: (c) => send('conversation:updated', c),
     notify,
     extraTools: () => mcp.tools(),
+    hostTools: (scope) => hostToolsFor(scope),
+    backgroundReminder: (cid) => backgroundTasks.reminderFor(cid),
+    autoVerify: (pid) => {
+      const l = devServers.list(pid);
+      return { enabled: l.autoVerify, servers: l.servers };
+    },
+  });
+  registerHostTools(
+    sessionTools({
+      store,
+      isRunning: (cid) => agent.activeRuns().some((r) => r.conversationId === cid),
+      isAwaitingApproval: (cid) => agent.awaitingApproval().includes(cid),
+      send: async (cid, text) => {
+        const s = store.getSettings();
+        const r = await agent.send({ conversationId: cid, text, thinking: s.thinkingEnabled, thinkingEffort: s.thinkingEffort });
+        return { queued: !!r.queuedId };
+      },
+      setArchived: (cid, archived) => store.setConversationArchived(cid, archived),
+      rename: (cid, title) => store.updateConversation(cid, { title }),
+      broadcastUpdated: (c) => send('conversation:updated', c),
+    }),
+  );
+  registerHostTools(taskTools());
+  registerHostTools(reviewTools);
+
+  const language = () => {
+    try {
+      return store.getSettings().language;
+    } catch {
+      // 退出过程中数据库已关闭，服务器进程这时才结束也要能给出文案
+      return 'zh-CN' as const;
+    }
+  };
+  const devServers = new DevServers({
+    projectRoot: (pid) => {
+      const p = store.getProject(pid);
+      if (!p) throw new Error(mt('error.projectMissing'));
+      return p.path;
+    },
+    kv: { get: (key) => store.getKv<boolean | null>(key, null), set: (key, value) => store.setKv(key, value) },
+    onChanged: (projectId) => send('devserver:changed', { projectId }),
+    language,
+  });
+  const browser: BrowserService = new BrowserService({
+    getWindow: (winId) => (winId === undefined ? win : BrowserWindow.fromId(winId)),
+    createView: () => createBrowserView((wcId, name) => browser.downloadBlocked(wcId, name)),
+    emit: (winId, event, payload) => {
+      const w = BrowserWindow.fromId(winId);
+      if (w && !w.isDestroyed()) w.webContents.send(event, payload);
+    },
+    language,
+    isMac: process.platform === 'darwin',
+  });
+  registerHostTools(
+    browserTools({
+      browser,
+      servers: devServers,
+      // AI 用的是主窗口的浏览器
+      reveal: (conversationId) => {
+        if (win && !win.isDestroyed()) win.webContents.send('browser:reveal' satisfies EventName, { conversationId } satisfies HuayeEvents['browser:reveal']);
+      },
+    }),
+  );
+  registerHostTools(backgroundTools(backgroundTasks));
+
+  const scheduler = new SchedulerService({
+    store,
+    now: () => Date.now(),
+    isRunning: (cid) => agent.activeRuns().some((r) => r.conversationId === cid),
+    startRun: async (task) => {
+      const s = store.getSettings();
+      const chosen = task.providerId && task.model ? { providerId: task.providerId, model: task.model } : { providerId: s.defaultProviderId, model: s.defaultModel };
+      if (!chosen.providerId || !chosen.model) throw new Error(mt('error.noModel'));
+      const conv = store.createConversation({ title: task.name, projectId: task.projectId, ...chosen, mode: task.mode });
+      try {
+        // send 会广播 conversation:updated，侧栏随即出现这个会话
+        await agent.send({ conversationId: conv.id, text: task.prompt, thinking: s.thinkingEnabled, thinkingEffort: s.thinkingEffort });
+      } catch (e) {
+        // 没发出去就不留空会话
+        store.deleteConversation(conv.id);
+        send('conversation:deleted', { id: conv.id });
+        throw e;
+      }
+      return conv.id;
+    },
+    notify: (title, body) => {
+      if (store.getSettings().notifications) notify(title, body);
+    },
+    onChanged: () => send('scheduled:changed', null),
   });
 
   // E2E / 演示：自动准备一个本地模拟模型服务
@@ -292,6 +412,10 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  const prWatch = createPrWatcher(store, agent, (title, body) => {
+    if (store.getSettings().notifications) notify(title, body, true);
+  });
+  const quickAsk = new QuickAskService({ store, providers, emit: (e) => send('side:event', e) });
   const shellInfo = detectShell();
   let dockerAvailable = false;
   void detectDocker().then((r) => {
@@ -309,8 +433,17 @@ async function bootstrap(): Promise<void> {
     skills,
     cli,
     updates,
+    scheduler,
+    prWatch,
+    backgroundTasks,
+    quickAsk,
+    browser,
+    devServers,
     dataDir,
     getWindow: () => win,
+    pendingApprovals: (cid) => approvals.of(cid),
+    windowOf: (sender) => liveWindows().find((w) => w.webContents === sender) ?? null,
+    openConversationWindow,
     systemInfo: () => ({
       platform: process.platform,
       version: app.getVersion(),
@@ -318,36 +451,73 @@ async function bootstrap(): Promise<void> {
       dockerAvailable,
       shell: shellInfo.kind,
     }),
-    onProjectsChanged: syncWatchers,
+    onProjectsChanged: () => {
+      syncWatchers();
+      devServers.retain(store.listProjects().map((p) => p.id));
+      send('projects:changed', null);
+    },
     conversationUpdated: (c) => send('conversation:updated', c),
-    onLanguageChanged: () => buildAppMenu(send),
+    conversationDeleted: (id) => send('conversation:deleted', { id }),
+    settingsChanged: (s, from) => send('settings:changed', s, from),
+    onLanguageChanged: () => buildAppMenu(),
   });
 
-  buildAppMenu(send);
+  buildAppMenu();
 
-  const open = () => {
-    win = createMainWindow(store);
-    const pushState = () => send('window:state', { maximized: !!win?.isMaximized(), focused: !!win?.isFocused() });
-    win.on('maximize', pushState);
-    win.on('unmaximize', pushState);
-    win.on('focus', pushState);
-    win.on('blur', pushState);
-    win.webContents.on('before-input-event', (e, input) => {
-      // 没有菜单栏时保留开发者工具与重载快捷键
+  /** 登记窗口并挂上每个窗口都要的监听 */
+  function adopt(w: BrowserWindow): void {
+    appWindows.add(w);
+    // 最大化、焦点是各窗口自己的状态，不能广播
+    const pushState = () => {
+      if (!w.isDestroyed()) w.webContents.send('window:state' satisfies EventName, { maximized: w.isMaximized(), focused: w.isFocused() } satisfies HuayeEvents['window:state']);
+    };
+    w.on('maximize', pushState);
+    w.on('unmaximize', pushState);
+    w.on('focus', pushState);
+    w.on('blur', pushState);
+    w.webContents.on('before-input-event', (e, input) => {
+      // 没有菜单栏时保留开发者工具。只用 F12：Ctrl+Shift+I 是界面里打开模型菜单的快捷键
       if (input.type !== 'keyDown') return;
-      if (input.key === 'F12' || (input.control && input.shift && input.key.toLowerCase() === 'i')) {
-        win?.webContents.toggleDevTools();
+      if (input.key === 'F12') {
+        w.webContents.toggleDevTools();
         e.preventDefault();
       }
     });
-    win.on('closed', () => {
-      win = null;
+    w.on('closed', () => appWindows.delete(w));
+  }
+
+  const openedFor = new WeakMap<BrowserWindow, string>();
+  function openConversationWindow(conversationId: string, from: BrowserWindow | null): void {
+    // 副窗口里切换会话会同步改地址，所以看地址就知道它现在显示的是哪个会话；
+    // 刚开的窗口可能还没有地址（双击会连着请求两次），这时看它是为谁开的
+    const urlOf = (w: BrowserWindow): string => w.webContents.getURL() || (openedFor.get(w) ?? '');
+    const existing = liveWindows().find((w) => parseConversationHash(urlOf(w))?.conversationId === conversationId);
+    if (!existing) {
+      const created = createConversationWindow(conversationId, from);
+      openedFor.set(created, conversationHash(conversationId));
+      return adopt(created);
+    }
+    if (existing.isMinimized()) existing.restore();
+    existing.show();
+    existing.focus();
+  }
+
+  const open = () => {
+    const main = createMainWindow(store);
+    win = main;
+    adopt(main);
+    main.on('closed', () => {
+      if (win === main) win = null;
+      // 副窗口依附于主窗口：主窗口关了就一起关，应用随后照常退出（macOS 上留在程序坞）
+      for (const w of liveWindows()) w.close();
     });
   };
   open();
   syncWatchers();
   void mcp.startAll();
   updates.start();
+  scheduler.start();
+  prWatch.start();
 
   app.on('second-instance', () => {
     if (!win) return open();
@@ -359,8 +529,15 @@ async function bootstrap(): Promise<void> {
   });
   app.on('before-quit', () => {
     updates.stop();
+    // 先停调度再停会话，免得退出途中又启动新的
+    scheduler.stop();
+    prWatch.stop();
+    quickAsk.stopAll();
     agent.stopAll();
+    // 排在会话之后：先停掉会启动命令的一方
+    void backgroundTasks.stopAll();
     terminal.killAll();
+    devServers.stopAll();
     void mcp.stopAll();
     for (const stop of watchers.values()) stop();
   });

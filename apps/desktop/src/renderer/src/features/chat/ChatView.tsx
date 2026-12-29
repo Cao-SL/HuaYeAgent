@@ -1,33 +1,32 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { ArrowDown, FolderTree, MoreHorizontal, PanelLeft, PanelRight, SquarePen, TerminalSquare, Download, Pin, Trash2 } from 'lucide-react';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  IconButton,
-  Skeleton,
-  cn,
-  toast,
-} from '@huaye/ui';
+import { ArrowDown } from 'lucide-react';
+import { Skeleton, toast } from '@huaye/ui';
 import type { CanonicalMessage, PermissionMode } from '@huaye/shared';
-import { api, isMac, isWin, modKey } from '../../lib/api';
+import { api } from '../../lib/api';
+import { registerSender } from '../../lib/send-message';
 import { noticeSteerDeferred, steerQueued } from '../../lib/steer';
-import { displayTitle, formatDuration } from '../../lib/format';
-import { useActiveConversation, useApp } from '../../stores/app';
+import { formatDuration } from '../../lib/format';
+import { useActiveConversation, useApp, useIsFocusedSide, useScopedConversationId } from '../../stores/app';
 import { indexToolResults, isToolResultMessage, useChat } from '../../stores/chat';
-import { deleteConversation } from '../sidebar/Sidebar';
+import { Header } from './Header';
+import { useChanges } from '../../stores/changes';
 import { ApprovalCard } from './ApprovalCard';
 import { Composer, type ComposerHandle, type ComposerValue } from './Composer';
 import { ContextMeter } from './ContextMeter';
-import { AssistantMessage, LiveAssistant, UserMessage, WorkingIndicator, type BranchControl, type ToolContextInfo } from './Messages';
+import { AssistantMessage, LiveAssistant, UserMessage, WorkingIndicator, type BranchControl } from './Messages';
+import type { ToolContextInfo } from './tool-status';
+import { useTurnChanges } from './turn-changes-store';
+import { useFollowGrowth } from './use-follow-growth';
+import { layoutTranscript } from '../../lib/tool-summary';
+import { placeTurnChanges } from '../../lib/turn-changes';
 import type { BranchInfo } from '../../../../shared/api';
 import { useModelOptions, type ModelChoice } from './pickers';
 import { thinkingLevelOf, thinkingLevelPatch } from '../../lib/thinking';
 import { Welcome } from './Welcome';
 import { ContextDivider, GoalBar } from './SessionBars';
 import { useSession } from '../../stores/session';
+import { resolveDraftProject, useWorktreeDraft } from '../../stores/worktree-draft';
+import { clearDraftExtraDirs, draftExtraDirs } from '../../stores/extra-dirs';
 import { TodoPanel, useCurrentTodos } from './TodoPanel';
 import { useT } from '../../i18n';
 
@@ -43,107 +42,6 @@ function useDefaultModel(): ModelChoice {
     const first = groups[0];
     return first ? { providerId: first.providerId, model: first.models[0]?.id } : {};
   }, [groups, settings.defaultProviderId, settings.defaultModel]);
-}
-
-// ───────────────────────────── 标题栏 ─────────────────────────────
-
-function Header({ title, conversationId }: { title: string; conversationId?: string }): ReactElement {
-  const collapsed = useApp((s) => s.sidebarCollapsed);
-  const panelOpen = useApp((s) => s.panel.open);
-  const conv = useActiveConversation();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(title);
-  const t = useT();
-
-  const commit = () => {
-    setEditing(false);
-    const next = draft.trim();
-    if (!conv || !next || next === conv.title || next === displayTitle(conv.title)) return;
-    void api.conversations.update(conv.id, { title: next }).then((c) => useApp.getState().upsertConversation(c));
-  };
-
-  return (
-    <header
-      className={cn(
-        'drag flex h-[52px] shrink-0 items-center gap-1 px-3',
-        // macOS 红绿灯 / Windows 标题栏按钮的避让区
-        collapsed && isMac && 'pl-[78px]',
-        isWin && !panelOpen && 'pr-[140px]',
-      )}
-    >
-      {collapsed && (
-        <div className="no-drag flex items-center gap-0.5">
-          <IconButton label={t('chat.showSidebar')} shortcut={`${modKey}+B`} icon={<PanelLeft />} size="sm" onClick={() => useApp.getState().toggleSidebar()} />
-          <IconButton label={t('common.newChat')} shortcut={`${modKey}+N`} icon={<SquarePen />} size="sm" onClick={() => useApp.getState().newConversation()} />
-        </div>
-      )}
-      <div className="flex min-w-0 flex-1 justify-center">
-        {editing ? (
-          <input
-            autoFocus
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={commit}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') commit();
-              if (e.key === 'Escape') setEditing(false);
-            }}
-            className="no-drag h-7 w-full max-w-[360px] rounded-md border border-border bg-surface px-2 text-center text-sm font-medium text-primary outline-none focus:ring-2 focus:ring-accent"
-          />
-        ) : (
-          <button
-            type="button"
-            disabled={!conversationId}
-            onDoubleClick={() => {
-              setDraft(title);
-              setEditing(true);
-            }}
-            title={conversationId ? t('chat.doubleClickRename') : undefined}
-            className="no-drag max-w-[420px] truncate rounded-md px-2 py-1 text-sm font-medium text-primary"
-          >
-            {title}
-          </button>
-        )}
-      </div>
-      <div className="no-drag flex items-center gap-0.5">
-        {conv && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton label={t('common.more')} icon={<MoreHorizontal />} size="sm" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                icon={<Pin />}
-                onSelect={() => void api.conversations.update(conv.id, { pinned: !conv.pinned }).then((c) => useApp.getState().upsertConversation(c))}
-              >
-                {conv.pinned ? t('sidebar.unpin') : t('sidebar.pin')}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                icon={<Download />}
-                onSelect={() => void api.conversations.exportMarkdown(conv.id).then((ok) => ok && toast.success(t('chat.exported')))}
-              >
-                {t('sidebar.exportMarkdown')}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem danger icon={<Trash2 />} onSelect={() => void deleteConversation(conv)}>
-                {t('chat.deleteChat')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-        <IconButton label={t('panel.files')} icon={<FolderTree />} size="sm" onClick={() => useApp.getState().togglePanel('files')} />
-        <IconButton label={t('panel.terminal')} icon={<TerminalSquare />} size="sm" onClick={() => useApp.getState().togglePanel('terminal')} />
-        <IconButton
-          label={panelOpen ? t('chat.hideWorkspace') : t('chat.showWorkspace')}
-          shortcut={`${modKey}+J`}
-          icon={<PanelRight />}
-          size="sm"
-          active={panelOpen}
-          onClick={() => useApp.getState().togglePanel()}
-        />
-      </div>
-    </header>
-  );
 }
 
 // ───────────────────────────── 消息列表 ─────────────────────────────
@@ -227,17 +125,47 @@ function MessageList({
   const results = useMemo(() => indexToolResults(messages), [messages]);
   const branchInfo = useChat((s) => s.branches[conversationId]);
   const placed = useMemo(() => placeBranches(messages, branchInfo), [messages, branchInfo]);
-  const branchFor = (id: string): BranchControl | undefined => {
-    const p = placed.get(id);
-    if (!p) return undefined;
-    return {
-      ...p.info,
-      disabled: !!run,
-      onSwitch: (index) => void useChat.getState().switchBranch(conversationId, p.anchor, index).catch((e: Error) => toast.error(e.message)),
-    };
-  };
-  const tools: ToolContextInfo = { results, durations, run };
-  const visible = messages.filter((m) => !isToolResultMessage(m));
+  const busy = !!run;
+  const branchControls = useMemo(() => {
+    const out = new Map<string, BranchControl>();
+    for (const [id, p] of placed) {
+      out.set(id, {
+        ...p.info,
+        disabled: busy,
+        onSwitch: (index) => void useChat.getState().switchBranch(conversationId, p.anchor, index).catch((e: Error) => toast.error(e.message)),
+      });
+    }
+    return out;
+  }, [placed, busy, conversationId]);
+  const visible = useMemo(() => messages.filter((m) => !isToolResultMessage(m)), [messages]);
+
+  // 分组只在消息或结果变化时重算；流式输出的每个字都会触发渲染，不能每次都扫一遍历史
+  const transcript = useApp((s) => s.transcript);
+  const showThinking = transcript !== 'normal';
+  const merge = transcript !== 'verbose';
+  const layout = useMemo(
+    () => layoutTranscript(visible, (id) => results.has(id), { merge, showThinking }),
+    [visible, results, merge, showThinking],
+  );
+  // 已经做完的消息拿不到 run，引用不变，就不会跟着流式输出重渲染
+  const settled = useMemo((): ToolContextInfo => ({ results, durations }), [results, durations]);
+  const active: ToolContextInfo = { ...settled, run };
+  const turnStart = useMemo(() => visible.findLastIndex((m) => m.role === 'user'), [visible]);
+
+  const live = run?.live;
+  const liveText = !!live?.text.trim() || (showThinking && !!live?.thinking);
+  // 模型没说话就接着调用工具：并进前面那一组，看起来是同一行摘要在更新
+  const joins = live && live.toolCalls.length > 0 && !liveText ? layout.openGroup : null;
+  const liveBlank = !!live && !liveText && live.toolCalls.length === 0;
+
+  const turns = useTurnChanges((s) => s.turns[conversationId]);
+  const runId = run?.runId;
+  // 刷新窗口后可能先拿到改动、后知道还在运行；没结束的这一轮不显示汇总
+  const changes = useMemo(() => placeTurnChanges(visible, (turns ?? []).filter((c) => c.runId !== runId)), [visible, turns, runId]);
+  useEffect(() => {
+    if (!busy) void useTurnChanges.getState().refresh(conversationId);
+  }, [conversationId, busy]);
+
   // /clear 的起点可能是一条不显示的工具结果，分隔线挂在它之前最后一条可见消息后面
   const start = useSession((s) => s.starts[conversationId]);
   const dividerAfter = useMemo(() => {
@@ -245,8 +173,9 @@ function MessageList({
     for (let i = idx; i >= 0; i--) if (!isToolResultMessage(messages[i]!)) return messages[i]!.id;
     return null;
   }, [messages, start]);
-  const lastAssistantId = [...visible].reverse().find((m) => m.role === 'assistant')?.id;
-  const busy = !!run;
+  const lastAssistantId = visible.findLast((m) => m.role === 'assistant')?.id;
+  // 两侧同时等批准时，Y / A / N 只回应有焦点的一侧
+  const focused = useIsFocusedSide();
   const t = useT();
 
   // 计时器只为「正在工作」提示刷新
@@ -257,11 +186,20 @@ function MessageList({
     return () => clearInterval(timer);
   }, [run]);
 
-  const idle = run && !run.live && run.approvals.length === 0 && Object.keys(run.running).length === 0;
+  // 工具在执行时由它自己那一行表示进度；CLI 引擎不报告「开始执行」，只能看有没有等结果的调用
+  const toolActive = visible.some((m, i) => i > turnStart && layout.byId.get(m.id)?.unresolved);
+  // 不显示思考内容时，思考期间也只有这一行提示
+  const idle = run && (!live || liveBlank) && run.approvals.length === 0 && Object.keys(run.running).length === 0 && !toolActive;
+
+  const content = useFollowGrowth(
+    scroll.ref,
+    scroll.atBottom,
+    [...(run?.approvals.map((a) => a.id) ?? []), ...[...changes.values()].map((c) => c.runId)].join(),
+  );
 
   return (
     <div ref={scroll.ref} onScroll={scroll.onScroll} className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-5 px-6 pt-4 pb-8">
+      <div ref={content} className="mx-auto flex w-full max-w-[760px] flex-col gap-5 px-6 pt-4 pb-8 @max-[26rem]/side:px-3">
         {loading && (
           <div className="space-y-4">
             <Skeleton className="ml-auto h-10 w-2/5 rounded-2xl" />
@@ -278,18 +216,21 @@ function MessageList({
               conversationId={conversationId}
               editable={!busy}
               editing={editingId === m.id}
-              onEditChange={(on) => setEditingId(on ? m.id : null)}
-              branch={branchFor(m.id)}
+              onEdit={setEditingId}
+              branch={branchControls.get(m.id)}
             />
           ) : (
             <AssistantMessage
               key={m.id}
               message={m}
-              tools={tools}
-              // 一轮里的多步（文本→工具→文本）视觉上是一条回复：步间收紧，操作栏只挂在最后一步
-              continuation={visible[i - 1]?.role === 'assistant'}
+              conversationId={conversationId}
+              layout={layout.byId.get(m.id)!}
+              tools={i > turnStart && (layout.byId.get(m.id)!.unresolved || joins === m.id) ? active : settled}
+              liveCalls={joins === m.id ? live?.toolCalls : undefined}
+              change={changes.get(m.id)}
+              // 一轮里的多步（文本→工具→文本）视觉上是一条回复，操作栏只挂在最后一步
               showActions={(!busy || m.id !== lastAssistantId) && visible[i + 1]?.role !== 'assistant'}
-              branch={branchFor(m.id)}
+              branch={branchControls.get(m.id)}
               onRegenerate={
                 !busy && m.id === lastAssistantId
                   ? () => void api.chat.regenerate(conversationId).catch((e: Error) => toast.error(e.message))
@@ -302,8 +243,16 @@ function MessageList({
           </Fragment>
         ))}
         {run?.compacted && <div className="text-center text-xs text-tertiary">{t('chat.compacted')}</div>}
-        {run?.live && <LiveAssistant live={run.live} tools={tools} continuation={visible.at(-1)?.role === 'assistant'} />}
-        {run?.approvals.map((a, i) => <ApprovalCard key={a.id} request={a} primary={i === 0} />)}
+        {live && !liveBlank && !joins && (
+          <LiveAssistant
+            live={live}
+            tools={active}
+            merge={merge}
+            showThinking={showThinking}
+            continuation={visible.some((m, i) => i > turnStart && !layout.byId.get(m.id)?.blank)}
+          />
+        )}
+        {run?.approvals.map((a, i) => <ApprovalCard key={a.id} request={a} primary={i === 0 && focused} />)}
         {idle && <WorkingIndicator label={t('chat.thinkingFor', { time: formatDuration(Date.now() - run.startedAt) })} />}
       </div>
     </div>
@@ -314,8 +263,12 @@ function MessageList({
 
 export function ChatView(): ReactElement {
   const conv = useActiveConversation();
-  const activeId = useApp((s) => s.activeId);
+  // 这个对话区自己的会话，分屏时不一定是全局的当前会话
+  const activeId = useScopedConversationId();
+  const focused = useIsFocusedSide();
+  const onScreen = useApp((s) => !s.splitSingle) || focused;
   const settings = useApp((s) => s.settings);
+  const draftProjectId = useApp((s) => s.draftProjectId);
   const defaults = useDefaultModel();
   const messages = useChat((s) => (activeId ? (s.messages[activeId] ?? EMPTY) : EMPTY));
   const run = useChat((s) => (activeId ? s.runs[activeId] : undefined));
@@ -335,7 +288,20 @@ export function ChatView(): ReactElement {
     if (activeId) void useSession.getState().load(activeId);
     setEditingId(null);
     if (!activeId) setDraftMode(useApp.getState().settings.defaultMode);
+    if (activeId) useChanges.getState().refresh(activeId);
   }, [activeId]);
+
+  // 正看着的会话不算未读：打开时、以及它在眼前跑完时都标回已读
+  const unread = conv?.unread;
+  useEffect(() => {
+    if (!activeId || !unread || !onScreen) return;
+    const mark = (): void => {
+      if (document.hasFocus()) void api.conversations.setUnread(activeId, false).then((c) => useApp.getState().upsertConversation(c));
+    };
+    mark();
+    window.addEventListener('focus', mark);
+    return () => window.removeEventListener('focus', mark);
+  }, [activeId, unread, onScreen]);
 
   const model: ModelChoice = conv?.providerId && conv.model ? { providerId: conv.providerId, model: conv.model } : draftModel.model ? draftModel : defaults;
   const mode = conv?.mode ?? draftMode;
@@ -365,12 +331,16 @@ export function ChatView(): ReactElement {
       let cid = conv?.id;
       if (!cid) {
         const app = useApp.getState();
+        const draftProject = app.draftProjectId;
         const created = await api.conversations.create({
-          projectId: app.draftProjectId ?? undefined,
+          projectId: await resolveDraftProject(draftProject, text),
           providerId: model.providerId,
           model: model.model,
           mode,
+          extraDirs: draftExtraDirs(draftProject),
         });
+        clearDraftExtraDirs(draftProject);
+        if (draftProject) useWorktreeDraft.getState().setEnabled(draftProject, false);
         app.upsertConversation(created);
         useChat.getState().setMessages(created.id, []);
         app.selectConversation(created.id);
@@ -396,7 +366,7 @@ export function ChatView(): ReactElement {
   const composerEl = (
     <Composer
       ref={composer}
-      draftKey={activeId ?? `draft:${useApp.getState().draftProjectId ?? ''}`}
+      draftKey={activeId ?? `draft:${draftProjectId ?? ''}`}
       conversationId={conv?.id}
       running={!!run}
       model={model}
@@ -417,8 +387,15 @@ export function ChatView(): ReactElement {
     />
   );
 
+  // 改动面板、审查卡片要替用户发消息：交给这里的 send，与在输入框里按发送一致
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  const senderId = conv?.id ?? null;
+  useEffect(() => registerSender(senderId, (text) => sendRef.current({ text, attachments: [] })), [senderId]);
+
   // 让命令面板 / 快捷键能聚焦输入框
   useEffect(() => {
+    if (!focused) return;
     const focus = () => composer.current?.focus();
     const compose = (e: Event) => {
       if (e instanceof CustomEvent && typeof e.detail === 'string') composer.current?.setText(e.detail);
@@ -429,7 +406,7 @@ export function ChatView(): ReactElement {
       window.removeEventListener('huaye:focus-composer', focus);
       window.removeEventListener('huaye:compose', compose);
     };
-  }, []);
+  }, [focused]);
 
   if (!conv) {
     return (
@@ -443,7 +420,7 @@ export function ChatView(): ReactElement {
 
   return (
     <>
-      <Header title={displayTitle(conv.title)} conversationId={conv.id} />
+      <Header conv={conv} />
       <GoalBar conversationId={conv.id} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <MessageList conversationId={conv.id} messages={messages} editingId={editingId} setEditingId={setEditingId} scroll={scroll}
@@ -460,7 +437,7 @@ export function ChatView(): ReactElement {
           </button>
         )}
       </div>
-      <div className="mx-auto w-full max-w-[760px] shrink-0 px-6 pb-4">
+      <div className="mx-auto w-full max-w-[760px] shrink-0 px-6 pb-4 @max-[26rem]/side:px-3">
         {plan && <TodoPanel todos={plan.todos} goal={plan.goal} running={!!run} />}
         {composerEl}
         <div className="mt-1.5 text-center text-2xs text-tertiary">{t('chat.disclaimer')}</div>

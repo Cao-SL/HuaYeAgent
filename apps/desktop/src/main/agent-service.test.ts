@@ -1,6 +1,7 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, ConversationRecord } from '@huaye/shared';
 import { Store } from '@huaye/storage';
@@ -12,6 +13,9 @@ import { MediaService } from './media-service';
 import { ProviderService } from './provider-service';
 import { SkillsService } from './skills-service';
 import type { WebService } from './web-service';
+import { wire } from '../../../../packages/claude-cli/src/testing/wire';
+
+const FAKE = fileURLToPath(new URL('../../../../packages/claude-cli/src/testing/fake-cli.mjs', import.meta.url));
 
 let dir: string;
 let store: Store;
@@ -33,13 +37,15 @@ beforeEach(async () => {
     // 真实实现依赖 electron 的 net；这里用不到网页工具
     web: { searchAvailable: () => false } as unknown as WebService,
     skills: new SkillsService(dir),
-    cli: new ClaudeCliService(),
+    // 指向假 CLI：不依赖本机是否安装，也不会误用真的
+    cli: new ClaudeCliService(async () => ({ ok: true, version: '2.1.358', command: { path: process.execPath, prefixArgs: [FAKE] } })),
     dataDir: dir,
     broadcast: (e) => onEvent(e),
     conversationUpdated: (c) => updates.push(c),
     notify: () => undefined,
   });
 });
+afterEach(() => vi.unstubAllEnvs());
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
 
 /** 标题已定，免得运行结束后还有一次生成标题的请求在后台跑 */
@@ -85,5 +91,189 @@ describe('运行结束标未读', () => {
     await agent.send({ conversationId: c.id, text: '你好' });
     await idle();
     expect(updates.some((u) => u.unread)).toBe(false);
+  });
+});
+
+describe('Claude CLI 引擎', () => {
+  vi.setConfig({ testTimeout: 30_000 });
+  const say = (id: string, text: string) => [{ out: wire.start(id) }, { out: wire.block(id, { type: 'text', text }) }, { out: wire.end('end_turn') }, { out: wire.stop() }, { out: wire.done() }];
+
+  async function claude(steps: object[]) {
+    await writeFile(join(dir, 'scenario.json'), JSON.stringify(steps));
+    vi.stubEnv('FAKE_CLI_SCENARIO', join(dir, 'scenario.json'));
+    vi.stubEnv('FAKE_CLI_DUMP', join(dir, 'dump.jsonl'));
+    const p = store.upsertProvider({ name: 'gw', protocol: 'anthropic', baseURL: 'http://127.0.0.1:9', apiKey: 'sk-test' });
+    return store.createConversation({ title: 't', providerId: p.id, model: 'claude-test' });
+  }
+  const calls = async () =>
+    (await readFile(join(dir, 'dump.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { args: string[]; prompt: string; content: Array<{ type: string; source?: { data: string } }>; env: Record<string, string> });
+  const png = { name: 'a.png', mimeType: 'image/png', data: Buffer.from('img').toString('base64') };
+
+  it('带图片的消息交给 CLI，之后的轮次继续用 CLI 并续接会话', async () => {
+    const c = await claude(say('a', '是猫'));
+    await agent.send({ conversationId: c.id, text: '看图', attachments: [png], thinking: true, thinkingEffort: 'low' });
+    await idle();
+    await agent.send({ conversationId: c.id, text: '再看看', thinking: false });
+    await idle();
+    const [first, second] = await calls();
+    expect(first?.content[0]).toMatchObject({ type: 'image', source: { data: png.data } });
+    expect(first?.args.join(' ')).toContain('--effort low');
+    expect(second?.args.join(' ')).toContain('--resume sess-1');
+    expect(second?.env.MAX_THINKING_TOKENS).toBe('0');
+    const replies = store.listMessages(c.id).filter((m) => m.role === 'assistant');
+    expect(replies.map((m) => [m.meta?.engine, m.meta?.engineFallback])).toEqual([['cli', undefined], ['cli', undefined]]);
+  });
+
+  it('额外的文件夹：交给 CLI、写进提示词，修改自动放行并记入检查点', async () => {
+    const app = join(dir, 'app');
+    const lib = join(dir, 'lib');
+    await mkdir(app);
+    await mkdir(lib);
+    const file = join(lib, 'a.ts');
+    const input = { file_path: file, content: '' };
+    const c = await claude([
+      { out: wire.start('a') },
+      { out: wire.block('a', wire.use('t1', 'Write', input)) },
+      { out: wire.end('tool_use') },
+      { out: wire.stop() },
+      { gate: { tool_name: 'Write', tool_input: input, tool_use_id: 't1' } },
+      ...say('b', '好的'),
+    ]);
+    store.updateConversation(c.id, { projectId: store.addProject({ name: 'app', path: app }).id, mode: 'auto' });
+    store.setConversationExtraDirs(c.id, [lib]);
+    await agent.send({ conversationId: c.id, text: '开始' });
+    await idle();
+    const [call] = await calls();
+    expect(call?.args.join(' ')).toContain(`--add-dir ${lib}`);
+    expect(store.listAudit({ conversationId: c.id }).map((a) => a.verdict)).toEqual(['allow']);
+    expect(store.listCheckpoints(c.id)[0]?.files).toEqual([{ path: await realpath(lib).then((r) => join(r, 'a.ts')), blob: null }]);
+  });
+
+  it('立即插话：返回 interrupted，排队内容（含附件）在同一轮里处理，消息顺序正确', async () => {
+    const c = await claude([{ out: wire.start('a') }, { out: wire.text('写到一半') }, { sleep: 60_000 }, { turn: true }, ...say('b', '好的')]);
+    let steered: string | undefined;
+    onEvent = (e) => {
+      if (e.type !== 'text_delta' || steered) return;
+      steered = 'pending';
+      void agent.send({ conversationId: c.id, text: '换个方向', attachments: [png] }).then(() => (steered = agent.steer(c.id)));
+    };
+    await agent.send({ conversationId: c.id, text: '开始' });
+    await idle();
+    expect(steered).toBe('interrupted');
+    const sent = await calls();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.content.map((b) => b.type)).toEqual(['image', 'text']);
+    expect(store.listMessages(c.id).map((m) => [m.role, m.meta?.interrupted ?? false])).toEqual([
+      ['user', false],
+      ['assistant', true],
+      ['user', false],
+      ['assistant', false],
+    ]);
+    expect(store.listMessages(c.id).at(-1)?.meta?.runEnd).toMatchObject({ reason: 'done' });
+  });
+});
+
+/** 在项目里开一个用 mock 模型的会话；`/tool <名字> <参数>` 会让模型发起那次调用 */
+function projectChat(root: string, extra: Partial<ConversationRecord> = {}) {
+  const p = store.upsertProvider({ name: 'mock', protocol: 'mock', baseURL: 'mock://fast' });
+  const project = store.addProject({ name: 'app', path: root });
+  const open = (projectId: string) => store.createConversation({ title: 't', providerId: p.id, model: 'mock-fast', mode: 'auto', projectId, ...extra });
+  const callTool = async (id: string, name: string, input: object) => {
+    await agent.send({ conversationId: id, text: `/tool ${name} ${JSON.stringify(input)}` });
+    await idle();
+    const result = store
+      .listMessages(id)
+      .flatMap((m) => m.content)
+      .filter((b) => b.type === 'tool_result')
+      .at(-1);
+    return { isError: !!result?.isError, text: result?.content.map((c) => (c.type === 'text' ? c.text : '')).join('') ?? '' };
+  };
+  return { project, open, callTool };
+}
+
+describe('一个会话多个文件夹', () => {
+  vi.setConfig({ testTimeout: 30_000 });
+  let app: string;
+  let lib: string;
+  beforeEach(async () => {
+    app = join(dir, 'app');
+    lib = join(dir, 'lib');
+    await mkdir(app);
+    await mkdir(join(lib, 'src'), { recursive: true });
+    await writeFile(join(lib, 'src', 'a.ts'), 'export const needle = 1;\n');
+  });
+
+  it('额外文件夹里可以读、搜、改，不用批准；改动能在检查点里撤销', async () => {
+    const { project, open, callTool } = projectChat(app);
+    const c = open(project.id);
+    store.setConversationExtraDirs(c.id, [lib]);
+    const approvals: string[] = [];
+    onEvent = (e) => {
+      if (e.type === 'approval_request') approvals.push(e.request.action.summary);
+    };
+    const file = join(lib, 'src', 'a.ts');
+    expect((await callTool(c.id, 'glob', { pattern: '**/*.ts', path: lib })).text).toContain('src/a.ts');
+    expect((await callTool(c.id, 'grep', { pattern: 'needle', path: lib })).text).toContain('a.ts');
+    expect((await callTool(c.id, 'list_dir', { path: lib })).text).toContain('src/');
+    await callTool(c.id, 'read_file', { path: file });
+    expect(await callTool(c.id, 'write_file', { path: file, content: 'changed' })).toMatchObject({ isError: false });
+    expect(await readFile(file, 'utf8')).toBe('changed');
+    expect(approvals).toEqual([]);
+
+    const checkpoints = new CheckpointManager(dir, store);
+    expect((await checkpoints.summary(c.id)).files.map((f) => [f.relPath, f.status])).toEqual([[await realpath(file), 'modified']]);
+    await checkpoints.revert(store.listCheckpoints(c.id)[0]!.id);
+    expect(await readFile(file, 'utf8')).toBe('export const needle = 1;\n');
+  });
+
+  it('没加进来的文件夹仍然拦截；移除后下一轮起不再能写', async () => {
+    const { project, open, callTool } = projectChat(app, { mode: 'full' });
+    const c = open(project.id);
+    const target = { path: join(lib, 'new.txt'), content: 'x' };
+    expect((await callTool(c.id, 'write_file', target)).isError).toBe(true);
+    store.setConversationExtraDirs(c.id, [lib]);
+    expect((await callTool(c.id, 'write_file', target)).isError).toBe(false);
+    store.setConversationExtraDirs(c.id, []);
+    expect((await callTool(c.id, 'write_file', { ...target, path: join(lib, 'new2.txt') })).isError).toBe(true);
+  });
+
+  it('文件夹已经不在了：跳过它，会话照常运行', async () => {
+    const { project, open, callTool } = projectChat(app);
+    const c = open(project.id);
+    store.setConversationExtraDirs(c.id, [join(dir, 'gone')]);
+    expect((await callTool(c.id, 'write_file', { path: 'a.txt', content: 'x' })).isError).toBe(false);
+  });
+});
+
+describe('独立副本的权限规则', () => {
+  vi.setConfig({ testTimeout: 30_000 });
+  const command = 'git --no-such-option';
+
+  it('沿用父项目的规则；在副本里选「总是允许」记到父项目上，副本删掉后还在', async () => {
+    const root = join(dir, 'app');
+    const wt = join(root, '.huaye', 'worktrees', 'x');
+    await mkdir(wt, { recursive: true });
+    const { project, open, callTool } = projectChat(root);
+    const copy = store.addWorktreeProject(project.id, { name: 'x', path: wt, branch: 'huaye/x' });
+    let asked = 0;
+    onEvent = (e) => {
+      if (e.type !== 'approval_request') return;
+      asked++;
+      // 事件先发出、之后才登记等待，立刻回应会落空
+      setTimeout(() => agent.respondApproval({ requestId: e.request.id, choice: 'allow_always' }));
+    };
+
+    store.addRule({ effect: 'deny', pattern: 'Write(secret/**)', scope: 'project', scopeId: project.id });
+    const c = open(copy.id);
+    expect((await callTool(c.id, 'write_file', { path: 'secret/a.txt', content: '' })).isError).toBe(true);
+    expect(asked).toBe(0);
+
+    await callTool(c.id, 'shell', { command });
+    expect(asked).toBe(1);
+    expect(store.listRules().filter((r) => r.effect === 'allow')).toMatchObject([{ scope: 'project', scopeId: project.id }]);
+
+    store.removeProject(copy.id);
+    await callTool(open(project.id).id, 'shell', { command });
+    expect(asked).toBe(1);
   });
 });

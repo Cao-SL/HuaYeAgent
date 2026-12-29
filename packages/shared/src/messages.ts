@@ -50,7 +50,7 @@ export interface ToolResultBlock {
   content: Array<TextBlock | ImageBlock>;
   isError?: boolean;
   /** 只给 UI 展示、不发给模型的产物（生成的图片/视频、PPT 等） */
-  display?: Array<MediaOutputBlock | DeckBlock>;
+  display?: DisplayBlock[];
 }
 export interface MediaOutputBlock {
   type: 'media_output';
@@ -64,6 +64,32 @@ export interface DeckBlock {
   deckId: string;
   title: string;
 }
+/** 代码审查发现的一个问题 */
+export interface ReviewFinding {
+  id: string;
+  /** 相对项目根目录的路径 */
+  file: string;
+  line?: number;
+  severity: 'high' | 'medium' | 'low';
+  title: string;
+  detail: string;
+}
+/** 代码审查结果：界面上逐条列出，可以单独处理 */
+export interface ReviewBlock {
+  type: 'review';
+  summary?: string;
+  findings: ReviewFinding[];
+}
+/** AI 建议另开一个会话去做的事 */
+export interface TaskSuggestionBlock {
+  type: 'task_suggestion';
+  title: string;
+  /** 新会话的第一条消息 */
+  prompt: string;
+  reason?: string;
+}
+/** 只给界面展示的工具产物 */
+export type DisplayBlock = MediaOutputBlock | DeckBlock | ReviewBlock | TaskSuggestionBlock;
 
 export type ContentBlock =
   | TextBlock
@@ -140,6 +166,8 @@ export interface TurnContext {
   skills?: Array<[string, string]>;
   /** 用户用 /goal 设定的会话目标 */
   goal?: string;
+  /** 本会话还在后台运行、或结束了还没看过结果的命令。这里存的是成文的提醒而不是事实：状态不变时文本不变，才不会每轮重复提醒 */
+  background?: string;
 }
 
 /** 取出消息中的纯文本（用于标题、搜索、导出）。 */

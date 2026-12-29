@@ -184,6 +184,7 @@ export function GeneralPane(): ReactElement {
             onValueChange={(v) => void update({ maxSteps: Number(v) })}
           />
         </SettingsRow>
+        <BranchPrefixRow />
       </SettingsGroup>
 
       <SettingsGroup title={t('general.input')}>
@@ -192,6 +193,13 @@ export function GeneralPane(): ReactElement {
             aria-label={t('general.sendOnEnter')}
             checked={settings.sendOnEnter}
             onCheckedChange={(sendOnEnter) => void update({ sendOnEnter })}
+          />
+        </SettingsRow>
+        <SettingsRow label={t('suggest.setting')} description={t('suggest.setting.desc')}>
+          <Switch
+            aria-label={t('suggest.setting')}
+            checked={settings.inputSuggestions}
+            onCheckedChange={(inputSuggestions) => void update({ inputSuggestions })}
           />
         </SettingsRow>
         <SettingsRow label={t('general.notifications')} description={t('general.notifications.desc')}>
@@ -205,6 +213,49 @@ export function GeneralPane(): ReactElement {
 
       <WebSearchGroup />
     </SettingsPage>
+  );
+}
+
+/** 与主进程 settings.update 的校验一致 */
+const BRANCH_PREFIX = /^[A-Za-z0-9._/-]{0,40}$/;
+
+function BranchPrefixRow(): ReactElement {
+  const saved = useApp((s) => s.settings.worktreeBranchPrefix);
+  const update = useApp((s) => s.updateSettings);
+  const [draft, setDraft] = useState<string | null>(null);
+  const t = useT();
+  const value = draft ?? saved;
+  const invalid = !BRANCH_PREFIX.test(value.trim());
+
+  const commit = (): void => {
+    // 不合规时留着让用户改，不悄悄丢掉
+    if (draft === null || invalid) return;
+    setDraft(null);
+    const next = draft.trim();
+    if (next === saved) return;
+    void update({ worktreeBranchPrefix: next }).catch((e: unknown) => toast.error(t('common.saveFailed'), { description: errorMessage(e) }));
+  };
+
+  return (
+    <SettingsRow
+      label={t('worktree.prefix')}
+      description={invalid ? <span className="text-danger">{t('worktree.prefix.invalid')}</span> : t('worktree.prefix.desc')}
+    >
+      <Input
+        size="sm"
+        className="w-40"
+        aria-label={t('worktree.prefix')}
+        spellCheck={false}
+        autoComplete="off"
+        value={value}
+        invalid={invalid}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit();
+        }}
+      />
+    </SettingsRow>
   );
 }
 
