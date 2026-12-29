@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-12-30 · M6-26 Claude CLI 引擎包
+
+- 用户决定：只让 Claude 模型走 Claude CLI，其他模型仍走自研。新增 [ADR 0003](adr/0003-claude-models-via-cli.md)（已接受），取代 ADR 0002 中对 Claude 的约束；拆成 M6-26 / 27 / 28 三个任务。
+- 先用真实 CLI（2.1.358）实测 6 项文档没写清的行为，全部成立：所有工具调用都经过 hook、闸门失联时拦截、陌生仓库的 `.claude/settings.json` 不生效、命令读不到 API key。
+- 新增 `packages/claude-cli`：查找 CLI、启动参数与环境隔离、本机权限闸门、stream-json → AgentEvent、会话续接与重建、停止。没有接入界面，用户看不到变化。
+- 测试：单测 51 例；真实 CLI 冒烟 4 例在 DeepSeek 和 `group/claude-code` 上都通过；typecheck、lint、全仓测试通过。
+- 状态：REVIEW（分支 `feat/m6-26-claude-cli-engine`）。
+- 下一步：M6-27 接入桌面端。遗留：停止后的下一轮会重建会话；附件未支持；只在 Windows 上实测。
+
 ## 2026-12-06 · M6-25 长任务收敛
 
 - 用户反馈：长任务耗时长，担心 AI 偏离目标、想太多；另外任务常常是多轮讨论得出的，没有明确的一句话目标。

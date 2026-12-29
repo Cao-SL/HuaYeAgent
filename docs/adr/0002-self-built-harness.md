@@ -1,6 +1,6 @@
 # ADR 0002：自研 Agent Harness，对齐 Claude Code / Codex 工具协议
 
-- 状态：已接受（2026-12-01 由人确认）
+- 状态：已接受（2026-12-01 由人确认）；第 1 节对 Claude 模型的约束被 [ADR 0003](0003-claude-models-via-cli.md) 取代，其余有效
 - 日期：2026-12-01
 
 ## 背景

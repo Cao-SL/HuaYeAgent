@@ -1,8 +1,8 @@
 # ADR 0003：Claude 模型改走 Claude CLI，其他模型仍用自研 harness
 
-- 状态：提议（方向由人于 2026-12-30 提出，具体方案待确认）
+- 状态：已接受（2026-12-30 由人确认）
 - 日期：2026-12-30
-- 关系：接受后，取代 [ADR 0002](0002-self-built-harness.md) 第 1 节中「不嵌入其他 Agent 运行时」对 Claude 模型的约束；0002 其余部分继续有效
+- 关系：取代 [ADR 0002](0002-self-built-harness.md) 第 1 节中「不嵌入其他 Agent 运行时」对 Claude 模型的约束；0002 其余部分继续有效
 
 ## 背景
 
@@ -55,7 +55,7 @@ ADR 0002 决定 harness 全部自研，并否决了「Claude 用官方引擎、�
 
 失败时一律拦截：
 
-- hook 设 `onFailure: "block"`（默认是放行，必须显式设置）；
+- hook 设 `onFailure: "block"`（默认是放行，必须显式设置）；闸门每次都要明确应答，空响应会让只读工具直接执行；
 - 认不出的工具按「执行」类处理，需要审批，只读模式下直接拒绝；
 - `--permission-mode default` 加 `--permission-prompts none`：hook 之外仍需确认的操作由 CLI 自己拒绝；
 - 禁止使用 `bypassPermissions`；禁止使用 `--bare`（该模式下 hook 不运行）。
@@ -85,7 +85,7 @@ CLI 的 session 只当缓存。每轮结束记录 `{ sessionId, lastMessageId, p
 | --- | --- |
 | A. 维持 ADR 0002，全部自研 | 产品负责人已决定 Claude 改走 CLI |
 | B. 所有模型都走 CLI | 官方不支持非 Claude 模型，升级后可能失效 |
-| C. 用 Agent SDK 驱动 CLI | 审批、hook、中断都能在进程内回调，实现更简单；但要新增依赖，默认带各平台的原生二进制，或承担 SDK 与用户所装 CLI 版本不匹配的风险。如果第 3 节的 hook 方案验证不通过，改用此方案 |
+| C. 用 Agent SDK 驱动 CLI | 审批、hook、中断都能在进程内回调，实现更简单；但要新增依赖，默认带各平台的原生二进制，或承担 SDK 与用户所装 CLI 版本不匹配的风险。第 3 节的 hook 方案已在 M6-26 验证通过，不需要改用 |
 | D. 用 `--permission-prompt-tool` 做审批 | 只收到 CLI 认为需要询问的调用，黑名单、审计、检查点会漏 |
 | E. 关掉 CLI 内置工具，全部换成 HuaYe 的 MCP 工具 | 沙箱最完整，但失去了用官方工具的意义，效果接近自研 |
 
@@ -99,7 +99,7 @@ CLI 的 session 只当缓存。每轮结束记录 `{ sessionId, lastMessageId, p
 **代价**
 
 - 两套引擎长期并存，新功能要考虑两边。这是 ADR 0002 当初否决混合方案的理由，现在明确接受。
-- 命令由 CLI 直接执行，`host-restricted` 执行器的路径限制和环境变量清洗不再生效，只剩执行前的权限检查。**API key 会进入 CLI 的环境，它启动的命令可能读得到**，必须在 M6-26 验证 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` 能否去除。
+- 命令由 CLI 直接执行，`host-restricted` 执行器的路径限制和环境变量清洗不再生效，只剩执行前的权限检查。**API key 会进入 CLI 的环境，默认情况下它启动的命令读得到**；设 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` 后读不到（M6-26 在 Windows 上实测，Bash 与 PowerShell 均有效）。
 - 依赖用户安装和升级 CLI，行为会随版本变化。
 - 会话重建时历史以文本带入，工具调用细节有损，缓存也会重新开始。
 - 分流只看模型名，第三方网关用 `claude` 名字转发其他模型时无法识别。
