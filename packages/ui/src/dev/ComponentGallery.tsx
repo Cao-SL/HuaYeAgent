@@ -38,7 +38,7 @@ import {
   ContextMenuTrigger,
 } from '../components/context-menu';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '../components/dialog';
-import { DiffView } from '../components/diff-view';
+import { DiffView, type DiffComment } from '../components/diff-view';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -255,6 +255,22 @@ function SegmentedDemo() {
         />
       </Row>
     </>
+  );
+}
+
+function DiffCommentsDemo({ code, mode }: { code: string; mode?: 'unified' | 'split' }) {
+  const [comments, setComments] = useState<DiffComment[]>([{ id: 'demo', side: 'modified', line: 2, text: '这里要处理 name 为空的情况。' }]);
+  return (
+    <DiffView
+      original={DIFF_ORIGINAL}
+      modified={code}
+      language="ts"
+      mode={mode}
+      comments={comments}
+      onAddComment={({ side, line, text }) => setComments((cur) => [...cur, { id: crypto.randomUUID(), side, line, text }])}
+      onEditComment={(id, text) => setComments((cur) => cur.map((c) => (c.id === id ? { ...c, text } : c)))}
+      onDeleteComment={(id) => setComments((cur) => cur.filter((c) => c.id !== id))}
+    />
   );
 }
 
@@ -917,6 +933,8 @@ export function ComponentGallery() {
                 <TabsList variant="underline">
                   <TabsTrigger value="unified">统一视图</TabsTrigger>
                   <TabsTrigger value="split">并排视图</TabsTrigger>
+                  <TabsTrigger value="comments">行内评论</TabsTrigger>
+                  <TabsTrigger value="comments-split">行内评论（并排）</TabsTrigger>
                 </TabsList>
                 <TabsContent value="unified" className="pt-3">
                   <div className="h-56 overflow-hidden rounded-md border border-border">
@@ -926,6 +944,16 @@ export function ComponentGallery() {
                 <TabsContent value="split" className="pt-3">
                   <div className="h-56 overflow-hidden rounded-md border border-border">
                     <DiffView original={DIFF_ORIGINAL} modified={code} language="ts" mode="split" />
+                  </div>
+                </TabsContent>
+                <TabsContent value="comments" className="pt-3">
+                  <div className="h-72 overflow-hidden rounded-md border border-border">
+                    <DiffCommentsDemo code={code} />
+                  </div>
+                </TabsContent>
+                <TabsContent value="comments-split" className="pt-3">
+                  <div className="h-72 overflow-hidden rounded-md border border-border">
+                    <DiffCommentsDemo code={code} mode="split" />
                   </div>
                 </TabsContent>
               </Tabs>

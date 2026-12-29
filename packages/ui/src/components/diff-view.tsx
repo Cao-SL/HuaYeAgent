@@ -2,8 +2,12 @@ import { MergeView, unifiedMergeView } from '@codemirror/merge';
 import CodeMirror, { EditorState, EditorView, getDefaultExtensions } from '@uiw/react-codemirror';
 import { memo, useEffect, useMemo, useRef } from 'react';
 import { cn } from '../lib/cn';
+import { useUiStrings, type UiStrings } from '../lib/ui-strings';
 import { useResolvedTheme } from '../lib/use-theme';
 import { tokenTheme, useLanguageExtension } from './codemirror-shared';
+import { diffComments, syncDiffComments, type DiffComment, type DiffCommentHandlers } from './diff-comments';
+
+export type { DiffComment } from './diff-comments';
 
 export interface DiffViewProps {
   original: string;
@@ -16,9 +20,18 @@ export interface DiffViewProps {
   collapseUnchanged?: boolean;
   height?: string;
   className?: string;
+  /** 行内评论。内容由调用方保存，变化时只更新评论，不重建编辑器 */
+  comments?: DiffComment[];
+  /** 传了才显示行首的「+」和评论框 */
+  onAddComment?(c: { side: 'original' | 'modified'; line: number; lineText: string; text: string }): void;
+  onEditComment?(id: string, text: string): void;
+  onDeleteComment?(id: string): void;
 }
 
 const COLLAPSE = { margin: 3, minSize: 6 };
+const NO_COMMENTS: DiffComment[] = [];
+// 放在组件外：每次渲染都传新对象的话，react-codemirror 会跟着重新配置一遍编辑器
+const BASIC_SETUP = { foldGutter: false, highlightActiveLine: false, highlightActiveLineGutter: false };
 
 /** 只读代码对比视图（@codemirror/merge）。 */
 export const DiffView = memo(function DiffView({
@@ -29,9 +42,19 @@ export const DiffView = memo(function DiffView({
   collapseUnchanged = true,
   height = '100%',
   className,
+  comments,
+  onAddComment,
+  onEditComment,
+  onDeleteComment,
 }: DiffViewProps) {
   const theme = useResolvedTheme();
   const lang = useLanguageExtension(language);
+  const strings = useUiStrings();
+  const handlers = useRef<DiffCommentHandlers>({});
+  handlers.current = { onAdd: onAddComment, onEdit: onEditComment, onDelete: onDeleteComment };
+  const canAdd = !!onAddComment;
+  const enabled = canAdd || !!comments;
+  const commenting = useMemo(() => (enabled ? { canAdd, strings, handlers } : null), [enabled, canAdd, strings]);
 
   if (mode === 'split') {
     return (
@@ -43,6 +66,8 @@ export const DiffView = memo(function DiffView({
         collapseUnchanged={collapseUnchanged}
         height={height}
         className={className}
+        commenting={commenting}
+        comments={comments ?? NO_COMMENTS}
       />
     );
   }
@@ -55,6 +80,8 @@ export const DiffView = memo(function DiffView({
       collapseUnchanged={collapseUnchanged}
       height={height}
       className={className}
+      commenting={commenting}
+      comments={comments ?? NO_COMMENTS}
     />
   );
 });
@@ -67,9 +94,14 @@ interface InnerProps {
   collapseUnchanged: boolean;
   height: string;
   className?: string;
+  /** null：不带评论功能 */
+  commenting: { canAdd: boolean; strings: UiStrings; handlers: { readonly current: DiffCommentHandlers } } | null;
+  comments: DiffComment[];
 }
 
-function UnifiedDiff({ original, modified, lang, theme, collapseUnchanged, height, className }: InnerProps) {
+function UnifiedDiff({ original, modified, lang, theme, collapseUnchanged, height, className, commenting, comments }: InnerProps) {
+  const viewRef = useRef<EditorView | null>(null);
+  const commentExtension = useMemo(() => (commenting ? diffComments({ layout: 'unified', ...commenting }) : null), [commenting]);
   const extensions = useMemo(
     () => [
       tokenTheme,
@@ -84,9 +116,16 @@ function UnifiedDiff({ original, modified, lang, theme, collapseUnchanged, heigh
         ...(collapseUnchanged ? { collapseUnchanged: COLLAPSE } : {}),
       }),
       ...(lang ? [lang] : []),
+      ...(commentExtension ? [commentExtension] : []),
     ],
-    [original, lang, collapseUnchanged],
+    [original, lang, collapseUnchanged, commentExtension],
   );
+
+  // 换了内容或扩展后折叠区域会重新生成，所以不只在评论变化时同步，否则带评论的行又被折起来
+  useEffect(() => {
+    if (commentExtension && viewRef.current) syncDiffComments([viewRef.current], comments);
+  }, [comments, commentExtension, extensions, modified]);
+
   return (
     <CodeMirror
       value={modified}
@@ -94,15 +133,20 @@ function UnifiedDiff({ original, modified, lang, theme, collapseUnchanged, heigh
       editable={false}
       readOnly
       height={height}
-      basicSetup={{ foldGutter: false, highlightActiveLine: false, highlightActiveLineGutter: false }}
+      basicSetup={BASIC_SETUP}
       extensions={extensions}
+      onCreateEditor={(view) => {
+        viewRef.current = view;
+        if (commentExtension) syncDiffComments([view], comments);
+      }}
       className={cn('huaye-cm min-h-0 overflow-hidden', className)}
     />
   );
 }
 
-function SplitDiff({ original, modified, lang, theme, collapseUnchanged, height, className }: InnerProps) {
+function SplitDiff({ original, modified, lang, theme, collapseUnchanged, height, className, commenting, comments }: InnerProps) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<MergeView | null>(null);
 
   // MergeView 没有 React 封装，直接在宿主节点上创建；任一输入变化时整体重建（diff 视图只读，重建成本可接受）
   useEffect(() => {
@@ -113,21 +157,31 @@ function SplitDiff({ original, modified, lang, theme, collapseUnchanged, height,
         theme,
         editable: false,
         readOnly: true,
-        basicSetup: { foldGutter: false, highlightActiveLine: false, highlightActiveLineGutter: false },
+        basicSetup: BASIC_SETUP,
       }),
       tokenTheme,
       ...(lang ? [lang] : []),
     ];
     const view = new MergeView({
-      a: { doc: original, extensions },
-      b: { doc: modified, extensions },
+      a: { doc: original, extensions: commenting ? [extensions, diffComments({ layout: 'original', ...commenting })] : extensions },
+      b: { doc: modified, extensions: commenting ? [extensions, diffComments({ layout: 'modified', ...commenting })] : extensions },
       parent,
       highlightChanges: true,
       gutter: true,
       ...(collapseUnchanged ? { collapseUnchanged: COLLAPSE } : {}),
     });
-    return () => view.destroy();
-  }, [original, modified, lang, theme, collapseUnchanged]);
+    viewRef.current = view;
+    return () => {
+      viewRef.current = null;
+      view.destroy();
+    };
+  }, [original, modified, lang, theme, collapseUnchanged, commenting]);
+
+  // 依赖里带上会触发重建的那些值：重建出来的编辑器里还没有评论
+  useEffect(() => {
+    const view = viewRef.current;
+    if (view && commenting) syncDiffComments([view.a, view.b], comments);
+  }, [comments, original, modified, lang, theme, collapseUnchanged, commenting]);
 
   return (
     <div

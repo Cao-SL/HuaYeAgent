@@ -95,7 +95,7 @@ export {
 
 // 展示组件
 export { CodeEditor, type CodeEditorProps } from './components/code-editor';
-export { DiffView, type DiffViewProps } from './components/diff-view';
+export { DiffView, type DiffComment, type DiffViewProps } from './components/diff-view';
 export { findLanguage } from './components/codemirror-shared';
 export { ImageLightbox, ZoomableImage, type ImageLightboxProps, type ZoomableImageProps } from './components/image-lightbox';
 

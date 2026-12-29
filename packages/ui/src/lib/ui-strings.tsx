@@ -32,6 +32,16 @@ export interface UiStrings {
   commandEmpty: string;
   commandSelect: string;
   commandRun: string;
+  diffAddComment: string;
+  diffCommentPlaceholder: string;
+  diffCommentSave: string;
+  diffCommentCancel: string;
+  diffCommentEdit: string;
+  diffCommentDelete: string;
+  /** 评论块的名称：评论的是新内容的第几行 */
+  diffCommentOnLine: (line: number) => string;
+  /** 同上，旧文件里的行（被删除或修改前） */
+  diffCommentOnOriginal: (line: number) => string;
 }
 
 export const DEFAULT_UI_STRINGS: UiStrings = {
@@ -61,6 +71,14 @@ export const DEFAULT_UI_STRINGS: UiStrings = {
   commandEmpty: '没有找到匹配的结果',
   commandSelect: '选择',
   commandRun: '执行',
+  diffAddComment: '添加评论',
+  diffCommentPlaceholder: '写评论，Enter 添加，Shift+Enter 换行',
+  diffCommentSave: '保存',
+  diffCommentCancel: '取消',
+  diffCommentEdit: '编辑',
+  diffCommentDelete: '删除',
+  diffCommentOnLine: (line) => `第 ${line} 行的评论`,
+  diffCommentOnOriginal: (line) => `原第 ${line} 行的评论`,
 };
 
 const UiStringsContext = createContext<UiStrings>(DEFAULT_UI_STRINGS);
