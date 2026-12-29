@@ -2,6 +2,8 @@ import { app, BrowserWindow, nativeTheme, screen, shell } from 'electron';
 import { join } from 'node:path';
 import { release } from 'node:os';
 import type { Store } from '@huaye/storage';
+import { conversationHash } from '../shared/window-hash';
+import { childBounds } from './window-bounds';
 
 interface Bounds {
   x?: number;
@@ -26,9 +28,16 @@ function visibleOnSomeDisplay(b: Bounds): boolean {
   });
 }
 
-export function createMainWindow(store: Store): BrowserWindow {
-  const saved = store.getKv<Bounds>('window.bounds', { width: 1320, height: 860 });
-  const bounds: Bounds = visibleOnSomeDisplay(saved) ? saved : { width: saved.width, height: saved.height };
+interface WindowOptions {
+  bounds: Omit<Bounds, 'maximized'>;
+  minWidth: number;
+  minHeight: number;
+  /** 地址里的 hash，副窗口靠它知道要显示哪个会话 */
+  hash?: string;
+}
+
+/** 主窗口和副窗口共用：外观、安全设置必须完全一致 */
+function createWindow({ bounds, minWidth, minHeight, hash }: WindowOptions): BrowserWindow {
   const isWin = process.platform === 'win32';
   const isMac = process.platform === 'darwin';
   const dark = nativeTheme.shouldUseDarkColors;
@@ -38,8 +47,8 @@ export function createMainWindow(store: Store): BrowserWindow {
 
   const win = new BrowserWindow({
     ...bounds,
-    minWidth: 960,
-    minHeight: 600,
+    minWidth,
+    minHeight,
     show: false,
     title: 'HuaYe Agent',
     // Mica / vibrancy 需要透明窗口底色，侧栏才能透出系统材质
@@ -59,18 +68,7 @@ export function createMainWindow(store: Store): BrowserWindow {
     },
   });
 
-  if (saved.maximized) win.maximize();
   win.once('ready-to-show', () => win.show());
-
-  const persist = () => {
-    if (win.isDestroyed()) return;
-    const maximized = win.isMaximized();
-    const b = maximized ? store.getKv<Bounds>('window.bounds', bounds) : win.getBounds();
-    store.setKv('window.bounds', { ...b, maximized });
-  };
-  win.on('resize', persist);
-  win.on('move', persist);
-  win.on('close', persist);
 
   // 外部链接一律交给系统浏览器
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -86,10 +84,38 @@ export function createMainWindow(store: Store): BrowserWindow {
   });
 
   const devUrl = process.env.ELECTRON_RENDERER_URL;
-  if (!app.isPackaged && devUrl) void win.loadURL(devUrl);
-  else void win.loadFile(join(__dirname, '../renderer/index.html'));
+  if (!app.isPackaged && devUrl) void win.loadURL(devUrl + (hash ?? ''));
+  // loadFile 自己会补上 #
+  else void win.loadFile(join(__dirname, '../renderer/index.html'), hash ? { hash: hash.slice(1) } : undefined);
 
   return win;
+}
+
+export function createMainWindow(store: Store): BrowserWindow {
+  const saved = store.getKv<Bounds>('window.bounds', { width: 1320, height: 860 });
+  const { maximized: startMaximized, ...rest } = saved;
+  const bounds = visibleOnSomeDisplay(saved) ? rest : { width: saved.width, height: saved.height };
+  const win = createWindow({ bounds, minWidth: 960, minHeight: 600 });
+  if (startMaximized) win.maximize();
+
+  const persist = () => {
+    if (win.isDestroyed()) return;
+    const maximized = win.isMaximized();
+    const b = maximized ? store.getKv<Bounds>('window.bounds', bounds) : win.getBounds();
+    store.setKv('window.bounds', { ...b, maximized });
+  };
+  win.on('resize', persist);
+  win.on('move', persist);
+  win.on('close', persist);
+  return win;
+}
+
+/** 单独显示一个会话的副窗口。尺寸和位置不记住：它相对来源窗口摆放，每次都一样才好找 */
+export function createConversationWindow(conversationId: string, from: BrowserWindow | null): BrowserWindow {
+  const { workArea } = from ? screen.getDisplayMatching(from.getBounds()) : screen.getPrimaryDisplay();
+  const bounds = childBounds(from?.getBounds() ?? workArea, workArea, { width: 900, height: 700 });
+  // 侧栏默认折叠，可以比主窗口窄；640 能放下展开的侧栏和对话区
+  return createWindow({ bounds, minWidth: 640, minHeight: 480, hash: conversationHash(conversationId) });
 }
 
 export function setTitleBarTheme(win: BrowserWindow, theme: 'light' | 'dark'): void {

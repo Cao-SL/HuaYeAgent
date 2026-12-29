@@ -2,7 +2,6 @@ import {
   COMPACT_MAX_TOKENS_MAX,
   COMPACT_MAX_TOKENS_MIN,
   resolveCompactionConfig,
-  resolveCompactionTrigger,
   type CanonicalMessage,
   type CompactionConfig,
   type ConversationRecord,
@@ -13,7 +12,6 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-  Progress,
   ProgressRing,
   Select,
   cn,
@@ -22,20 +20,14 @@ import {
 import { useEffect, useState, type ReactElement } from 'react';
 import { useT } from '../../i18n';
 import { api } from '../../lib/api';
-import { contextTone, estimatedContextTokens, type ContextTone } from '../../lib/context-usage';
-import { useSession } from '../../stores/session';
 import { formatTokens } from '../../lib/format';
 import { cacheHitRate, formatRate, totalTokens } from '../../lib/usage';
 import { CONTEXT_RANGE, limitInvalidMessage, limitsUnverified, saveModelLimits } from '../../lib/model-limits';
 import { TokenInput } from '../../components/TokenInput';
-import { useApp } from '../../stores/app';
-import { useModelRecord, type ModelChoice } from './pickers';
-
-const TONE_CLASS: Record<ContextTone, string> = {
-  normal: 'text-tertiary',
-  warning: 'text-warning',
-  danger: 'text-danger',
-};
+import { useApp, useIsFocusedSide } from '../../stores/app';
+import { MenuTooltip } from './composer/MenuTooltip';
+import { ContextUsageSummary, TONE_CLASS, useCompactedBefore, useContextUsage } from './context-usage-view';
+import { triggerClass, useModelRecord, type ModelChoice } from './pickers';
 
 /** 0.50 … 0.95，与 COMPACT_RATIO_MIN/MAX 对齐 */
 export const RATIO_STEPS = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95] as const;
@@ -60,37 +52,24 @@ export function ContextMeter({
   const settings = useApp((s) => s.settings);
   const modelRec = useModelRecord(model);
   const [open, setOpen] = useState(false);
-  const [compactedBefore, setCompactedBefore] = useState(false);
+  const focused = useIsFocusedSide();
   const t = useT();
 
   useEffect(() => {
+    if (!focused) return;
     const onOpen = () => setOpen(true);
     window.addEventListener(OPEN_CONTEXT_METER_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_CONTEXT_METER_EVENT, onOpen);
-  }, []);
+  }, [focused]);
 
-  // 压缩状态只在主进程的 kv 里，打开浮层时现查一次即可，不必常驻订阅
-  useEffect(() => {
-    if (!open) return;
-    let alive = true;
-    void api.settings
-      .getKv<unknown>(`compaction:${conversation.id}`)
-      .then((v) => alive && setCompactedBefore(v != null));
-    return () => {
-      alive = false;
-    };
-  }, [open, conversation.id]);
+  const compactedBefore = useCompactedBefore(conversation.id, open);
+  const usage = useContextUsage(conversation, messages, liveUsage, model);
+  if (!usage) return null;
 
-  const estimate = useSession((s) => s.estimates[conversation.id]);
-  const used = estimatedContextTokens(messages, liveUsage, estimate);
-  const ctxWindow = modelRec?.contextWindow ?? 0;
-  if (used === null || ctxWindow <= 0) return null;
-
+  const { tone, percent: pct } = usage;
   const global: CompactionConfig = { ratio: settings.compactRatio, maxTokens: settings.compactMaxTokens };
-  const trigger = resolveCompactionTrigger(ctxWindow, global, conversation.compaction);
-  const tone = contextTone(used, trigger);
-  const pct = Math.min(100, (used / ctxWindow) * 100);
   const globalResolved = resolveCompactionConfig(global);
+  const label = t('context.meterLabel', { percent: `${Math.round(pct)}%` });
 
   const saveOverride = async (next: CompactionConfig) => {
     const clean: CompactionConfig = {};
@@ -114,34 +93,18 @@ export function ContextMeter({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        aria-label={t('context.meterLabel', { percent: `${Math.round(pct)}%` })}
-        className={cn(
-          'no-drag flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs tabular-nums outline-none transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:bg-subtle',
-          TONE_CLASS[tone],
-        )}
-      >
-        <ProgressRing value={pct} />
-        {/* 输入框很窄时只留圆环（需要外层 @container，见 Composer） */}
-        <span className="@max-[30rem]:hidden">{Math.round(pct)}%</span>
-      </PopoverTrigger>
+      <MenuTooltip menuOpen={open} content={label}>
+        <PopoverTrigger aria-label={label} className={cn(triggerClass, 'shrink-0 tabular-nums')}>
+          <span className={cn('flex items-center gap-1', TONE_CLASS[tone])}>
+            <ProgressRing value={pct} />
+            {/* 输入框很窄时只留圆环（需要外层 @container，见 Composer） */}
+            <span className="@max-[30rem]:hidden">{Math.round(pct)}%</span>
+          </span>
+        </PopoverTrigger>
+      </MenuTooltip>
       <PopoverContent align="end" className="w-72 p-3">
         <div className="flex flex-col gap-3 text-sm">
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="font-medium text-primary">{t('context.title')}</span>
-              <span className="tabular-nums text-secondary">
-                {formatTokens(used)} / {formatTokens(ctxWindow)}
-              </span>
-            </div>
-            <Progress value={pct} label={t('context.title')} />
-            <p className={cn('text-xs', tone === 'normal' ? 'text-tertiary' : TONE_CLASS[tone])}>
-              {tone === 'danger'
-                ? t('context.willCompact')
-                : t('context.compactAt', { tokens: formatTokens(trigger) })}
-            </p>
-            {compactedBefore ? <p className="text-xs text-tertiary">{t('context.compactedBefore')}</p> : null}
-          </div>
+          <ContextUsageSummary usage={usage} compactedBefore={compactedBefore} heading={t('context.title')} />
 
           <SessionUsage
             conversationId={conversation.id}

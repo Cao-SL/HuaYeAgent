@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { isTerminalPassthrough } from '../command/use-shortcuts';
 import { Eraser, RotateCcw } from 'lucide-react';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -81,6 +82,8 @@ function getSession(projectId: string): Session {
   term.onResize(({ cols, rows }) => s.id && void api.terminal.resize(s.id, cols, rows));
   // Ctrl/⌘+C 有选区时复制，否则交给 shell 作为中断信号
   term.attachCustomKeyEventHandler((e) => {
+    // 面板和会话的快捷键在终端里也要能用：返回 false 让 xterm 不处理，事件继续冒泡给全局快捷键
+    if (isTerminalPassthrough(e)) return false;
     if (e.type === 'keydown' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && term.hasSelection()) {
       void navigator.clipboard.writeText(term.getSelection());
       return false;
