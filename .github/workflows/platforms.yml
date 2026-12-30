@@ -1,0 +1,48 @@
+name: Extra platforms
+
+# 主 CI（ci.yml）只跑 Windows x64 和 macOS。这里补上另外两个会发给用户的平台：
+# - Linux：PRD 写的是「兼顾」，electron-builder 里有 linux 目标；机器上有 Docker，沙箱的真实 Docker 测试只有这里会跑
+# - Windows arm64：每次发布都带 arm64 安装包，但开发机和主 CI 都是 x64，从没在真机上跑过
+# 单独一个工作流、不设为必过检查：这两个平台出问题不该挡住日常合并，但要有人能看到
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # 真实 Docker 测试要用到这个镜像。提前拉好，测试本身不联网、也不把拉镜像的时间算进用例超时
+      - if: runner.os == 'Linux'
+        run: docker pull alpine:3
+      - run: pnpm verify
+      # Ubuntu 24.04 默认不许非特权进程建用户命名空间，Electron 的沙箱起不来；没有显示器，要用 xvfb
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum pnpm test:e2e
+      - if: runner.os != 'Linux'
+        run: pnpm test:e2e
+      - name: Package (dir)
+        shell: bash
+        run: pnpm -F @huaye/desktop exec electron-builder --config electron-builder.yml --dir --publish never
+      - if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum pnpm test:packaged
+      - if: runner.os != 'Linux'
+        run: pnpm test:packaged
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results-${{ matrix.os }}
+          path: test-results/
