@@ -42,7 +42,8 @@ jobs:
         run: xvfb-run --auto-servernum pnpm test:packaged
       - if: runner.os != 'Linux'
         run: pnpm test:packaged
-      # 发给 Linux 用户的是 AppImage，上面只测了目录包。机器上没有 FUSE，让它解开再运行
+      # 发给 Linux 用户的是 AppImage，上面只测了目录包。两种运行方式都试：
+      # 用户双击时是经 FUSE 挂载运行（Ubuntu 24.04 要另装 libfuse2）；没有 FUSE 的环境里它会解开再运行
       - name: AppImage
         if: runner.os == 'Linux'
         run: |
@@ -50,6 +51,8 @@ jobs:
           app=$(ls "$PWD"/apps/desktop/release/*/*.AppImage | head -1)
           chmod +x "$app"
           APPIMAGE_EXTRACT_AND_RUN=1 HUAYE_PACKAGED_APP="$app" xvfb-run --auto-servernum pnpm test:packaged
+          sudo apt-get update -qq && sudo apt-get install -y -qq libfuse2t64
+          HUAYE_PACKAGED_APP="$app" xvfb-run --auto-servernum pnpm test:packaged
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
@@ -63,6 +66,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        # CLI 的两种装法更新时走的路不一样：npm 装的由 npm 换包，官方安装包自己下载新版本
+        install: [npm, native]
     runs-on: ${{ matrix.os }}
     # gh 只读：PR、检查结果和失败日志
     permissions:
@@ -83,17 +88,34 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # 装上比最新版低一个的版本，更新才有事可做
-      - name: Install the previous Claude CLI release
+      - name: Find the previous Claude CLI release
         shell: bash
         run: |
           prev=$(npm view @anthropic-ai/claude-code --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);const n=v=>v.split('.').map(Number);const lt=(a,b)=>{const[x,y]=[n(a),n(b)];for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]<y[i];return false};const older=j.versions.filter(v=>/^\d+\.\d+\.\d+$/.test(v)&&lt(v,j['dist-tags'].latest)).sort((a,b)=>lt(a,b)?-1:1);console.log(older[older.length-1])})")
-          npm install -g "@anthropic-ai/claude-code@$prev"
           echo "HUAYE_LIVE_CLI_FROM=$prev" >> "$GITHUB_ENV"
-          claude --version
+      - name: Install it with npm
+        if: matrix.install == 'npm'
+        shell: bash
+        run: npm install -g "@anthropic-ai/claude-code@$HUAYE_LIVE_CLI_FROM"
+      # 官方文档给的指定版本的装法；装在用户目录的 .local/bin 下，不一定在 PATH 里
+      - name: Install it with the official installer (Linux)
+        if: matrix.install == 'native' && runner.os == 'Linux'
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s "$HUAYE_LIVE_CLI_FROM"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install it with the official installer (Windows)
+        if: matrix.install == 'native' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & ([scriptblock]::Create((irm https://claude.ai/install.ps1))) $env:HUAYE_LIVE_CLI_FROM
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:USERPROFILE\.local\bin"
+      - run: claude --version
       - name: Real gh and real claude update
         env:
           GH_TOKEN: ${{ github.token }}
-          HUAYE_LIVE_GH: '1'
+          # gh 的部分和 CLI 怎么装无关，每个系统跑一次就够
+          HUAYE_LIVE_GH: ${{ matrix.install == 'npm' && '1' || '0' }}
           HUAYE_LIVE_PR: ${{ github.event.pull_request.number }}
           HUAYE_LIVE_CLI_UPDATE: '1'
+          HUAYE_LIVE_CLI_METHOD: ${{ matrix.install }}
         run: pnpm exec vitest run --config vitest.live.config.ts apps/desktop/src/main

@@ -5,6 +5,8 @@ import { ClaudeCliService } from './claude-cli-service';
 // 所以只在 CI 的一次性机器上跑（.github/workflows/platforms.yml 先装一个旧版本），不要在自己的电脑上开。
 const LIVE = process.env.HUAYE_LIVE_CLI_UPDATE === '1';
 const FROM = process.env.HUAYE_LIVE_CLI_FROM;
+/** 这台机器上的 CLI 是怎么装的（npm / native）；检测结果要对得上，更新走的路不一样 */
+const METHOD = process.env.HUAYE_LIVE_CLI_METHOD;
 
 const parts = (v: string | undefined): number[] => (v ?? '0').split('.').map(Number);
 const newer = (a: string | undefined, b: string | undefined): boolean => {
@@ -22,6 +24,7 @@ describe.skipIf(!LIVE)('live: 真实的 claude update', () => {
     expect(before.version, before.detail).toBeTruthy();
     if (FROM) expect(before.version).toBe(FROM);
     expect(before.path).toBeTruthy();
+    if (METHOD) expect(before.installMethod).toBe(METHOD);
 
     const checked = await svc.checkLatest(true);
     console.log('latest', JSON.stringify(checked.latest));
