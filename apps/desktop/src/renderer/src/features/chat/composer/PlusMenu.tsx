@@ -88,7 +88,7 @@ function McpItems({ data }: { data: McpData }): ReactElement {
             >
               <span className="flex items-baseline gap-3">
                 <span className="min-w-0 flex-1 truncate">{s.name}</span>
-                <span className="shrink-0 text-xs text-tertiary group-data-[highlighted]/item:text-on-accent/80">
+                <span className="shrink-0 text-xs text-tertiary group-data-[highlighted]/item:text-on-accent/90">
                   {t(state.label)}
                 </span>
               </span>
@@ -193,7 +193,7 @@ export function PlusMenu({
                   >
                     <span className="flex items-baseline gap-2">
                       <span className="max-w-[60%] shrink-0 truncate">{s.name}</span>
-                      <span className="min-w-0 truncate text-xs text-tertiary group-data-[highlighted]/item:text-on-accent/80">
+                      <span className="min-w-0 truncate text-xs text-tertiary group-data-[highlighted]/item:text-on-accent/90">
                         {s.description}
                       </span>
                     </span>

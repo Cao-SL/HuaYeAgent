@@ -152,12 +152,12 @@ export const CommandItem = forwardRef<HTMLDivElement, CommandItemProps>(function
       {icon}
       <span className="min-w-0 truncate">{children}</span>
       {description ? (
-        <span className="min-w-0 truncate text-xs text-tertiary group-data-[selected=true]/item:text-on-accent/75">
+        <span className="min-w-0 truncate text-xs text-tertiary group-data-[selected=true]/item:text-on-accent/90">
           {description}
         </span>
       ) : null}
       {shortcut ? (
-        <span className="ml-auto shrink-0 pl-3 text-xs tracking-wide text-tertiary group-data-[selected=true]/item:text-on-accent/80">
+        <span className="ml-auto shrink-0 pl-3 text-xs tracking-wide text-tertiary group-data-[selected=true]/item:text-on-accent/90">
           {formatShortcut(shortcut)}
         </span>
       ) : null}

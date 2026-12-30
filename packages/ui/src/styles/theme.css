@@ -19,11 +19,13 @@
   /* 主色预设：每个预设同时给出亮/暗两组，再由配色方案挑选，避免 6×2 份重复选择器 */
   /* 6 个预设主色的代表色（亮色值），供设置页色块使用 */
   --swatch-indigo: #5b5bd6;
-  --swatch-blue: #2f6feb;
-  --swatch-teal: #0f8f84;
-  --swatch-green: #2f9a57;
-  --swatch-orange: #dd6b1f;
-  --swatch-rose: #dc4478;
+  --swatch-blue: #2d6be3;
+  --swatch-teal: #0d7f75;
+  --swatch-green: #278149;
+  --swatch-orange: #b45719;
+  --swatch-rose: #c73e6d;
+  /* 不随主题变的白色：遮罩上的文字、开关滑块、色块上的勾。暗色下 --on-accent 是深色，这些地方不能跟着它 */
+  --white: #ffffff;
 
   --accent-l: var(--swatch-indigo);
   --accent-hover-l: #4c4cc4;
@@ -47,31 +49,31 @@
 
 :root[data-accent='blue'] {
   --accent-l: var(--swatch-blue);
-  --accent-hover-l: #2560d6;
+  --accent-hover-l: #285ec8;
   --accent-d: #5b9bff;
   --accent-hover-d: #7aaeff;
 }
 :root[data-accent='teal'] {
   --accent-l: var(--swatch-teal);
-  --accent-hover-l: #0c7a70;
+  --accent-hover-l: #0b7067;
   --accent-d: #2bb8a6;
   --accent-hover-d: #4ccbbb;
 }
 :root[data-accent='green'] {
   --accent-l: var(--swatch-green);
-  --accent-hover-l: #26864a;
+  --accent-hover-l: #227240;
   --accent-d: #3fb36d;
   --accent-hover-d: #5cc787;
 }
 :root[data-accent='orange'] {
   --accent-l: var(--swatch-orange);
-  --accent-hover-l: #c45d18;
+  --accent-hover-l: #9e4d16;
   --accent-d: #e8853a;
   --accent-hover-d: #f09c5a;
 }
 :root[data-accent='rose'] {
   --accent-l: var(--swatch-rose);
-  --accent-hover-l: #c43869;
+  --accent-hover-l: #af3760;
   --accent-d: #ee6a95;
   --accent-hover-d: #f388aa;
 }
@@ -88,18 +90,20 @@
   --border: #e6e6ea;
   --border-strong: #d6d6dc;
   --text-primary: #1a1a1e;
-  --text-secondary: #5f5f6b;
-  --text-tertiary: #9494a0;
+  --text-secondary: #585863;
+  /* 三级文字也是要读的字（占位、提示、时间），在 surface / app / subtle 三种底色上都要到 4.5:1 */
+  --text-tertiary: #6c6c78;
 
   --accent: var(--accent-l);
   --accent-hover: var(--accent-hover-l);
   --accent-soft: color-mix(in srgb, var(--accent) 8%, transparent);
   --on-accent: #ffffff;
 
-  --success: #2f9e6e;
-  --warning: #d9822b;
-  --danger: #d64545;
-  --danger-hover: #c23a3a;
+  /* 状态色会直接当文字用（+12、等待审批、报错），亮色下取到白底 4.5:1 */
+  --success: #268059;
+  --warning: #a46220;
+  --danger: #ca4141;
+  --danger-hover: #b23939;
   --success-soft: color-mix(in srgb, var(--success) 10%, transparent);
   --warning-soft: color-mix(in srgb, var(--warning) 12%, transparent);
   --danger-soft: color-mix(in srgb, var(--danger) 10%, transparent);
@@ -134,13 +138,14 @@
   --border: #2e2e33;
   --border-strong: #3c3c42;
   --text-primary: #ececef;
-  --text-secondary: #a0a0ab;
-  --text-tertiary: #6b6b76;
+  --text-secondary: #a8a8b3;
+  --text-tertiary: #8c8c97;
 
   --accent: var(--accent-d);
   --accent-hover: var(--accent-hover-d);
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
-  --on-accent: #ffffff;
+  /* 暗色的主色要够亮才能在深底上当文字和焦点环，白字压在上面只有 2.5–3.5:1，所以这里用深色字 */
+  --on-accent: #141416;
 
   --success: #45c08a;
   --warning: #f0a04b;
@@ -181,13 +186,13 @@
     --border: #2e2e33;
     --border-strong: #3c3c42;
     --text-primary: #ececef;
-    --text-secondary: #a0a0ab;
-    --text-tertiary: #6b6b76;
+    --text-secondary: #a8a8b3;
+    --text-tertiary: #8c8c97;
 
     --accent: var(--accent-d);
     --accent-hover: var(--accent-hover-d);
     --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
-    --on-accent: #ffffff;
+    --on-accent: #141416;
 
     --success: #45c08a;
     --warning: #f0a04b;
@@ -244,6 +249,7 @@
   --color-accent-hover: var(--accent-hover);
   --color-accent-soft: var(--accent-soft);
   --color-on-accent: var(--on-accent);
+  --color-white: var(--white);
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
   --color-warning: var(--warning);

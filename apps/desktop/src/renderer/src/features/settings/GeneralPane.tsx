@@ -80,7 +80,7 @@ export function GeneralPane(): ReactElement {
                     aria-label={label}
                     onClick={() => void update({ accent: a.id })}
                     className={cn(
-                      'flex size-5 items-center justify-center rounded-full text-on-accent shadow-control',
+                      'flex size-5 items-center justify-center rounded-full text-white shadow-control',
                       'transition-transform duration-fast ease-standard hover:scale-110',
                       'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
                       active && 'ring-2 ring-border-strong ring-offset-2 ring-offset-surface',

@@ -89,7 +89,7 @@ export function OptionText({
       )}
       <span className="min-w-0 flex-1">
         <span className="block font-medium">{title}</span>
-        <span className="block text-xs whitespace-normal text-tertiary group-data-[highlighted]/item:text-on-accent/80">
+        <span className="block text-xs whitespace-normal text-tertiary group-data-[highlighted]/item:text-on-accent/90">
           {description}
         </span>
       </span>

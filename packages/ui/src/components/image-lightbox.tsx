@@ -32,12 +32,12 @@ export function ImageLightbox({ src, alt, open, onOpenChange }: ImageLightboxPro
             className="max-h-[calc(100vh-120px)] max-w-full rounded-lg object-contain shadow-lg data-[state=open]:animate-pop-in"
             draggable={false}
           />
-          {alt ? <div className="max-w-2xl truncate text-sm text-on-accent/80">{alt}</div> : null}
+          {alt ? <div className="max-w-2xl truncate text-sm text-white/80">{alt}</div> : null}
           <DialogPrimitive.Close
             aria-label={strings.close}
             className={cn(
-              'absolute top-4 right-4 inline-flex size-9 items-center justify-center rounded-md text-on-accent/80 transition-colors',
-              'hover:bg-on-accent/12 hover:text-on-accent focus-visible:outline-2 focus-visible:outline-on-accent',
+              'absolute top-4 right-4 inline-flex size-9 items-center justify-center rounded-md text-white/80 transition-colors',
+              'hover:bg-white/12 hover:text-white focus-visible:outline-2 focus-visible:outline-white',
             )}
           >
             <X className="size-5" strokeWidth={1.75} />

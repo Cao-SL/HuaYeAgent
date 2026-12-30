@@ -16,7 +16,7 @@ export const menuItemClass =
   'data-[highlighted]:[&_svg]:text-on-accent ' +
   // numberKeys 的序号（见 lib/menu-number-keys）。content 里 "/ ''" 是空的替代文本，避免读屏把序号念进菜单项名称
   "data-[menu-number]:after:ml-auto data-[menu-number]:after:pl-6 data-[menu-number]:after:text-xs data-[menu-number]:after:text-tertiary data-[menu-number]:after:content-[attr(data-menu-number)_/_''] " +
-  'data-[highlighted]:data-[menu-number]:after:text-on-accent/80';
+  'data-[highlighted]:data-[menu-number]:after:text-on-accent/90';
 
 /** 菜单面板：毛玻璃、12px 圆角、内边距 4px（与 6px 菜单项圆角同心）。 */
 export const menuContentClass = cn(
@@ -36,7 +36,7 @@ export function MenuShortcut({ children, className, ...props }: HTMLAttributes<H
     <span
       data-menu-shortcut=""
       className={cn(
-        'ml-auto pl-6 text-xs tracking-wide text-tertiary group-data-[highlighted]/item:text-on-accent/80',
+        'ml-auto pl-6 text-xs tracking-wide text-tertiary group-data-[highlighted]/item:text-on-accent/90',
         className,
       )}
       {...props}

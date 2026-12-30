@@ -240,7 +240,7 @@ function FolderMenu({
             <DropdownMenuRadioItem key={p.id} value={p.id} title={p.path}>
               <span className="flex items-baseline gap-2">
                 <span className="max-w-[60%] shrink-0 truncate">{p.name}</span>
-                <span className="min-w-0 truncate text-xs text-tertiary group-data-[highlighted]/item:text-on-accent/80">
+                <span className="min-w-0 truncate text-xs text-tertiary group-data-[highlighted]/item:text-on-accent/90">
                   {p.path}
                 </span>
               </span>
