@@ -23,6 +23,9 @@ export interface QueuedItem {
 
 const fromInbound = (m: InboundMessage): QueuedItem => ({ ...m, attachments: [] });
 
+/** 每个会话记住多少个已取走的排队 id，见 ChatState.queueGone */
+const GONE_KEPT = 50;
+
 /** 补上还没见过的外来消息 */
 function withInbound(list: QueuedItem[], inbound: InboundMessage[] = []): QueuedItem[] {
   const known = new Set(list.map((q) => q.id));
@@ -66,6 +69,13 @@ interface ChatState {
   queued: Record<string, QueuedItem[] | undefined>;
   /** 会话 → 运行被停止 / 出错后退回的排队项，等输入框取走 */
   returned: Record<string, QueuedItem[] | undefined>;
+  /**
+   * 主进程最近一次通告的排队 id，以及通告过又被取走的 id。
+   * 排队的消息靠两路信息拼起来：发送请求的返回值带来内容，queue_updated 事件带来去留。两路走的不是同一条通道，
+   * 先后没有保证；「已取走」先到、返回值后到时，不记下来就会把一条已经发出去的消息当成还在排队。
+   */
+  queueLive: Record<string, string[]>;
+  queueGone: Record<string, string[]>;
   addQueued(conversationId: string, item: QueuedItem): void;
   /** 本地先移除，再让主进程撤回；已交给模型时返回 false，并保留对话流里的那条 */
   unqueue(conversationId: string, id: string): Promise<QueuedItem | null>;
@@ -95,10 +105,13 @@ export const useChat = create<ChatState>((set, get) => ({
   branches: {},
   queued: {},
   returned: {},
+  queueLive: {},
+  queueGone: {},
 
   addQueued(conversationId, item) {
     const list = get().queued[conversationId] ?? [];
     if (list.some((q) => q.id === item.id)) return;
+    if (get().queueGone[conversationId]?.includes(item.id)) return;
     set({ queued: { ...get().queued, [conversationId]: [...list, item] } });
   },
 
@@ -266,10 +279,14 @@ export const useChat = create<ChatState>((set, get) => ({
       case 'queue_updated': {
         const list = withInbound(s.queued[cid] ?? [], e.inbound);
         const keep = new Set(e.ids);
+        // 只需要记住最近取走的：返回值最多晚到一两个事件
+        const gone = [...(s.queueGone[cid] ?? []), ...(s.queueLive[cid] ?? []).filter((id) => !keep.has(id))].slice(-GONE_KEPT);
         const back = new Set(e.returned ?? []);
         const returned = list.filter((q) => back.has(q.id));
         set({
           queued: { ...s.queued, [cid]: list.filter((q) => keep.has(q.id)) },
+          queueLive: { ...s.queueLive, [cid]: e.ids },
+          queueGone: { ...s.queueGone, [cid]: gone },
           ...(returned.length ? { returned: { ...s.returned, [cid]: [...(s.returned[cid] ?? []), ...returned] } } : {}),
         });
         break;

@@ -504,10 +504,20 @@ test('输入框：换行、发送、排队、取回、立即插话、停止、�
   expect(existsSync(join(project, 'steer.txt')) || existsSync(join(project, 'stop.txt')), '没有批准过的文件不应写入').toBe(false);
 
   await expect(composer()).toHaveValue('');
+  // 还留着排队的消息时，↑ 会去取回它而不是编辑上一条
+  await expect(queue, '运行停止后不应还有排队中的消息').toHaveCount(0);
   await composer().focus();
   hit = await press('Up', 'shortcuts.editLast');
   const editor = win.locator('main textarea').first();
-  await expect(editor, `${hit}：空闲时应编辑上一条消息`).toHaveValue(/stop\.txt/);
+  // 没打开编辑框时把现场带进失败信息：这条只在 CI 的 macOS 上失败过，本机重现不了
+  const editing = async (): Promise<string> => {
+    if ((await win.locator('main textarea').count()) > 1) return editor.inputValue();
+    const focused = win.locator(':focus');
+    const focus = (await focused.count()) ? ((await focused.getAttribute('placeholder')) ?? (await focused.getAttribute('aria-label')) ?? '别的元素') : '无';
+    const stop = await win.getByRole('button', { name: '停止生成' }).count();
+    return `没有打开编辑框：焦点=${focus}，停止按钮=${stop}，排队=${JSON.stringify(await queue.allInnerTexts())}，最近的用户消息=${JSON.stringify((await userTexts('甲会话')).slice(-2))}`;
+  };
+  await expect.poll(editing, { message: `${hit}：空闲时应编辑上一条消息` }).toMatch(/stop\.txt/);
   await expect(editor, `${hit}：焦点应在编辑框里`).toBeFocused();
   await win.keyboard.press('Escape');
   await expect(win.locator('main textarea')).toHaveCount(1);

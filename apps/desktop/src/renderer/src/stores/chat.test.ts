@@ -21,8 +21,26 @@ const item = (id: string, text = id) => ({ id, text, attachments: [] });
 
 describe('chat store queue', () => {
   beforeEach(() => {
-    useChat.setState({ queued: {}, returned: {} });
+    useChat.setState({ queued: {}, returned: {}, queueLive: {}, queueGone: {} });
     unqueue.mockReset().mockResolvedValue(true);
+  });
+
+  it('已取走的通告先到、发送请求的返回值后到：不把已经发出去的消息当成还在排队', () => {
+    const s = useChat.getState();
+    // 主进程：入队 → 通告 [q1] → 立即插话取走 → 通告 []；返回值走另一条通道，可能最后才到
+    s.handle({ type: 'queue_updated', runId: 'r', ids: ['q1'], conversationId: 'c' });
+    s.handle({ type: 'queue_updated', runId: 'r', ids: [], conversationId: 'c' });
+    s.addQueued('c', item('q1'));
+    expect(useChat.getState().queued.c ?? []).toEqual([]);
+
+    // 正常顺序不受影响：通告 [q2] → 返回值 → 仍在排队
+    s.handle({ type: 'queue_updated', runId: 'r', ids: ['q2'], conversationId: 'c' });
+    s.addQueued('c', item('q2'));
+    expect(useChat.getState().queued.c?.map((q) => q.id)).toEqual(['q2']);
+    // 返回值先到、通告后到也不受影响
+    s.addQueued('c', item('q3'));
+    s.handle({ type: 'queue_updated', runId: 'r', ids: ['q2', 'q3'], conversationId: 'c' });
+    expect(useChat.getState().queued.c?.map((q) => q.id)).toEqual(['q2', 'q3']);
   });
 
   it('queue_updated drops taken items and moves returned ones aside', () => {
