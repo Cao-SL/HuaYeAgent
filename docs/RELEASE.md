@@ -37,7 +37,7 @@ CI 的 `verify` 任务在 Windows 和 macOS 上各打一个 `--dir` 包并运行
 | 平台 | 构建 | 验证 |
 | --- | --- | --- |
 | Windows x64 | 本机 `pnpm dist` | ✅ 安装包冒烟测试 4/4；真实安装、应用内升级（0.1.0→0.1.1）并自动重启、静默卸载均通过 |
-| Windows arm64 | 本机交叉产出 | ⚠️ 未在真机运行 |
+| Windows arm64 | 本机交叉产出 | ⚠️ 未在真机运行。2026-12-30 解开 0.3.1 的 arm64 安装包核对过内容：主程序和 node-pty 的 `pty.node` 都是 arm64，只带 `win32-arm64` 的预编译产物，`app-update.yml` 指向 arm64 的更新目录 |
 | macOS arm64 / x64 | CI `macos-latest` / `release.yml` | ⚠️ 本开发机是 Windows，无法本地构建或运行；由 CI 跑 verify、E2E 和安装包冒烟测试。mac 专属的登录 shell 环境与 spawn-helper 修正有单元测试（后者的权限用例只在 POSIX 上运行） |
 
 ### macOS 适配要点
@@ -101,5 +101,6 @@ CI 的 `verify` 任务在 Windows 和 macOS 上各打一个 `--dir` 包并运行
     - 条件一：仓库是**公开**的。私有仓库需要令牌，不应打进安装包。
     - 条件二：Release 已从草稿**正式发布**，草稿对更新程序不可见。
   - **自建服务器**：在仓库 Variables 中设置 `HUAYE_UPDATE_URL`（如 `https://updates.example.com`），`release.yml` 会以 `-c.publish.url=$HUAYE_UPDATE_URL/${os}/${arch}` 写进安装包。把 Release 中的 `latest*.yml`、安装包和 `.blockmap` 上传到对应目录即可。
+    - ⚠️ **这条路线现在产出的 `latest.yml` 不能直接用**（2026-12-30 实测 0.3.1，会话前就存在）。更新地址里带 `${arch}` 时，electron-builder 给合并安装包、x64 安装包、arm64 安装包各写一次 `latest.yml`，写到同一个文件，最后写的 arm64 胜出，所以清单只指向 `…-arm64-setup.exe`。把它放进 x64 的目录，x64 用户会下载到 arm64 的安装包。`scripts/check-update-manifest.mjs` 查不出这个问题（引用的文件确实存在）。GitHub Releases 路线不受影响：三个安装包的更新配置相同，清单会合并成一份，`path` 指向合并安装包。启用自建服务器之前要先定一种做法：地址里去掉 `${arch}`（所有架构共用合并安装包），或者每个架构单独打包、各自保留一份清单。
   - **本地打包**（`pnpm dist`）用 `electron-builder.yml` 中的占位地址（`.invalid` 域名，永远解析不到），检查更新会显示「无法连接更新服务器」，不影响使用。
 - **联调**：设置环境变量 `HUAYE_UPDATE_URL=http://127.0.0.1:<port>/`，用任意静态文件服务器托管上述文件。
