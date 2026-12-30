@@ -9,7 +9,7 @@ const fileEnv = existsSync(envFile) ? parseEnv(readFileSync(envFile, 'utf8')) : 
 
 export default defineConfig({
   test: {
-    include: ['packages/*/src/**/*.live.test.ts'],
+    include: ['packages/*/src/**/*.live.test.ts', 'apps/desktop/src/**/*.live.test.ts'],
     testTimeout: 120_000,
     env: Object.fromEntries(Object.entries(fileEnv).filter((e): e is [string, string] => typeof e[1] === 'string')),
   },

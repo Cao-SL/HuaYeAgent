@@ -23,9 +23,10 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # 真实 Docker 测试要用到这个镜像。提前拉好，测试本身不联网、也不把拉镜像的时间算进用例超时
+      # 真实 Docker 测试要用到这两个镜像（后一个是应用里 Docker 沙箱的默认镜像，e2e/docker.spec.ts 用）。
+      # 提前拉好，测试本身不联网、也不把拉镜像的时间算进用例超时
       - if: runner.os == 'Linux'
-        run: docker pull alpine:3
+        run: docker pull alpine:3 && docker pull node:22-bookworm
       - run: pnpm verify
       # Ubuntu 24.04 默认不许非特权进程建用户命名空间，Electron 的沙箱起不来；没有显示器，要用 xvfb
       - if: runner.os == 'Linux'
@@ -41,8 +42,58 @@ jobs:
         run: xvfb-run --auto-servernum pnpm test:packaged
       - if: runner.os != 'Linux'
         run: pnpm test:packaged
+      # 发给 Linux 用户的是 AppImage，上面只测了目录包。机器上没有 FUSE，让它解开再运行
+      - name: AppImage
+        if: runner.os == 'Linux'
+        run: |
+          pnpm -F @huaye/desktop exec electron-builder --config electron-builder.yml --linux AppImage --publish never
+          app=$(ls "$PWD"/apps/desktop/release/*/*.AppImage | head -1)
+          chmod +x "$app"
+          APPIMAGE_EXTRACT_AND_RUN=1 HUAYE_PACKAGED_APP="$app" xvfb-run --auto-servernum pnpm test:packaged
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-results-${{ matrix.os }}
           path: test-results/
+
+  # 用真实的 gh 和真实的 Claude CLI 各走一遍。平时的测试不联网，用的都是假程序；
+  # 这两项会访问 GitHub 和 npm，还会改动机器上装着的 CLI，所以只放在这里的一次性机器上跑。
+  live:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    # gh 只读：PR、检查结果和失败日志
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      actions: read
+    steps:
+      # 默认检出的是合并结果、没有分支名；gh 要靠当前分支找到 PR
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # 装上比最新版低一个的版本，更新才有事可做
+      - name: Install the previous Claude CLI release
+        shell: bash
+        run: |
+          prev=$(npm view @anthropic-ai/claude-code --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);const n=v=>v.split('.').map(Number);const lt=(a,b)=>{const[x,y]=[n(a),n(b)];for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]<y[i];return false};const older=j.versions.filter(v=>/^\d+\.\d+\.\d+$/.test(v)&&lt(v,j['dist-tags'].latest)).sort((a,b)=>lt(a,b)?-1:1);console.log(older[older.length-1])})")
+          npm install -g "@anthropic-ai/claude-code@$prev"
+          echo "HUAYE_LIVE_CLI_FROM=$prev" >> "$GITHUB_ENV"
+          claude --version
+      - name: Real gh and real claude update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HUAYE_LIVE_GH: '1'
+          HUAYE_LIVE_PR: ${{ github.event.pull_request.number }}
+          HUAYE_LIVE_CLI_UPDATE: '1'
+        run: pnpm exec vitest run --config vitest.live.config.ts apps/desktop/src/main
