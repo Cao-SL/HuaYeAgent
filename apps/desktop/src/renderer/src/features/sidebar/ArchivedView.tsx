@@ -8,6 +8,10 @@ import { homeProject } from '../../lib/worktree';
 import { useApp } from '../../stores/app';
 import { Header } from '../chat/Header';
 import { deleteConversation, unarchiveConversation } from './actions';
+import { LazyRows } from './LazyRows';
+
+/** 两行文字（标题、说明）加上下内边距，给 LazyRows 占位用 */
+const ROW_HEIGHT = 'calc(var(--text-sm) * var(--text-sm--line-height) + var(--text-xs) * var(--text-xs--line-height) + var(--spacing) * 4)';
 
 function ArchivedRow({ c, projectName }: { c: ConversationRecord; projectName?: string }): ReactElement {
   const t = useT();
@@ -69,7 +73,7 @@ export function ArchivedView(): ReactElement {
   return (
     <>
       <Header title={t('nav.archived')} />
-      <ScrollArea className="flex-1">
+      <ScrollArea data-scroll-root="" className="flex-1">
         <div className="mx-auto w-full max-w-[760px] px-6 pt-2 pb-8">
           {archived.length === 0 ? (
             <EmptyState icon={<Archive />} title={t('sidebar.archivedEmpty')} description={t('sidebar.archivedEmptyHint')} className="mt-12" />
@@ -85,11 +89,16 @@ export function ArchivedView(): ReactElement {
               {shown.length === 0 ? (
                 <div className="py-12 text-center text-sm text-tertiary">{t('sidebar.noMatches')}</div>
               ) : (
-                <ul className="mt-3 space-y-px">
-                  {shown.map((c) => (
-                    <ArchivedRow key={c.id} c={c} projectName={homeProject(projects, projects.find((p) => p.id === c.projectId))?.name} />
-                  ))}
-                </ul>
+                <div className="mt-3 space-y-px">
+                  <LazyRows
+                    as="ul"
+                    items={shown}
+                    rowHeight={ROW_HEIGHT}
+                    render={(c) => (
+                      <ArchivedRow key={c.id} c={c} projectName={homeProject(projects, projects.find((p) => p.id === c.projectId))?.name} />
+                    )}
+                  />
+                </div>
               )}
             </>
           )}

@@ -15,6 +15,8 @@ export const crossZh = {
   'cross.task.dismissed': '已忽略：{title}',
   'cross.task.restore': '恢复',
   'cross.task.failed': '没有开始这个任务',
+  'cross.queue.from': '来自会话「{title}」',
+  'cross.queue.edit': '把会话「{title}」发来的消息拉回输入框编辑：{text}',
 } as const;
 
 export const crossEn: Record<keyof typeof crossZh, string> = {
@@ -33,4 +35,6 @@ export const crossEn: Record<keyof typeof crossZh, string> = {
   'cross.task.dismissed': 'Dismissed: {title}',
   'cross.task.restore': 'Restore',
   'cross.task.failed': 'Couldn’t start this task',
+  'cross.queue.from': 'From session “{title}”',
+  'cross.queue.edit': 'Move the message from session “{title}” to the composer to edit: {text}',
 };

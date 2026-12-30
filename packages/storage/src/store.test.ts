@@ -228,6 +228,87 @@ describe('Store', () => {
     expect(s.listMessages(c.id)).toHaveLength(1);
   });
 
+  describe('search', () => {
+    /** 每个会话放一条消息，返回命中的标题 */
+    const add = (title: string, role: CanonicalMessage['role'], content: CanonicalMessage['content']) => {
+      const c = s.createConversation({ title });
+      s.appendMessage(c.id, { ...msg(role, ''), content });
+    };
+    const hits = (query: string) => s.listConversations({ query }).map((c) => c.title).sort();
+
+    it('ignores the JSON structure messages are stored in', () => {
+      add('a', 'user', [{ type: 'text', text: '你好' }]);
+      add('b', 'assistant', [{ type: 'tool_call', id: 't1', name: 'read_file', input: { path: 'a.ts' } }]);
+      for (const q of ['type', 'text', 'tool_call', '"', '{', ':', ',']) expect(hits(q), q).toEqual([]);
+      add('c', 'assistant', [{ type: 'text', text: '改了 type 字段' }]);
+      expect(hits('type')).toEqual(['c']);
+    });
+
+    it('finds quotes, backslashes and line breaks', () => {
+      add('a', 'assistant', [{ type: 'text', text: '路径 "C:\\temp\\new"\n第二行\t结束' }]);
+      add('b', 'user', [{ type: 'text', text: '无关' }]);
+      for (const q of ['"C:', 'C:\\temp\\new', 'new"\n第二行', '行\t结']) expect(hits(q), q).toEqual(['a']);
+      // 正文里是换行，不是反斜杠加 n
+      expect(hits('\\n第二行')).toEqual([]);
+    });
+
+    it('treats % _ and ! literally, in titles too', () => {
+      add('a', 'user', [{ type: 'text', text: '进度 100% 了!' }]);
+      add('b', 'user', [{ type: 'text', text: '进度 1000 了' }]);
+      add('my_file', 'user', [{ type: 'text', text: 'x' }]);
+      add('myXfile', 'user', [{ type: 'text', text: 'x' }]);
+      expect(hits('100%')).toEqual(['a']);
+      expect(hits('了!')).toEqual(['a']);
+      expect(hits('%')).toEqual(['a']);
+      expect(hits('my_file')).toEqual(['my_file']);
+    });
+
+    it('is case-insensitive for latin letters and matches across blocks separately', () => {
+      add('a', 'assistant', [
+        { type: 'text', text: 'Hello 世界' },
+        { type: 'text', text: '第二段' },
+      ]);
+      expect(hits('hELLO 世')).toEqual(['a']);
+      expect(hits('第二')).toEqual(['a']);
+      expect(hits('世界第二')).toEqual([]);
+    });
+
+    it('skips thinking, tool calls and results; attachments match by name only', () => {
+      add('a', 'assistant', [
+        { type: 'thinking', text: '暗号甲' },
+        { type: 'tool_call', id: 't1', name: 'shell', input: { command: '暗号甲' } },
+      ]);
+      add('b', 'tool', [{ type: 'tool_result', callId: 't1', name: 'shell', content: [{ type: 'text', text: '暗号甲' }] }]);
+      expect(hits('暗号甲')).toEqual([]);
+
+      add('c', 'user', [
+        { type: 'text', text: '<file name="销量.csv">\n暗号乙\n</file>' },
+        { type: 'file', name: '合同.pdf', mimeType: 'application/pdf', source: { kind: 'asset', assetId: 'x' } },
+        { type: 'text', text: '看看这两份' },
+      ]);
+      expect(hits('暗号乙')).toEqual([]);
+      expect(hits('file name')).toEqual([]);
+      for (const q of ['销量', '合同.pdf', '两份']) expect(hits(q), q).toEqual(['c']);
+    });
+
+    it('survives a damaged row', () => {
+      add('a', 'user', [{ type: 'text', text: '找我' }]);
+      s.db.prepare(`UPDATE messages SET content = '["找我", 1'`).run();
+      add('b', 'user', [{ type: 'text', text: '找我' }]);
+      s.db.prepare(`INSERT INTO messages(id, conversation_id, seq, role, content, created_at) SELECT 'odd', id, 9, 'user', '["找我"]', 0 FROM conversations WHERE title = 'a'`).run();
+      expect(hits('找我')).toEqual(['b']);
+    });
+  });
+
+  it('lists every conversation unless a limit is given', () => {
+    s.db.exec('BEGIN');
+    for (let i = 0; i < 620; i++) s.createConversation({ title: `会话 ${i}`, archivedAt: i % 2 ? 1 : undefined });
+    s.db.exec('COMMIT');
+    expect(s.listConversations()).toHaveLength(620);
+    expect(s.listConversations({ query: '会话' })).toHaveLength(620);
+    expect(s.listConversations({ limit: 10 })).toHaveLength(10);
+  });
+
   it('pinned conversations sort first and project filter works', () => {
     const prj = s.addProject({ name: 'p', path: 'D:/p' });
     const a = s.createConversation({ title: 'a' });

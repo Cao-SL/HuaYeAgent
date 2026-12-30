@@ -8,7 +8,7 @@ describe('InputQueue', () => {
     const b = q.add('c1', { text: 'b' });
     expect(q.add('c1', { text: 'c' })).toBeNull();
     expect(q.add('c2', { text: 'x' })).not.toBeNull();
-    expect(q.ids('c1')).toEqual([a, b]);
+    expect(q.items('c1').map((i) => i.id)).toEqual([a, b]);
     expect(q.take('c1').map((i) => i.text)).toEqual(['a', 'b']);
     expect(q.size('c1')).toBe(0);
     expect(q.size('c2')).toBe(1);
@@ -19,7 +19,7 @@ describe('InputQueue', () => {
     const a = q.add('c', { text: 'a' })!;
     const b = q.add('c', { text: 'b' })!;
     expect(q.remove('c', a)).toBe(true);
-    expect(q.ids('c')).toEqual([b]);
+    expect(q.items('c')).toEqual([{ id: b, text: 'b' }]);
     q.take('c');
     expect(q.remove('c', b)).toBe(false);
   });
@@ -37,7 +37,7 @@ describe('InputQueue', () => {
 
     for (const reason of ['cancelled', 'error', 'max_steps', undefined] as const) {
       const id = q.add('d', { text: 'x' })!;
-      expect(q.settle('d', reason)).toEqual({ action: 'return', ids: [id] });
+      expect(q.settle('d', reason)).toEqual({ action: 'return', items: [{ id, text: 'x' }] });
       expect(q.size('d')).toBe(0);
     }
   });

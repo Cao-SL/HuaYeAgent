@@ -12,6 +12,8 @@ export const worksZh = {
   'works.makeDeck': '做演示文稿',
   'works.openSession': '打开所在会话',
   'works.exportNamed': '导出 PPTX：{title}',
+  'works.exporting': '正在导出…',
+  'works.saving': '正在保存…',
 } as const;
 
 export const worksEn: Record<keyof typeof worksZh, string> = {
@@ -27,4 +29,6 @@ export const worksEn: Record<keyof typeof worksZh, string> = {
   'works.makeDeck': 'Make a presentation',
   'works.openSession': 'Open session',
   'works.exportNamed': 'Export PPTX: {title}',
+  'works.exporting': 'Exporting…',
+  'works.saving': 'Saving…',
 };

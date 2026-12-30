@@ -310,7 +310,9 @@ export function ChatView(): ReactElement {
   const mode = conv?.mode ?? draftMode;
 
   const liveText = run?.live ? run.live.text.length + run.live.thinking.length + run.live.toolCalls.length : 0;
-  const scroll = useAutoScroll(`${messages.length}:${liveText}:${run?.approvals.length ?? 0}:${editingId ?? ''}`);
+  // /clear 只在末尾加一条分隔线，消息数不变：不算进来的话它会停在输入框后面看不到
+  const contextStart = useSession((s) => (activeId ? s.starts[activeId] : undefined));
+  const scroll = useAutoScroll(`${messages.length}:${liveText}:${run?.approvals.length ?? 0}:${editingId ?? ''}:${contextStart ?? ''}`);
 
   const changeModel = (v: Required<ModelChoice>) => {
     // 记住最近使用的模型作为新对话默认值

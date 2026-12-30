@@ -73,7 +73,7 @@ function Finding({ finding, busy, onFix }: { finding: ReviewFinding; busy: boole
           type="button"
           title={where}
           aria-label={t('review.openFile', { file: where })}
-          onClick={() => useApp.getState().openPanel('files', { filePath: finding.file })}
+          onClick={() => useApp.getState().openPanel('files', { filePath: finding.file, line: finding.line })}
           className="mt-0.5 flex max-w-full rounded-sm font-mono text-xs text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
         >
           {/* 放不下时截目录，文件名和行号总能看见 */}

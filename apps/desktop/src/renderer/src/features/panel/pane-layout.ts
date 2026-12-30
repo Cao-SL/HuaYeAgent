@@ -40,6 +40,22 @@ export function resizeWeights(
   return weights;
 }
 
+/** 比这更矮时，PR 卡片和提交框会占满 Git 视图，看不到文件；这时 PR 只显示一行 */
+export const MIN_HEIGHT_FOR_PR_CARD = 400;
+/**
+ * 比这更矮时，完整的提交框也放不下，提交按钮会被挤到视口外面；这时提交说明和按钮收成一行。
+ * 由各块的最小高度相加得到：工具栏 36 + PR 行 36 + 提交框 112 + 文件列表 64。
+ */
+export const MIN_HEIGHT_FOR_COMMIT_BOX = 248;
+
+/** Git 视图的排法：full 完整的 PR 卡片；short PR 收成一行；compact 提交框也收成一行 */
+export type GitLayout = 'full' | 'short' | 'compact';
+
+export function gitLayout(height: number): GitLayout {
+  if (height < MIN_HEIGHT_FOR_COMMIT_BOX) return 'compact';
+  return height < MIN_HEIGHT_FOR_PR_CARD ? 'short' : 'full';
+}
+
 export interface PaneSpan {
   top: number;
   bottom: number;

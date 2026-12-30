@@ -71,11 +71,17 @@ export async function readProjectFile(
 /**
  * 审批卡要显示「会被覆盖的内容」，而要写的文件可能在项目之外（会话的额外文件夹）。
  * 只读正在等批准的那一次写入的目标：渲染进程指定的是审批，不是路径，所以不会变成任意读文件的入口。
+ * 文件还不存在时返回 null：AI 要新建文件是正常情况，抛错会让主进程每次都打印一条错误。
  */
-export async function readApprovalTarget(request: ApprovalRequest | undefined): Promise<{ content: string; binary: boolean; size: number }> {
+export async function readApprovalTarget(request: ApprovalRequest | undefined): Promise<{ content: string; binary: boolean; size: number } | null> {
   const target = request?.action.kind === 'write' ? request.action.paths?.[0] : undefined;
   if (!target || !isAbsolute(target)) throw new Error('approval has no file to preview');
-  return readTextFile(target);
+  try {
+    return await readTextFile(target);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw e;
+  }
 }
 
 async function readTextFile(abs: string): Promise<{ content: string; binary: boolean; size: number }> {

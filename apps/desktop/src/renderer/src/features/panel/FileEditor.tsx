@@ -1,10 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentRef, type ReactElement } from 'react';
 import { ExternalLink, Save } from 'lucide-react';
 import { Button, CodeEditor, EmptyState, IconButton, SegmentedControl, Skeleton, Tooltip } from '@huaye/ui';
 import { api, isMac, onEvent } from '../../lib/api';
+import { useApp } from '../../stores/app';
 import { DetailHeader, FileIcon, attempt, baseName, errMsg, formatSize } from './shared';
 import { HtmlFilePreview, ImagePreview, MarkdownPreview } from './FilePreview';
 import { hasSourceView, previewKind } from './preview-kind';
+import { revealLine } from './reveal-line';
 import { t as translate } from '../../i18n/core';
 import { useT } from '../../i18n';
 
@@ -95,6 +97,10 @@ export function FileEditor({
   /** 图片、PDF 或 Markdown 引用的图片在磁盘上变了：换个 URL / 重新读取，绕开缓存 */
   const [version, setVersion] = useState(0);
   const bodyRef = useRef<HTMLDivElement>(null);
+  /** 用 state 存 ref：编辑器的 view 在挂载之后才创建，创建好时要能触发下面的跳转 */
+  const [editor, setEditor] = useState<ComponentRef<typeof CodeEditor> | null>(null);
+  const target = useApp((s) => s.panel.fileTarget);
+  const revealed = useRef<typeof target>(undefined);
 
   const dirty = load.status === 'ready' && !load.binary && content !== saved;
   const latest = useRef({ content, saved, dirty });
@@ -119,6 +125,20 @@ export function FileEditor({
       cancelled = true;
     };
   }, [projectId, path, key]);
+
+  // 指定了行号时跳过去。每个目标只跳一次，之后用户滚走、切换视图都不再干预
+  const editorView = editor?.view;
+  useEffect(() => {
+    if (!target || target.path !== path || revealed.current === target || load.status !== 'ready') return;
+    if (sourceable && view === 'preview') {
+      // 预览里没有行号。只切这一次，不记成用户对这个文件的选择
+      setViewState('source');
+      return;
+    }
+    if (!editorView) return;
+    revealed.current = target;
+    revealLine(editorView, target.line);
+  }, [target, path, load.status, sourceable, view, editorView]);
 
   // 磁盘变化：没改过就静默重载；改过就提示冲突，绝不悄悄覆盖用户的编辑
   useEffect(
@@ -350,7 +370,7 @@ export function FileEditor({
         ) : (
           <div className="selectable relative min-h-0 flex-1">
             <div className="absolute inset-0">
-              <CodeEditor value={content} onChange={onChange} language={baseName(path)} />
+              <CodeEditor ref={setEditor} value={content} onChange={onChange} language={baseName(path)} />
             </div>
           </div>
         )}

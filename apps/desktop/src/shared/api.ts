@@ -15,6 +15,7 @@ import type {
   CompactionConfig,
   ConversationRecord,
   DeckRecord,
+  InboundMessage,
   McpServerRecord,
   CliAvailability,
   EngineKind,
@@ -128,6 +129,37 @@ export interface WorktreeStatus {
   detachedCommits?: number;
 }
 
+/** 按 .worktreeinclude 复制文件时的上限 */
+export const WORKTREE_COPY_LIMITS = { files: 2000, fileMB: 50, totalGB: 1 } as const;
+
+export type WorktreeSkipReason = 'outside' | 'invalid' | 'nestedRepo' | 'notFile' | 'tooLarge' | 'tooMany' | 'overTotal' | 'error';
+
+/** .worktreeinclude 里因为同一个原因没有复制的内容；examples 是其中几个的相对路径或规则 */
+export interface WorktreeSkip {
+  reason: WorktreeSkipReason;
+  count: number;
+  examples: string[];
+}
+
+export interface CreatedWorktreeProject {
+  /** 登记好的项目记录，parentId 指向原项目 */
+  project: ProjectRecord;
+  /** 按 .worktreeinclude 复制了多少个文件 */
+  copied: number;
+  skipped: WorktreeSkip[];
+}
+
+/** 会话删除或项目移除后没有清理的独立副本，以及原因 */
+export interface KeptWorktree {
+  path: string;
+  /** changes：有没提交的改动；commits：有没合并的提交；busy：里面的会话还在运行；failed：清理时出错 */
+  reason: 'changes' | 'commits' | 'busy' | 'failed';
+  /** changes 为文件数，commits 为提交数 */
+  count?: number;
+  /** failed 的具体原因 */
+  detail?: string;
+}
+
 export interface ChangeSummaryFile {
   /** 绝对路径 */
   path: string;
@@ -176,6 +208,8 @@ export interface RunState {
   runId: string;
   /** 正在等批准的请求，只在 chat.activeRuns 里给：后打开的窗口没收到过对应的事件 */
   approvals?: ApprovalRequest[];
+  /** 别的会话送来、还在排队的消息，理由同上 */
+  inbound?: InboundMessage[];
 }
 
 /** 运行中发送不会打断当前运行，而是排队；此时 queuedId 为排队项 ID，runId 为正在进行的运行 */
@@ -232,6 +266,10 @@ export interface PrInfo {
   mergeable: 'mergeable' | 'conflicting' | 'unknown';
   autoMerge: boolean;
   checks: PrCheck[];
+  /** GitHub 的 mergeStateStatus 原值；刚推送时可能还没算出来 */
+  mergeState?: string;
+  /** 创建时间（ISO） */
+  createdAt?: string;
 }
 
 /** availability 为 ok 但没有 pr：当前分支还没有对应的 PR */
@@ -239,6 +277,8 @@ export interface PrStatus {
   availability: PrAvailability;
   branch?: string;
   pr?: PrInfo;
+  /** 当前分支就是仓库的默认分支，不能从它创建 PR。只在没有打开的 PR 时才查；查不到时不给 */
+  onDefaultBranch?: boolean;
 }
 
 export interface PrFailedCheck {
@@ -373,6 +413,16 @@ export interface HuayeApi {
     /** 返回撤销令牌 */
     delete(id: string): Promise<string>;
     undoDelete(token: string): Promise<ConversationRecord | null>;
+    /**
+     * 撤销提示消失后调用：之后不能再撤销，会话独占的独立副本这时才清理。
+     * 副本里有没提交或没合并的内容（或清理失败）时保留，返回保留的副本；没有要告诉用户的返回 null
+     */
+    finalizeDelete(token: string): Promise<KeptWorktree | null>;
+    /**
+     * 收尾撤销提示已经不在了的删除：提示所在的窗口关掉了，或者应用上次在提示还在时就退出了。
+     * fresh：发起的窗口刚加载完，它之前页面上的提示也不在了。返回保留的副本
+     */
+    finishDeletes(fresh: boolean): Promise<KeptWorktree[]>;
     messages(id: string): Promise<CanonicalMessage[]>;
     exportMarkdown(id: string): Promise<boolean>;
     /** 当前线上的分叉点：anchor（分叉处前一条消息 ID，开头为 "^"）→ 版本数与当前版本 */
@@ -418,7 +468,8 @@ export interface HuayeApi {
     /** 不传路径则弹出选择文件夹对话框 */
     add(path?: string): Promise<ProjectRecord | null>;
     update(id: string, patch: Partial<ProjectRecord>): Promise<ProjectRecord>;
-    remove(id: string): Promise<void>;
+    /** 从列表移除，项目文件不动；它的独立副本按 conversations.finalizeDelete 同样的规则清理，返回保留下来的 */
+    remove(id: string): Promise<KeptWorktree[]>;
     /**
      * 只选择文件夹，不登记为项目；取消返回 null。给还没创建会话的草稿添加额外的文件夹用：
      * 带上 extraFor 时按同样的规则检查，不合规抛错，不必等到发送才知道
@@ -428,8 +479,8 @@ export interface HuayeApi {
   files: {
     list(projectId: string, dir: string): Promise<FileNode[]>;
     read(projectId: string, path: string): Promise<{ content: string; binary: boolean; size: number }>;
-    /** 一次待批准的写入将要覆盖的文件现在的内容；文件可以在项目之外 */
-    readForApproval(conversationId: string, requestId: string): Promise<{ content: string; binary: boolean; size: number }>;
+    /** 一次待批准的写入将要覆盖的文件现在的内容；文件可以在项目之外。文件还不存在（要新建）时返回 null */
+    readForApproval(conversationId: string, requestId: string): Promise<{ content: string; binary: boolean; size: number } | null>;
     /** PDF 原始字节，交给渲染进程的 pdf.js；只接受项目内 .pdf */
     readPdf(projectId: string, path: string): Promise<Uint8Array>;
     write(projectId: string, path: string, content: string): Promise<void>;
@@ -531,8 +582,8 @@ export interface HuayeApi {
     setAutoFix(conversationId: string, enabled: boolean): Promise<boolean>;
   };
   worktrees: {
-    /** 在项目里新建独立副本，返回登记好的项目记录（parentId 指向原项目） */
-    create(projectId: string, name?: string): Promise<ProjectRecord>;
+    /** 在项目里新建独立副本并登记为项目 */
+    create(projectId: string, name?: string): Promise<CreatedWorktreeProject>;
     status(projectId: string): Promise<WorktreeStatus>;
     /** 删除副本和它的项目记录；有未提交改动且 force 不为 true 时抛错 */
     remove(projectId: string, force?: boolean): Promise<void>;
@@ -607,12 +658,23 @@ export interface SkillSummary {
 /** 主进程主动推送的事件 */
 export interface HuayeEvents {
   'agent:event': AgentEvent & { conversationId: string };
+  /** 运行被停止或出错，别的会话送来的排队消息退回输入框；只发给一个窗口 */
+  'queue:returned': { conversationId: string; items: InboundMessage[] };
   'conversation:updated': ConversationRecord;
   'conversation:deleted': { id: string };
+  /** 有窗口带着删除会话的撤销提示关掉了，剩下的窗口要调用 conversations.finishDeletes 收尾 */
+  'conversation:undo-lost': null;
+  /**
+   * 别的窗口改了会话记录之外的内容，正打开着它的窗口要重新拉取；发起修改的窗口自己不会收到。
+   * messages：换了回复分支；session：会话目标或 /clear 的起点
+   */
+  'conversation:state-changed': { id: string; part: 'messages' | 'session' };
   /** 项目增删改（含独立副本）；内容要重新拉取 */
   'projects:changed': null;
   /** 别的窗口改了设置；发起修改的窗口自己不会收到 */
   'settings:changed': AppSettings;
+  /** 别的窗口增删改了服务商或模型，列表要重新拉取；发起修改的窗口自己不会收到 */
+  'providers:changed': null;
   'files:changed': { projectId: string; paths: string[] };
   'terminal:data': { id: string; data: string };
   'terminal:exit': { id: string; code: number | null };
@@ -632,6 +694,8 @@ export interface HuayeEvents {
   'tasks:changed': { conversationId: string };
   /** 持续修复多次修不好，主进程把这些会话的开关关掉了 */
   'pr:autofix-stopped': { conversationIds: string[] };
+  /** 别的窗口手动切换了持续修复；发起修改的窗口自己不会收到 */
+  'pr:autofix-changed': { conversationId: string; enabled: boolean };
   'side:event':
     | { requestId: string; type: 'delta'; text: string }
     | { requestId: string; type: 'done' }
@@ -655,7 +719,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   system: ['info', 'openExternal', 'showItemInFolder', 'minimize', 'toggleMaximize', 'close', 'setTitleBarTheme', 'notify'],
   settings: ['get', 'update', 'setSecret', 'getKv', 'setKv'],
   providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelCapabilities', 'setModelEngine', 'cliStatus', 'setModelLimits', 'catalog', 'addModels', 'addModel', 'deleteModel'],
-  conversations: ['list', 'get', 'create', 'update', 'setArchived', 'setUnread', 'addDir', 'removeDir', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'branches', 'compact', 'goal', 'setGoal', 'contextStart', 'setContextStart'],
+  conversations: ['list', 'get', 'create', 'update', 'setArchived', 'setUnread', 'addDir', 'removeDir', 'delete', 'undoDelete', 'finalizeDelete', 'finishDeletes', 'messages', 'exportMarkdown', 'branches', 'compact', 'goal', 'setGoal', 'contextStart', 'setContextStart'],
   chat: ['send', 'unqueue', 'steer', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns', 'suggestNext'],
   side: ['ask', 'cancel'],
   projects: ['list', 'add', 'update', 'remove', 'pickDir'],

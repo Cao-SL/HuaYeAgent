@@ -3,6 +3,8 @@ import type {
   AgentEvent,
   ApprovalRequest,
   CanonicalMessage,
+  InboundMessage,
+  MessageSource,
   ToolCallBlock,
   ToolResultBlock,
   Usage,
@@ -10,11 +12,21 @@ import type {
 import { api } from '../lib/api';
 import type { Attachment, BranchInfo } from '../../../shared/api';
 
-/** 运行中排队的输入。内容只存在发起发送的窗口里：主进程事件只带 ID，附件不必来回传 */
+/** 运行中排队的输入。用户自己发的内容只存在发起发送的窗口里：主进程事件只带 ID，附件不必来回传 */
 export interface QueuedItem {
   id: string;
   text: string;
   attachments: Attachment[];
+  /** 由另一个会话送来；内容随主进程事件到达，每个窗口都有 */
+  from?: MessageSource;
+}
+
+const fromInbound = (m: InboundMessage): QueuedItem => ({ ...m, attachments: [] });
+
+/** 补上还没见过的外来消息 */
+function withInbound(list: QueuedItem[], inbound: InboundMessage[] = []): QueuedItem[] {
+  const known = new Set(list.map((q) => q.id));
+  return [...list, ...inbound.filter((m) => !known.has(m.id)).map(fromInbound)];
 }
 
 /** 正在流式生成的助手消息 */
@@ -58,12 +70,16 @@ interface ChatState {
   /** 本地先移除，再让主进程撤回；已交给模型时返回 false，并保留对话流里的那条 */
   unqueue(conversationId: string, id: string): Promise<QueuedItem | null>;
   takeReturned(conversationId: string): QueuedItem[];
+  /** 别的会话送来的排队消息退回输入框；会话没打开时先留着 */
+  returnInbound(conversationId: string, items: InboundMessage[]): void;
   /** 会话 → 分叉点摘要 */
   branches: Record<string, Record<string, BranchInfo> | undefined>;
   refreshBranches(conversationId: string): void;
   switchBranch(conversationId: string, anchor: string, index: number): Promise<void>;
 
   load(conversationId: string, force?: boolean): Promise<void>;
+  /** 别的窗口换了回复分支：这个窗口读过的消息作废，重新拉取 */
+  reload(conversationId: string): Promise<void>;
   setMessages(conversationId: string, msgs: CanonicalMessage[]): void;
   handle(e: AgentEvent & { conversationId: string }): void;
   syncActiveRuns(): Promise<void>;
@@ -100,6 +116,11 @@ export const useChat = create<ChatState>((set, get) => ({
     return items;
   },
 
+  returnInbound(conversationId, items) {
+    const { returned } = get();
+    set({ returned: { ...returned, [conversationId]: [...(returned[conversationId] ?? []), ...items.map(fromInbound)] } });
+  },
+
   refreshBranches(conversationId) {
     void api.conversations.branches(conversationId).then((b) => set({ branches: { ...get().branches, [conversationId]: b } }));
   },
@@ -123,6 +144,11 @@ export const useChat = create<ChatState>((set, get) => ({
     }
   },
 
+  async reload(conversationId) {
+    // 没读过的会话打开时自然是最新的；读过但不在屏幕上的也要更新，切回去时不会再拉取
+    if (get().messages[conversationId]) await get().load(conversationId, true);
+  },
+
   setMessages(conversationId, msgs) {
     set({ messages: { ...get().messages, [conversationId]: msgs } });
   },
@@ -130,10 +156,12 @@ export const useChat = create<ChatState>((set, get) => ({
   async syncActiveRuns() {
     const runs = await api.chat.activeRuns();
     const next = { ...get().runs };
+    const queued = { ...get().queued };
     for (const r of runs) {
       next[r.conversationId] ??= { runId: r.runId, startedAt: Date.now(), live: null, progress: {}, approvals: [], running: {} };
+      if (r.inbound) queued[r.conversationId] = withInbound(queued[r.conversationId] ?? [], r.inbound);
     }
-    set({ runs: next });
+    set({ runs: next, queued });
   },
 
   handle(e) {
@@ -236,7 +264,7 @@ export const useChat = create<ChatState>((set, get) => ({
         if (run) patchRun({ compacted: e.summary });
         break;
       case 'queue_updated': {
-        const list = s.queued[cid] ?? [];
+        const list = withInbound(s.queued[cid] ?? [], e.inbound);
         const keep = new Set(e.ids);
         const back = new Set(e.returned ?? []);
         const returned = list.filter((q) => back.has(q.id));

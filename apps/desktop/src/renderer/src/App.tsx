@@ -4,6 +4,7 @@ import { api, onEvent } from './lib/api';
 import { useApp } from './stores/app';
 import { useChat } from './stores/chat';
 import { Sidebar } from './features/sidebar/Sidebar';
+import { finishDeletes } from './features/sidebar/actions';
 import { SplitView } from './features/chat/SplitView';
 import { MIN_SPLIT_WIDTH, splitSides } from './lib/split';
 import { syncWindowConversation } from './lib/window-scope';
@@ -13,6 +14,7 @@ import { ScheduledView } from './features/scheduled/ScheduledView';
 import { ArchivedView } from './features/sidebar/ArchivedView';
 import { useChanges } from './stores/changes';
 import { usePr } from './stores/pr';
+import { useSession } from './stores/session';
 import { useSideChat } from './stores/side-chat';
 import { handleSuggestionEvent } from './stores/suggestions';
 import { SettingsDialog } from './features/settings/SettingsDialog';
@@ -91,14 +93,22 @@ function useEventBridge(): void {
   useEffect(() => {
     const offs = [
       onEvent('agent:event', (e) => useChat.getState().handle(e)),
+      onEvent('queue:returned', ({ conversationId, items }) => useChat.getState().returnInbound(conversationId, items)),
       onEvent('conversation:updated', (c) => useApp.getState().upsertConversation(c)),
       onEvent('conversation:deleted', ({ id }) => useApp.getState().removeConversation(id)),
+      onEvent('conversation:undo-lost', () => finishDeletes(false)),
       // 删除独立副本时，用过它的会话也会改指向，所以会话列表一起重新拉取
       onEvent('projects:changed', () => {
         void useApp.getState().refreshProjects();
         void useApp.getState().refreshConversations();
       }),
       onEvent('settings:changed', (settings) => useApp.setState({ settings })),
+      // 拉取失败时保留现有内容，不打扰没在操作的这个窗口
+      onEvent('providers:changed', () => void useApp.getState().refreshProviders().catch(() => undefined)),
+      onEvent('conversation:state-changed', ({ id, part }) => {
+        const synced = part === 'messages' ? useChat.getState().reload(id) : useSession.getState().sync(id);
+        void synced.catch(() => undefined);
+      }),
       // 改动合计跟着文件变化和每轮结束刷新；只管屏幕上的会话，别的会话打开时再算
       onEvent('files:changed', () => {
         const { main, split } = splitSides(useApp.getState());
@@ -112,6 +122,7 @@ function useEventBridge(): void {
       onEvent('side:event', (e) => useSideChat.getState().handle(e)),
       onEvent('agent:event', handleSuggestionEvent),
       onEvent('pr:autofix-stopped', ({ conversationIds }) => usePr.getState().autoFixStopped(conversationIds)),
+      onEvent('pr:autofix-changed', ({ conversationId, enabled }) => usePr.getState().autoFixChanged(conversationId, enabled)),
     );
     void useChat.getState().syncActiveRuns().then(restoreApprovals);
     return () => offs.forEach((off) => off());
@@ -159,6 +170,10 @@ export function App(): ReactElement | null {
   useEffect(() => {
     if (ready) syncWindowConversation(activeId);
   }, [ready, activeId]);
+  useEffect(() => {
+    // 等加载完：要告诉用户的话得有地方显示，文字也要按设置里的语言
+    if (ready) finishDeletes(true);
+  }, [ready]);
   useThemeSync();
   useEventBridge();
   useGlobalShortcuts();

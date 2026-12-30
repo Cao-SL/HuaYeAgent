@@ -1,7 +1,9 @@
 import { toast, toastUndo } from '@huaye/ui';
 import type { ConversationRecord, ProjectRecord } from '@huaye/shared';
-import { api } from '../../lib/api';
+import type { KeptWorktree } from '../../../../shared/api';
+import { api, isMac } from '../../lib/api';
 import { displayTitle } from '../../lib/format';
+import { keptText } from '../../lib/worktree-notice';
 import { t } from '../../i18n/core';
 import { useApp } from '../../stores/app';
 import { useChat } from '../../stores/chat';
@@ -9,13 +11,59 @@ import { attempt } from '../panel/shared';
 
 /** 会话级操作：侧栏、标题栏菜单、命令面板共用，保证行为和提示一致 */
 
+/** 已删除、还能撤销的会话：撤销令牌 → 所在项目。撤销后要接着用原来的独立副本，这期间不能被别处清理掉 */
+const undoableDeletes = new Map<string, string | undefined>();
+
 export async function deleteConversation(c: ConversationRecord): Promise<void> {
+  const { projects, conversations } = useApp.getState();
+  const ownsCopy = projects.some((p) => p.id === c.projectId && p.parentId) && !conversations.some((x) => x.id !== c.id && x.projectId === c.projectId);
   const token = await api.conversations.delete(c.id);
   useApp.getState().removeConversation(c.id);
-  toastUndo(t('sidebar.deleted', { title: displayTitle(c.title) }), () => {
-    void api.conversations.undoDelete(token).then((restored) => {
-      if (restored) useApp.getState().upsertConversation(restored);
-    });
+  // 空令牌：会话已经在别处删掉了，没有可撤销的
+  if (!token) return;
+  undoableDeletes.set(token, c.projectId);
+  const settle = (): void => {
+    if (undoableDeletes.delete(token)) void finalizeDelete(token);
+  };
+  toastUndo(
+    t('sidebar.deleted', { title: displayTitle(c.title) }),
+    () => {
+      if (!undoableDeletes.delete(token)) return;
+      void api.conversations.undoDelete(token).then((restored) => {
+        if (restored) useApp.getState().upsertConversation(restored);
+      });
+    },
+    // 跟着提示走而不是另设定时器，理由同 use-delayed-delete。
+    // 关窗口、重新加载时走不到这里，由主进程发现窗口不在了再收尾，见 finishDeletes
+    { ...(ownsCopy ? { description: t('worktree.delete.hint') } : {}), onAutoClose: settle, onDismiss: settle },
+  );
+}
+
+async function finalizeDelete(token: string): Promise<void> {
+  const kept = await attempt(() => api.conversations.finalizeDelete(token), t('worktree.removeFailed'));
+  if (kept) noticeKeptCopies([kept]);
+}
+
+/**
+ * 收尾提示已经不在了的删除。窗口刚加载时调用一次（fresh），别的窗口带着提示关掉时由剩下的窗口调用。
+ * 后台进行的，失败了不打扰：主进程记着没做完的，下次启动会再试
+ */
+export function finishDeletes(fresh: boolean): void {
+  void api.conversations.finishDeletes(fresh).then(noticeKeptCopies, () => undefined);
+}
+
+/** 没清理的独立副本：里面可能有还没提交的工作，告诉用户在哪，由用户自己处理 */
+export function noticeKeptCopies(kept: readonly KeptWorktree[]): void {
+  const [first] = kept;
+  if (!first) return;
+  const { title, description } = keptText(kept);
+  toast(title, {
+    description,
+    // 之后界面上没有别的地方能找到它，给足时间
+    duration: 15_000,
+    // 排版理由同 askAboutChanges；路径中间没有空格，要允许断开
+    classNames: { toast: 'flex-wrap justify-end', content: 'basis-full!', description: 'break-words' },
+    action: { label: t(isMac ? 'common.showInFinder' : 'common.showInExplorer'), onClick: () => void api.system.showItemInFolder(first.path) },
   });
 }
 
@@ -61,11 +109,12 @@ async function archive(
   );
 }
 
-/** 副本里还有别的未归档会话、有会话正在运行，或者正在里面写新会话 */
+/** 副本里还有别的未归档会话、有会话正在运行、刚删除的会话还能撤销，或者正在里面写新会话 */
 function copyInUse(copy: ProjectRecord, exceptId: string): boolean {
   const { conversations, activeId, draftProjectId } = useApp.getState();
   const { runs } = useChat.getState();
   if (activeId === null && draftProjectId === copy.id) return true;
+  if ([...undoableDeletes.values()].includes(copy.id)) return true;
   return conversations.some((c) => c.projectId === copy.id && (!!runs[c.id] || (c.id !== exceptId && !c.archivedAt)));
 }
 

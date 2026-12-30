@@ -43,6 +43,11 @@ export function GoalBar({ conversationId }: { conversationId: string | null }): 
     if (editing) inputRef.current?.select();
   }, [editing]);
 
+  // 目标可能正编辑着就被别的窗口清除；不退出编辑态的话，下次设置目标时会直接带着旧草稿打开
+  useEffect(() => {
+    if (!goal) setEditing(false);
+  }, [goal]);
+
   if (!goal) return null;
 
   const commit = () => {

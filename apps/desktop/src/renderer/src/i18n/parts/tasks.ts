@@ -2,6 +2,8 @@
 export const tasksZh = {
   'tasks.empty': '没有后台任务',
   'tasks.emptyDesc': 'AI 放到后台运行的命令和子代理会出现在这里。',
+  'tasks.loadFailed': '无法读取后台任务',
+  'tasks.loadFailedDesc': '已经在运行的命令不受影响。',
   'tasks.commands': '后台命令',
   'tasks.subagents': '子代理',
   'tasks.subagentUntitled': '未命名的子代理',
@@ -22,6 +24,8 @@ export const tasksZh = {
 export const tasksEn: Record<keyof typeof tasksZh, string> = {
   'tasks.empty': 'No background tasks',
   'tasks.emptyDesc': 'Commands the AI runs in the background and its subagents appear here.',
+  'tasks.loadFailed': 'Couldn’t load background tasks',
+  'tasks.loadFailedDesc': 'Commands that are already running aren’t affected.',
   'tasks.commands': 'Background commands',
   'tasks.subagents': 'Subagents',
   'tasks.subagentUntitled': 'Untitled subagent',

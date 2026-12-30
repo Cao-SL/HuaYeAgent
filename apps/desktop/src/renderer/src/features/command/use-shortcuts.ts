@@ -98,7 +98,8 @@ export function runCommand(command: string): void {
       requestAnimationFrame(focusComposer);
       return;
     case 'close-session':
-      // 关闭只是回到新会话页，会话本身留在侧栏；要收起来用归档
+      // 分屏时只关有焦点的一侧，另一侧还要接着用；不在分屏时回到新会话页，会话本身留在侧栏，要收起来用归档
+      if (app.splitId) return app.closeSplit();
       app.newConversation();
       requestAnimationFrame(focusComposer);
       return;

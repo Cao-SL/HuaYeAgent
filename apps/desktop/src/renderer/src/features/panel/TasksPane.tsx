@@ -191,11 +191,27 @@ function Group({ title, children }: { title: string; children: ReactNode }): Rea
   );
 }
 
+function RetryButton({ conversationId }: { conversationId: string }): ReactElement {
+  const t = useT();
+  const [retrying, setRetrying] = useState(false);
+  const retry = async (): Promise<void> => {
+    setRetrying(true);
+    await useTasks.getState().refresh(conversationId);
+    setRetrying(false);
+  };
+  return (
+    <Button size="sm" loading={retrying} onClick={() => void retry()}>
+      {t('common.retry')}
+    </Button>
+  );
+}
+
 /** 当前会话的后台命令和正在运行的子代理 */
 export function TasksPane({ visible }: { visible: boolean; projectId?: string }): ReactElement {
   const t = useT();
   const cid = useActiveConversation()?.id;
   const tasks = useBackgroundTasks(cid);
+  const failed = useTasks((s) => !!cid && !!s.failed[cid]);
   const subagents = useRunningSubagents(cid);
   const commandRunning = !!tasks?.some((x) => x.status === 'running');
   const now = useNow(visible && (commandRunning || subagents.length > 0));
@@ -208,6 +224,17 @@ export function TasksPane({ visible }: { visible: boolean; projectId?: string })
     return () => clearInterval(timer);
   }, [visible, cid, commandRunning]);
 
+  if (cid && failed && !subagents.length) {
+    return (
+      <EmptyState
+        className="flex-1"
+        icon={<ListChecks />}
+        title={t('tasks.loadFailed')}
+        description={t('tasks.loadFailedDesc')}
+        action={<RetryButton conversationId={cid} />}
+      />
+    );
+  }
   // 还没取到时先留白，免得空状态闪一下
   if (cid && !tasks && !subagents.length) return <div className="flex-1" />;
   if (!tasks?.length && !subagents.length) {
@@ -223,6 +250,15 @@ export function TasksPane({ visible }: { visible: boolean; projectId?: string })
             <SubagentRow key={a.callId} agent={a} now={now} />
           ))}
         </Group>
+      )}
+      {cid && failed && (
+        // 子代理的状态来自对话，读不到后台命令时照样能显示
+        <div className="flex items-center gap-2 px-2">
+          <p role="alert" className="min-w-0 flex-1 text-sm text-secondary">
+            {t('tasks.loadFailed')}
+          </p>
+          <RetryButton conversationId={cid} />
+        </div>
       )}
       {sorted.length > 0 && (
         <Group title={t('tasks.commands')}>

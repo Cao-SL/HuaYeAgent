@@ -24,6 +24,8 @@ interface SessionState {
   compacting: Record<string, boolean | undefined>;
 
   load(conversationId: string): Promise<void>;
+  /** 别的窗口改了目标或 /clear 的起点：这个窗口读过的话重新读取 */
+  sync(conversationId: string): Promise<void>;
   /** conversationId 为 null 时设置草稿目标 */
   setGoal(conversationId: string | null, goal: string | null): Promise<void>;
   /** 首条消息创建会话后，把草稿目标存到新会话 */
@@ -60,6 +62,19 @@ export const useSession = create<SessionState>((set, get) => {
     async load(cid) {
       const [goal, start] = await Promise.all([api.conversations.goal(cid), api.conversations.contextStart(cid)]);
       set({ goals: { ...get().goals, [cid]: goal }, starts: { ...get().starts, [cid]: start } });
+    },
+
+    async sync(cid) {
+      const { goals, starts, load } = get();
+      // 还没读过的会话打开时自然是最新的
+      if (goals[cid] === undefined && starts[cid] === undefined) return;
+      const before = starts[cid] ?? null;
+      await load(cid);
+      const start = get().starts[cid] ?? null;
+      if (start === before) return;
+      // 用量估算跟着起点走，否则这边的圆环还停在清空之前（或之后）的数
+      const msgs = useChat.getState().messages[cid] ?? [];
+      patch('estimates', cid, start && msgs.at(-1)?.id === start ? { afterId: start, tokens: baselineTokens(msgs) } : undefined);
     },
 
     async setGoal(cid, goal) {

@@ -8,6 +8,7 @@ import {
   FileText,
   Folder,
   MessageCircleQuestion,
+  MessagesSquare,
   Paperclip,
   Sparkles,
   Square,
@@ -24,7 +25,7 @@ import { filterByQuery, isGoalClear, matchCommands, parseSlash } from '../../lib
 import { DRAFT_GOAL, useSession } from '../../stores/session';
 import type { QueuedItem } from '../../stores/chat';
 import { api, modKey } from '../../lib/api';
-import { basename, fileToBase64, formatBytes } from '../../lib/format';
+import { basename, displayTitle, fileToBase64, formatBytes } from '../../lib/format';
 import { useApp, useCurrentProject, useIsFocusedSide, useScopedConversationId } from '../../stores/app';
 import { openSideChat, useSideChat } from '../../stores/side-chat';
 import { useSuggestions } from '../../stores/suggestions';
@@ -683,20 +684,34 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
         {queued.length > 0 && (
           <ul aria-label={t('composer.queue.label')} className="flex flex-col gap-0.5 border-b border-border px-2 py-1.5">
             {queued.map((q) => {
-              const label = q.text.trim() || q.attachments.map((a) => a.name).join('、');
+              // 开头的来源说明是给模型看的，这里另外标出来源，只显示原话
+              const label = q.from ? q.from.message : q.text.trim() || q.attachments.map((a) => a.name).join('、');
+              const source = q.from && displayTitle(q.from.title);
               return (
                 <li key={q.id} className="animate-rise-in flex h-8 items-center gap-2 rounded-md pr-1 pl-2 hover:bg-subtle">
                   <Clock3 className="size-3.5 shrink-0 text-tertiary" strokeWidth={1.75} />
                   <Tooltip content={label.slice(0, 300)}>
                     <button
                       type="button"
-                      aria-label={t('composer.queue.edit', { text: label.slice(0, 80) })}
+                      aria-label={
+                        source
+                          ? t('cross.queue.edit', { title: source, text: label.slice(0, 80) })
+                          : t('composer.queue.edit', { text: label.slice(0, 80) })
+                      }
                       onClick={() => void pullBack(q.id)}
                       className="min-w-0 flex-1 truncate rounded-sm text-left text-sm text-secondary hover:text-primary"
                     >
                       {label}
                     </button>
                   </Tooltip>
+                  {source && (
+                    <Tooltip content={t('cross.queue.from', { title: source })}>
+                      <span className="flex max-w-[35%] shrink-0 items-center gap-1 text-xs text-secondary">
+                        <MessagesSquare className="size-3 shrink-0" strokeWidth={1.75} />
+                        <span className="truncate">{t('cross.queue.from', { title: source })}</span>
+                      </span>
+                    </Tooltip>
+                  )}
                   {q.attachments.length > 0 && q.text.trim() ? (
                     <span className="flex shrink-0 items-center gap-1 text-xs text-tertiary">
                       <Paperclip className="size-3" strokeWidth={1.75} />

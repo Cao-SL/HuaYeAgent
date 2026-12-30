@@ -15,7 +15,6 @@ import {
   IconButton,
   Tooltip,
   cn,
-  toast,
 } from '@huaye/ui';
 import type { ConversationRecord } from '@huaye/shared';
 import { api, isMac, isWin, modKey } from '../../lib/api';
@@ -23,6 +22,7 @@ import { displayTitle } from '../../lib/format';
 import { TRANSCRIPT_MODES, useApp, useIsFocusedSide, useScopedConversationId, type PaneId, type TranscriptMode } from '../../stores/app';
 import { TRANSCRIPT_LABELS } from '../command/use-shortcuts';
 import { useChanges } from '../../stores/changes';
+import { exportToFile, useExporting } from '../../stores/exports';
 import { useRunningTaskCount } from '../../stores/tasks';
 import { PANES, PANE_TOGGLES } from '../panel/registry';
 import { archiveConversation, deleteConversation, unarchiveConversation } from '../sidebar/actions';
@@ -125,6 +125,7 @@ function RunningCount({ conversationId }: { conversationId: string }): ReactElem
 function TitleMenu({ conv, onRename }: { conv: ConversationRecord; onRename(): void }): ReactElement {
   const t = useT();
   const transcript = useApp((s) => s.transcript);
+  const exporting = useExporting('markdown', conv.id);
   const update = (patch: Partial<ConversationRecord>) =>
     void api.conversations.update(conv.id, patch).then((c) => useApp.getState().upsertConversation(c));
   return (
@@ -171,7 +172,8 @@ function TitleMenu({ conv, onRename }: { conv: ConversationRecord; onRename(): v
         )}
         <DropdownMenuItem
           icon={<Download />}
-          onSelect={() => void api.conversations.exportMarkdown(conv.id).then((ok) => ok && toast.success(t('chat.exported')))}
+          disabled={exporting}
+          onSelect={() => void exportToFile('markdown', conv.id)}
         >
           {t('sidebar.exportMarkdown')}
         </DropdownMenuItem>

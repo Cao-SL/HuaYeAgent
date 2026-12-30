@@ -44,6 +44,8 @@ import {
   type ContentBlock,
   type ConversationRecord,
   type EngineRoute,
+  type InboundMessage,
+  type MessageSource,
   type PermissionRule,
   type ProjectRecord,
   type TurnContext,
@@ -73,7 +75,7 @@ import { appendTurnNote, autoVerifyTurnNote, createAutoVerify, type VerifyState 
 import { hostToolName } from './cli-host-tools';
 import { buildCliSystemPrompt, hasUnsupportedAttachments, runCliTurn, withTurnContext } from './cli-engine';
 import { afterContextStart, cliSessionKey, contextStartKey, goalKey, normalizeGoal } from './session-state';
-import { InputQueue, type RunReason } from './input-queue';
+import { InputQueue, type Queued, type RunReason } from './input-queue';
 import { placeRunEnd, type RunEndEvent } from './run-end';
 import { mt, mtText } from './i18n';
 import { anchorAt, fork, startOf, summarize, switchTo, type BranchBook } from './branches';
@@ -90,7 +92,12 @@ interface QueuedInput {
   text: string;
   attachments: Attachment[];
   opts: RunOptions;
+  /** 由另一个会话送来；用户自己发的没有 */
+  from?: MessageSource;
 }
+
+const toInbound = (items: ReadonlyArray<Queued<QueuedInput>>): InboundMessage[] =>
+  items.flatMap(({ id, text, from }) => (from ? [{ id, text, from }] : []));
 
 interface ActiveRun {
   runId: string;
@@ -118,6 +125,8 @@ export interface AgentServiceDeps {
   dataDir: string;
   broadcast(event: AgentEvent & { conversationId: string }): void;
   conversationUpdated(c: ConversationRecord): void;
+  /** 把别的会话送来、没来得及处理的消息放进那个会话的输入框；没有窗口能接时返回 false */
+  returnToComposer?(conversationId: string, items: InboundMessage[]): boolean;
   notify(title: string, body: string): void;
   extraTools?(): import('@huaye/agent-core').Tool<unknown, ToolServices>[];
   /** 主进程自己实现的工具（浏览器、后台任务、跨会话…），见 main/tools；两种引擎都能用 */
@@ -174,7 +183,10 @@ export class AgentService {
   constructor(private readonly d: AgentServiceDeps) {}
 
   activeRuns(): RunState[] {
-    return [...this.runs.values()].map((r) => ({ conversationId: r.conversationId, runId: r.runId }));
+    return [...this.runs.values()].map((r) => {
+      const inbound = toInbound(this.queue.items(r.conversationId));
+      return { conversationId: r.conversationId, runId: r.runId, ...(inbound.length ? { inbound } : {}) };
+    });
   }
 
   /** 停在等用户批准的会话 */
@@ -184,7 +196,8 @@ export class AgentService {
 
   // ───────────────────────── 入口 ─────────────────────────
 
-  async send(input: SendInput): Promise<SendResult> {
+  /** from：由另一个会话送来时给出，排队期间界面据此显示来源 */
+  async send(input: SendInput, from?: MessageSource): Promise<SendResult> {
     const { store } = this.d;
     let conv = store.getConversation(input.conversationId);
     if (!conv) throw new Error(mt('error.conversationMissing'));
@@ -197,7 +210,7 @@ export class AgentService {
 
     const active = this.runs.get(conv.id);
     if (active) {
-      const r = this.enqueue(conv.id, active.runId, input);
+      const r = this.enqueue(conv.id, active.runId, input, from);
       if (input.steer) active.interrupter.interrupt();
       return r;
     }
@@ -347,7 +360,7 @@ export class AgentService {
 
   unqueue(conversationId: string, id: string): boolean {
     if (!this.queue.remove(conversationId, id)) return false;
-    this.emitQueue(conversationId, this.runs.get(conversationId)?.runId ?? '', this.queue.ids(conversationId));
+    this.emitQueue(conversationId, this.runs.get(conversationId)?.runId ?? '');
     return true;
   }
 
@@ -393,28 +406,38 @@ export class AgentService {
 
   // ───────────────────────── 内部 ─────────────────────────
 
-  private enqueue(conversationId: string, runId: string, input: SendInput): SendResult {
+  private enqueue(conversationId: string, runId: string, input: SendInput, from?: MessageSource): SendResult {
     const attachments = input.attachments ?? [];
     if (!input.text.trim() && !attachments.length) throw new Error(mt('error.emptyMessage'));
     const queuedId = this.queue.add(conversationId, {
       text: input.text,
       attachments,
       opts: { thinking: input.thinking, thinkingEffort: input.thinkingEffort },
+      ...(from ? { from } : {}),
     });
     if (!queuedId) throw new Error(mt('error.queueFull', { count: QUEUE_LIMIT }));
-    this.emitQueue(conversationId, runId, this.queue.ids(conversationId));
+    this.emitQueue(conversationId, runId);
     return { conversationId, runId, queuedId };
   }
 
-  private emitQueue(conversationId: string, runId: string, ids: string[], returned?: string[]): void {
-    this.d.broadcast({ type: 'queue_updated', runId, ids, ...(returned?.length ? { returned } : {}), conversationId });
+  private emitQueue(conversationId: string, runId: string, returned: string[] = []): void {
+    const items = this.queue.items(conversationId);
+    const inbound = toInbound(items);
+    this.d.broadcast({
+      type: 'queue_updated',
+      runId,
+      ids: items.map((q) => q.id),
+      ...(returned.length ? { returned } : {}),
+      ...(inbound.length ? { inbound } : {}),
+      conversationId,
+    });
   }
 
   /** 取走整个队列并转成用户消息。先同步摘下再 await，期间新到的排队项留给下一次 */
   private async takeQueued(conversationId: string, runId: string): Promise<CanonicalMessage[]> {
     const items = this.queue.take(conversationId);
     if (!items.length) return [];
-    this.emitQueue(conversationId, runId, []);
+    this.emitQueue(conversationId, runId);
     const out: CanonicalMessage[] = [];
     for (const q of items) {
       const content = await this.buildUserContent(q.text, q.attachments, conversationId);
@@ -431,7 +454,21 @@ export class AgentService {
     const conv = this.d.store.getConversation(conversationId);
     const r = this.queue.settle(conversationId, conv ? reason : undefined);
     if (r.action === 'restart' && conv) this.start(conv, { ...r.last.opts, drainQueued: true });
-    else if (r.action === 'return') this.emitQueue(conversationId, runId, [], r.ids);
+    else if (r.action === 'return') {
+      this.emitQueue(conversationId, runId, r.items.filter((q) => !q.from).map((q) => q.id));
+      const inbound = toInbound(r.items);
+      if (conv && inbound.length) this.returnInbound(conversationId, inbound);
+    }
+  }
+
+  /** 别的会话送来的消息与用户自己排队的同样处理：退回输入框。没有窗口能接时写进会话记录，否则就丢了 */
+  private returnInbound(conversationId: string, items: InboundMessage[]): void {
+    if (this.d.returnToComposer?.(conversationId, items)) return;
+    const { store } = this.d;
+    for (const { text } of items) {
+      store.appendMessage(conversationId, { id: newId('msg'), role: 'user', content: [{ type: 'text', text }], createdAt: Date.now() });
+    }
+    this.d.conversationUpdated(store.getConversation(conversationId)!);
   }
 
   private async buildUserContent(text: string, attachments: Attachment[], conversationId: string): Promise<ContentBlock[]> {

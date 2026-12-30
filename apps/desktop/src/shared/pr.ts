@@ -31,9 +31,10 @@ export function checksSummary(checks: readonly PrCheck[]): 'none' | 'passed' | '
 /**
  * 当前分支现在能不能新建 PR。gh 会一直返回分支上最近的 PR，哪怕已经合并或关闭；
  * 在同一分支上接着工作时要允许再建一个。有没有新提交交给 gh 判断。
+ * 默认分支不能向自己提 PR。
  */
 export function canCreatePr(status: PrStatus): boolean {
-  return status.availability === 'ok' && !!status.branch && status.pr?.state !== 'open';
+  return status.availability === 'ok' && !!status.branch && status.pr?.state !== 'open' && !status.onDefaultBranch;
 }
 
 /** 从检查链接里取 GitHub Actions 的运行 ID；其他 CI 的链接返回 undefined */
@@ -71,4 +72,25 @@ export function buildPrFixMessage(pr: Pick<PrInfo, 'number' | 'title' | 'url' | 
     '',
     sections.join('\n\n'),
   ].join('\n');
+}
+
+/** 这些状态下 GitHub 认为现在就能合并，`gh pr merge --auto` 不会等检查，而是立刻合并 */
+const MERGES_AT_ONCE = new Set(['CLEAN', 'HAS_HOOKS', 'UNSTABLE']);
+
+/**
+ * 检查还没通过，但仓库没有要求检查通过才能合并：这时「通过后自动合并」做不到它说的事。
+ * 主进程在合并前会再查一次；这里让界面事先说明，不用等用户点了确认才报错。
+ */
+export function autoMergeWouldNotWait(pr: Pick<PrInfo, 'mergeState' | 'checks'>): boolean {
+  return !!pr.mergeState && MERGES_AT_ONCE.has(pr.mergeState) && checksSummary(pr.checks) === 'not-passed';
+}
+
+/** 检查通常在 PR 创建后几十秒内登记 */
+const CHECKS_REGISTER_MS = 2 * 60_000;
+
+/** 刚创建、还没有任何检查：多半是还没登记，不能说成「没有检查」 */
+export function checksNotRegisteredYet(pr: Pick<PrInfo, 'createdAt' | 'checks' | 'state'>, now: number): boolean {
+  if (pr.state !== 'open' || pr.checks.length > 0 || !pr.createdAt) return false;
+  const age = now - Date.parse(pr.createdAt);
+  return age >= 0 && age < CHECKS_REGISTER_MS;
 }

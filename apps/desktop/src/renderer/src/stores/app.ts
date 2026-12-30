@@ -67,6 +67,8 @@ export interface PanelState {
   width: number;
   /** 打开的文件（相对项目根） */
   filePath?: string;
+  /** 打开文件后要跳到的行。每次请求都是新对象：连点两次同一处，翻走之后也能再跳回来 */
+  fileTarget?: { path: string; line: number };
   deckId?: string;
 }
 
@@ -127,7 +129,8 @@ interface AppState extends SplitState {
   setTranscript(mode: TranscriptMode): void;
   /** 普通 → 带思考 → 详细 → 普通 */
   cycleTranscript(): TranscriptMode;
-  openPanel(tab: PanelTab, extra?: Partial<Pick<PanelState, 'filePath' | 'deckId' | 'changesView'>>): void;
+  /** line 和 filePath 一起给：打开文件并跳到那一行 */
+  openPanel(tab: PanelTab, extra?: Partial<Pick<PanelState, 'filePath' | 'deckId' | 'changesView'>> & { line?: number }): void;
   /** 给了名字就开关那一个面板；不给则收起 / 恢复整列 */
   togglePanel(tab?: PanelTab): void;
   /** 给了名字只关那一个；不给则全部关掉 */
@@ -330,7 +333,12 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
   removeConversation(id) {
-    set((s) => ({ ...withProject(s, dropFromSplit(s, id)), conversations: s.conversations.filter((c) => c.id !== id) }));
+    set((s) => {
+      const next = withProject(s, dropFromSplit(s, id));
+      // 理由同 newConversation：草稿不留在独立副本里。这个副本可能随会话一起被清理，留着会在已删掉的文件夹里开新会话
+      const parent = s.projects.find((p) => p.id === next.draftProjectId)?.parentId;
+      return { ...next, ...(parent ? { draftProjectId: parent } : {}), conversations: s.conversations.filter((c) => c.id !== id) };
+    });
     persistUi(get());
   },
 
@@ -403,7 +411,10 @@ export const useApp = create<AppState>((set, get) => ({
     }
     const id: PaneId = tab === 'git' ? 'changes' : tab;
     const p = get().panel;
-    const next = withPanes({ ...p, ...extra, ...(tab === 'git' ? { changesView: 'git' as const } : {}) }, insertPane(p.panes, id));
+    const { line, ...patch } = extra ?? {};
+    // 从别的入口打开文件时要清掉上次的目标，否则重新打开同一个文件又会跳过去
+    const target = 'filePath' in patch ? { fileTarget: patch.filePath && line ? { path: patch.filePath, line } : undefined } : {};
+    const next = withPanes({ ...p, ...patch, ...target, ...(tab === 'git' ? { changesView: 'git' as const } : {}) }, insertPane(p.panes, id));
     // 主动打开一个最小化着的面板，就是想看它
     set({ panel: { ...next, focused: id, minimized: next.minimized.filter((x) => x !== id) } });
     persistUi(get());

@@ -43,8 +43,11 @@ export function Toaster({ toastOptions, className, ...props }: ToasterProps) {
           ),
           content: 'flex min-w-0 flex-1 flex-col gap-0.5',
           title: 'font-medium leading-snug',
-          description: 'text-xs text-secondary leading-snug',
+          // sonner 在暗色主题下给说明文字写死了一个接近白色的颜色，优先级比普通类高，要用 ! 盖过
+          description: 'text-xs text-secondary! leading-snug',
           icon: 'flex shrink-0 items-center',
+          // sonner 默认把加载图标绝对定位到提示正中间，和文字分开；这里让它和其它图标一样排在文字前面
+          loader: 'static! transform-none!',
           actionButton: cn(
             'h-6 shrink-0 rounded-sm px-2 text-sm font-medium text-accent transition-colors',
             'hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-accent',

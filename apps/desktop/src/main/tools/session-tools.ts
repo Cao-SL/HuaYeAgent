@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { defineTool, textResult, type ToolOutput } from '@huaye/agent-core';
-import { messageText, summaryOf, type CanonicalMessage, type ContentBlock, type ConversationRecord } from '@huaye/shared';
+import { messageText, summaryOf, type CanonicalMessage, type ContentBlock, type ConversationRecord, type MessageSource } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
 import type { ToolServices } from '@huaye/tools';
 import type { HostTool, HostToolFactory, HostToolScope } from './index';
@@ -23,8 +23,8 @@ export interface SessionToolsDeps {
   isRunning(conversationId: string): boolean;
   /** 会话是否停在等用户批准；没有提供时这种会话显示为「运行中」 */
   isAwaitingApproval?(conversationId: string): boolean;
-  /** 等价于用户在那个会话里发一条消息；对方正在运行时排队 */
-  send(conversationId: string, text: string): Promise<{ queued: boolean }>;
+  /** 等价于用户在那个会话里发一条消息；对方正在运行时排队，from 用来在对方的排队条里显示来源 */
+  send(conversationId: string, text: string, from: MessageSource): Promise<{ queued: boolean }>;
   setArchived(conversationId: string, archived: boolean): ConversationRecord;
   rename(conversationId: string, title: string): ConversationRecord;
   broadcastUpdated(conv: ConversationRecord): void;
@@ -259,8 +259,11 @@ export function sessionTools(d: SessionToolsDeps): HostToolFactory {
           const target = sendTarget(scope, i.session_id);
           if (!quota.take(scope.conversationId, ctx.runId)) throw new Error(`这一轮已经发了 ${MAX_SENDS_PER_RUN} 条消息，不能再发。`);
           try {
-            const { queued } = await d.send(target.id, withSource(find(scope.conversationId).title, i.message));
-            return queued ? '已排队：对方会话正在运行，会在当前步骤之后处理；如果那一轮被停止，这条消息不会送达。' : '已发送，对方会话开始处理。';
+            const { title } = find(scope.conversationId);
+            const { queued } = await d.send(target.id, withSource(title, i.message), { conversationId: scope.conversationId, title, message: i.message });
+            return queued
+              ? '已排队，对方还没有收到：对方会话正在运行，会在当前步骤之后处理。如果那一轮先被停止或出错，这条消息会退回到对方的输入框，由用户决定是否发送；用户也可以撤回它。'
+              : '已发送，对方会话开始处理。';
           } catch (e) {
             quota.refund(scope.conversationId, ctx.runId);
             throw e;

@@ -2,9 +2,9 @@ import { execFile } from 'node:child_process';
 import { mt } from './i18n';
 import { constants, existsSync } from 'node:fs';
 import { appendFile, copyFile, lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { newId } from '@huaye/shared';
-import type { WorktreeStatus } from '../shared/api';
+import { WORKTREE_COPY_LIMITS, type KeptWorktree, type WorktreeSkip, type WorktreeSkipReason, type WorktreeStatus } from '../shared/api';
 import { gitStatus, isGitRepo } from './git';
 import { resolveBin } from './resolve-bin';
 
@@ -16,9 +16,10 @@ const EXCLUDE_ENTRY = '**/.huaye/worktrees/';
 const OLD_EXCLUDE_ENTRY = '.huaye/worktrees/';
 const INCLUDE_FILE = '.worktreeinclude';
 const SLUG_MAX = 40;
-const COPY_MAX_BYTES = 50 * 1024 * 1024;
-const COPY_MAX_FILES = 2000;
-const COPY_MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
+const COPY_MAX_BYTES = WORKTREE_COPY_LIMITS.fileMB * 1024 * 1024;
+const COPY_MAX_TOTAL_BYTES = WORKTREE_COPY_LIMITS.totalGB * 1024 * 1024 * 1024;
+/** 每种跳过原因给界面举几个例子就够，几千个文件名没人看 */
+const SKIP_EXAMPLES = 3;
 /** Windows 上用这些名字建目录会失败 */
 const RESERVED_NAMES = /^(con|prn|aux|nul|com\d|lpt\d)$/;
 
@@ -109,45 +110,51 @@ const inside = (root: string, path: string): boolean => {
 };
 
 /** 把 .worktreeinclude 列出的、被 git 忽略的文件复制进副本。单个文件出问题只跳过：副本已经建好，不该因此失败 */
-async function copyIncluded(from: string, to: string, maxTotalBytes: number): Promise<{ copied: number; skipped: string[] }> {
-  const skipped: string[] = [];
+async function copyIncluded(from: string, to: string, maxTotalBytes: number): Promise<{ copied: number; skipped: WorktreeSkip[] }> {
+  const skips = new Map<WorktreeSkipReason, WorktreeSkip>();
+  const skip = (reason: WorktreeSkipReason, names: readonly string[]): void => {
+    const entry = skips.get(reason) ?? { reason, count: 0, examples: [] };
+    skips.set(reason, entry);
+    entry.count += names.length;
+    entry.examples.push(...names.slice(0, SKIP_EXAMPLES - entry.examples.length));
+  };
   let copied = 0;
   const text = await readFile(join(from, INCLUDE_FILE), 'utf8').catch(() => '');
   const files = new Set<string>();
+  const nested = new Set<string>();
   for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const pattern = line.trim().replace(/\\/g, '/');
     if (!pattern || pattern.startsWith('#')) continue;
     if (pattern.startsWith('/') || /^[a-z]:/i.test(pattern) || pattern.split('/').includes('..')) {
-      skipped.push(`${pattern}（不在项目内）`);
+      skip('outside', [pattern]);
       continue;
     }
     try {
       // 匹配交给 git：只列被忽略的文件，glob 规则也不用自己实现一遍
       const out = await git(from, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', `:(glob)${pattern}`]);
-      // 结尾是 / 的是嵌套仓库，包括其他独立副本
-      for (const f of out.split('\0')) if (f && !f.endsWith('/')) files.add(f);
+      for (const f of out.split('\0')) {
+        if (!f) continue;
+        // 结尾是 / 的是嵌套仓库，git 不会列出里面的文件。其他独立副本也在其中，但没人想复制它们，不必提
+        if (!f.endsWith('/')) files.add(f);
+        else if (!f.startsWith('.huaye/worktrees/')) nested.add(f);
+      }
     } catch {
-      skipped.push(`${pattern}（无法识别）`);
+      skip('invalid', [pattern]);
     }
   }
-  if (!files.size) return { copied, skipped };
+  skip('nestedRepo', [...nested]);
 
   const root = await realpath(from);
-  let handled = 0;
+  const all = [...files];
   let total = 0;
-  let overTotal = 0;
-  for (const rel of files) {
-    if (handled++ >= COPY_MAX_FILES) {
-      skipped.push(`其余 ${files.size - COPY_MAX_FILES} 个文件（最多复制 ${COPY_MAX_FILES} 个）`);
-      break;
-    }
+  for (const rel of all.slice(0, WORKTREE_COPY_LIMITS.files)) {
     const src = join(from, rel);
     try {
       const info = await lstat(src);
       // 符号链接可能指向项目外，复制它等于把外面的内容带进来
-      if (!info.isFile() || !inside(root, await realpath(src))) skipped.push(`${rel}（不是普通文件）`);
-      else if (info.size > COPY_MAX_BYTES) skipped.push(`${rel}（超过 50 MB）`);
-      else if (total + info.size > maxTotalBytes) overTotal++;
+      if (!info.isFile() || !inside(root, await realpath(src))) skip('notFile', [rel]);
+      else if (info.size > COPY_MAX_BYTES) skip('tooLarge', [rel]);
+      else if (total + info.size > maxTotalBytes) skip('overTotal', [rel]);
       else {
         const dest = join(to, rel);
         await mkdir(dirname(dest), { recursive: true });
@@ -156,11 +163,12 @@ async function copyIncluded(from: string, to: string, maxTotalBytes: number): Pr
         copied++;
       }
     } catch (e) {
-      skipped.push(`${rel}（${(e as Error).message}）`);
+      console.warn('[worktree] 没有复制到副本：', rel, e);
+      skip('error', [rel]);
     }
   }
-  if (overTotal) skipped.push(`另有 ${overTotal} 个文件（合计最多复制 1 GB）`);
-  return { copied, skipped };
+  skip('tooMany', all.slice(WORKTREE_COPY_LIMITS.files));
+  return { copied, skipped: [...skips.values()].filter((s) => s.count > 0) };
 }
 
 export interface CreatedWorktree {
@@ -168,7 +176,7 @@ export interface CreatedWorktree {
   path: string;
   branch: string;
   copied: number;
-  skipped: string[];
+  skipped: WorktreeSkip[];
 }
 
 export async function createWorktree(input: {
@@ -230,13 +238,18 @@ export async function worktreeStatus(path: string): Promise<WorktreeStatus> {
   return { exists: true, dirty: changedFiles > 0, changedFiles, unpushed, ...(detached ? { detachedCommits: detached } : {}) };
 }
 
-export async function removeWorktree(input: { projectPath: string; path: string; branch?: string; force?: boolean }): Promise<void> {
-  const { projectPath, path, branch, force = false } = input;
+/** 副本自己的根目录。登记的 path 在项目是仓库子目录时指向副本里的子目录 */
+function worktreeRoot(projectPath: string, path: string): string {
   const base = join(projectPath, WORKTREES_DIR);
   // 只删自己建的目录：path 来自数据库，指到别处时宁可报错
   if (!inside(base, path)) throw new Error(mt('worktree.notOurs'));
-  const slug = relative(base, path).split(sep)[0]!;
-  const root = join(base, slug);
+  return join(base, relative(base, path).split(sep)[0]!);
+}
+
+export async function removeWorktree(input: { projectPath: string; path: string; branch?: string; force?: boolean }): Promise<void> {
+  const { projectPath, path, branch, force = false } = input;
+  const root = worktreeRoot(projectPath, path);
+  const slug = basename(root);
 
   if (existsSync(root)) {
     if (!force) {
@@ -271,4 +284,73 @@ export async function removeWorktree(input: { projectPath: string; path: string;
   } catch {
     // 分支已经不在、或 git 认为没合并：留着，不强删
   }
+}
+
+/**
+ * 只在这个副本里、还没合并到别处的提交数。看副本的分支和它现在的 HEAD：在副本里另开分支工作时，提交在后者上。
+ * 推送到远端的同名分支不算合并：PR 可能还开着。压缩合并认不出来，会当成没合并，结果是多留一个副本，不会丢东西。
+ */
+async function unmergedCommits(projectPath: string, root: string, branch?: string): Promise<number> {
+  const tips: string[] = [];
+  const own = new Set<string>();
+  if (branch && (await succeeds(projectPath, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]))) {
+    tips.push(`refs/heads/${branch}`);
+    own.add(branch);
+  }
+  if (existsSync(root)) {
+    tips.push((await git(root, ['rev-parse', 'HEAD'])).trim());
+    const current = (await git(root, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => '')).trim();
+    if (current) own.add(current);
+  }
+  if (!tips.length) return 0;
+  const names = [...own];
+  return countCommits(projectPath, [
+    ...tips,
+    '--not',
+    'HEAD',
+    ...names.map((b) => `--exclude=${b}`),
+    '--branches',
+    ...names.map((b) => `--exclude=*/${b}`),
+    '--remotes',
+  ]);
+}
+
+/**
+ * 不再有会话使用这个副本时收尾：里面没有没提交的改动、也没有没合并的提交，才连同登记和分支一起删掉，返回 null；
+ * 否则什么都不动，返回保留的原因。不抛错：删除会话、移除项目不该因为清理失败而失败。
+ */
+export async function releaseWorktree(input: {
+  projectPath: string;
+  path: string;
+  branch?: string;
+  /** 确定要删之后、动手之前：停掉还占用着目录的进程 */
+  beforeRemove?(): Promise<void>;
+}): Promise<KeptWorktree | null> {
+  const { projectPath, path, branch } = input;
+  let root = path;
+  try {
+    root = worktreeRoot(projectPath, path);
+    // 目录已经被手动删掉时没有什么可保留的，只清登记；没合并的分支由下面的检查留住
+    if (existsSync(root)) {
+      const { changedFiles } = await worktreeStatus(root);
+      if (changedFiles) return { path: root, reason: 'changes', count: changedFiles };
+      const commits = await unmergedCommits(projectPath, root, branch);
+      if (commits) return { path: root, reason: 'commits', count: commits };
+    }
+    await input.beforeRemove?.();
+    await removeWorktree({ projectPath, path });
+  } catch (e) {
+    console.warn('[worktree] 没有清理独立副本：', root, e);
+    return { path: root, reason: 'failed', detail: e instanceof Error ? e.message : String(e) };
+  }
+  if (branch) {
+    try {
+      // 用 -D：-d 只认上游和当前分支，已经合并到别的分支时也会拒绝；有没有合并上面自己查过，删之前再查一次
+      if ((await unmergedCommits(projectPath, root, branch)) === 0) await git(projectPath, ['branch', '-D', branch]);
+    } catch (e) {
+      // 分支已经不在，或正签出在别处：留着，副本本身已经清理完
+      console.warn('[worktree] 没有删除分支：', branch, e);
+    }
+  }
+  return null;
 }

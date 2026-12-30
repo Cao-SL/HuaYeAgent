@@ -11,27 +11,36 @@ import {
   cn,
   toast,
 } from '@huaye/ui';
-import type { ProjectRecord } from '@huaye/shared';
-import { useT } from '../../i18n';
+import type { ConversationRecord, ProjectRecord } from '@huaye/shared';
+import { useT, type Translator } from '../../i18n';
 import { api, isMac } from '../../lib/api';
 import { PROJECT_PREVIEW_COUNT, toggleKey, useExpandedGroups, visibleItems, type SidebarGroup } from '../../lib/sidebar-list';
 import { useApp } from '../../stores/app';
 import { focusComposer } from '../command/use-shortcuts';
-import { ConversationRow } from './ConversationRow';
+import { ConversationRow, ROW_HEIGHT } from './ConversationRow';
 import { GroupSortMenu } from './GroupSortMenu';
+import { LazyRows } from './LazyRows';
+import { noticeKeptCopies } from './actions';
 
 function setCollapsed(key: string, collapsed: boolean): void {
   const { sidebar, setSidebarPrefs } = useApp.getState();
   if (sidebar.collapsed.includes(key) !== collapsed) setSidebarPrefs({ collapsed: toggleKey(sidebar.collapsed, key) });
 }
 
-async function removeProject(p: ProjectRecord, message: string): Promise<void> {
+async function removeProject(p: ProjectRecord, t: Translator): Promise<void> {
+  const copies = useApp.getState().projects.filter((x) => x.parentId === p.id).length;
+  // 项目马上从列表里消失，清理副本却可能要好几秒，得让人知道还在做什么
+  const busy = copies ? toast.loading(t('worktree.cleaning')) : undefined;
   try {
-    await api.projects.remove(p.id);
+    const kept = await api.projects.remove(p.id);
     await useApp.getState().refreshProjects();
-    toast(message);
+    const cleaned = copies - kept.length;
+    toast(t('sidebar.projectRemoved'), cleaned > 0 ? { description: t('worktree.projectRemoved.cleaned', { count: cleaned }) } : undefined);
+    noticeKeptCopies(kept);
   } catch (e) {
     toast.error((e as Error).message);
+  } finally {
+    if (busy !== undefined) toast.dismiss(busy);
   }
 }
 
@@ -45,7 +54,7 @@ function ProjectMenu({ project, children }: { project: ProjectRecord; children: 
           {isMac ? t('common.showInFinder') : t('common.showInExplorer')}
         </ContextMenuItem>
         <ContextMenuSeparator />
-        <ContextMenuItem danger icon={<X />} onSelect={() => void removeProject(project, t('sidebar.projectRemoved'))}>
+        <ContextMenuItem danger icon={<X />} onSelect={() => void removeProject(project, t)}>
           {t('sidebar.removeFromList')}
         </ContextMenuItem>
       </ContextMenuContent>
@@ -117,6 +126,9 @@ function GroupHeader({ group, collapsed, first }: { group: SidebarGroup; collaps
   return project ? <ProjectMenu project={project}>{header}</ProjectMenu> : header;
 }
 
+/** 写在外面：每次渲染都是同一个函数，LazyRows 才不用重新找当前行 */
+const conversationId = (c: ConversationRecord): string => c.id;
+
 export function SessionGroup({ group, first }: { group: SidebarGroup; first: boolean }): ReactElement {
   const collapsed = useApp((s) => s.sidebar.collapsed.includes(group.key));
   const activeId = useApp((s) => s.activeId);
@@ -134,9 +146,13 @@ export function SessionGroup({ group, first }: { group: SidebarGroup; first: boo
       {group.kind === 'all' ? <GroupSortBar /> : <GroupHeader group={group} collapsed={collapsed} first={first} />}
       {(!collapsed || group.kind === 'all') && (
         <div className="space-y-px">
-          {visible.map((c) => (
-            <ConversationRow key={c.id} c={c} inPinnedGroup={group.kind === 'pinned'} />
-          ))}
+          <LazyRows
+            items={visible}
+            rowHeight={ROW_HEIGHT}
+            revealKey={activeId ?? undefined}
+            keyOf={conversationId}
+            render={(c) => <ConversationRow key={c.id} c={c} inPinnedGroup={group.kind === 'pinned'} />}
+          />
           {group.items.length === 0 && (
             <div className="truncate py-1 pr-2 pl-8 text-xs text-tertiary">
               {group.hasHidden ? t('sidebar.projectAllHidden') : t('sidebar.projectEmpty')}

@@ -97,9 +97,15 @@ describe('readApprovalTarget', () => {
     await expect(readApprovalTarget(request({ paths: [join(outside, 'note.txt')] }))).resolves.toMatchObject({ content: '旧内容\n', binary: false });
   });
 
-  it('文件还不存在时报 ENOENT，审批卡据此当作新建', async () => {
+  it('文件还不存在时返回 null，审批卡据此当作新建；所在文件夹也不存在时一样', async () => {
     const outside = mkdtempSync(join(tmpdir(), 'huaye-extra-'));
-    await expect(readApprovalTarget(request({ paths: [join(outside, 'new.txt')] }))).rejects.toThrow(/ENOENT/);
+    await expect(readApprovalTarget(request({ paths: [join(outside, 'new.txt')] }))).resolves.toBeNull();
+    await expect(readApprovalTarget(request({ paths: [join(outside, 'new-dir', 'new.txt')] }))).resolves.toBeNull();
+  });
+
+  it('读不了的目标仍然报错，不当成新文件', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'huaye-extra-'));
+    await expect(readApprovalTarget(request({ paths: [outside] }))).rejects.toThrow();
   });
 
   it('只认正在等批准的写入：审批不存在、不是写入、路径不是绝对路径都拒绝', async () => {

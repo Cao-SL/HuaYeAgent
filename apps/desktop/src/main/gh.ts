@@ -7,7 +7,7 @@ import { isAbsolute } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import type { PrCheck, PrFailedCheck, PrInfo, PrStatus } from '../shared/api';
-import { actionsRunId, checksSummary, PR_ERROR } from '../shared/pr';
+import { actionsRunId, canCreatePr, checksSummary, PR_ERROR } from '../shared/pr';
 import { commandOverride } from './claude-cli-service';
 import { isGitRepo } from './git';
 import { mt } from './i18n';
@@ -19,6 +19,9 @@ const PUSH_TIMEOUT_MS = 120_000;
 const LOG_TAIL_CHARS = 4000;
 const MERGE_STATE_RETRY_MS = 1500;
 const MERGE_STATE_RETRIES = 3;
+const DEFAULT_BRANCH_TTL_MS = 60 * 60_000;
+/** 没查到多半是网络暂时不通，早点再试 */
+const DEFAULT_BRANCH_RETRY_MS = 10 * 60_000;
 
 interface RunResult {
   /** 正常退出为 0；没能启动或被杀掉时为 null */
@@ -122,8 +125,10 @@ const PrView = z.object({
   mergeable: z.string().nullish(),
   autoMergeRequest: z.unknown(),
   statusCheckRollup: z.array(RollupItem).nullish(),
+  mergeStateStatus: z.string().nullish(),
+  createdAt: z.string().nullish(),
 });
-const PR_FIELDS = 'number,title,url,state,isDraft,headRefName,baseRefName,mergeable,autoMergeRequest,statusCheckRollup';
+const PR_FIELDS = 'number,title,url,state,isDraft,headRefName,baseRefName,mergeable,autoMergeRequest,statusCheckRollup,mergeStateStatus,createdAt';
 
 function checkState(c: RollupItem): PrCheck['state'] {
   // StatusContext 只有 state；CheckRun 没跑完时 conclusion 为空
@@ -214,7 +219,40 @@ function toPrInfo(stdout: string): PrInfo {
     mergeable: v.mergeable === 'MERGEABLE' ? 'mergeable' : v.mergeable === 'CONFLICTING' ? 'conflicting' : 'unknown',
     autoMerge: !!v.autoMergeRequest,
     checks: mapChecks(v.statusCheckRollup ?? []),
+    ...(v.mergeStateStatus ? { mergeState: v.mergeStateStatus } : {}),
+    ...(v.createdAt ? { createdAt: v.createdAt } : {}),
   };
+}
+
+/** 按项目目录缓存：状态每分钟刷新一次，默认分支却很少变，不值得每次多启动一个 gh */
+const defaultBranches = new Map<string, { at: number; name: string | undefined }>();
+
+async function queryDefaultBranch(cwd: string): Promise<string | undefined> {
+  const repo = parseJson(
+    z.object({ defaultBranchRef: z.object({ name: z.string() }).nullish() }),
+    await mustGh(cwd, ['repo', 'view', '--json', 'defaultBranchRef']),
+  );
+  const name = repo.defaultBranchRef?.name;
+  defaultBranches.set(cwd, { at: Date.now(), name });
+  return name;
+}
+
+/** 只用来决定显示什么，查不到时返回 undefined。失败也记下来，免得断网时每次刷新都多等一次超时 */
+async function cachedDefaultBranch(cwd: string): Promise<string | undefined> {
+  const hit = defaultBranches.get(cwd);
+  if (hit && Date.now() - hit.at < (hit.name ? DEFAULT_BRANCH_TTL_MS : DEFAULT_BRANCH_RETRY_MS)) return hit.name;
+  try {
+    return await queryDefaultBranch(cwd);
+  } catch {
+    defaultBranches.set(cwd, { at: Date.now(), name: undefined });
+    return undefined;
+  }
+}
+
+/** 能不能新建 PR 才和默认分支有关，已有打开的 PR 时不查 */
+async function markDefaultBranch(cwd: string, status: PrStatus): Promise<PrStatus> {
+  if (!canCreatePr(status) || (await cachedDefaultBranch(cwd)) !== status.branch) return status;
+  return { ...status, onDefaultBranch: true };
 }
 
 // ───────────── 对外接口 ─────────────
@@ -229,12 +267,12 @@ export async function status(projectPath: string): Promise<PrStatus> {
   const view = await gh(projectPath, ['pr', 'view', '--json', PR_FIELDS]);
   if (view.missing) return { availability: 'no-gh', ...withBranch };
   if (view.timedOut) throw failure(view);
-  if (view.code === 0) return { availability: 'ok', ...withBranch, pr: toPrInfo(view.stdout) };
+  if (view.code === 0) return markDefaultBranch(projectPath, { availability: 'ok', ...withBranch, pr: toPrInfo(view.stdout) });
   // 要先于登录判断：这条提示里也会建议运行 gh auth login
   if (/no git remotes|none of the git remotes/i.test(view.stderr)) return { availability: 'not-github', ...withBranch };
   // 退出码 4 是 gh 约定的「需要登录」；token 失效时是 HTTP 401
   if (view.code === 4 || /gh auth login|HTTP 401|bad credentials/i.test(view.stderr)) return { availability: 'not-logged-in', ...withBranch };
-  if (!branch || /no pull requests? found/i.test(view.stderr)) return { availability: 'ok', ...withBranch };
+  if (!branch || /no pull requests? found/i.test(view.stderr)) return markDefaultBranch(projectPath, { availability: 'ok', ...withBranch });
   throw failure(view);
 }
 
@@ -261,12 +299,9 @@ export async function create(projectPath: string, opts: { title?: string; body?:
 
   const remote = await pushRemote(projectPath, branch);
   if (remote) {
-    // 先确认不在默认分支上再推送：否则点一下「创建 PR」就会把主分支直接推上去
-    const repo = parseJson(
-      z.object({ defaultBranchRef: z.object({ name: z.string() }).nullish() }),
-      await mustGh(projectPath, ['repo', 'view', '--json', 'defaultBranchRef']),
-    );
-    if (repo.defaultBranchRef?.name === branch) throw new Error(PR_ERROR.onDefaultBranch);
+    // 先确认不在默认分支上再推送：否则点一下「创建 PR」就会把主分支直接推上去。
+    // 这里不用缓存：推错了收不回来，值得多查一次
+    if ((await queryDefaultBranch(projectPath)) === branch) throw new Error(PR_ERROR.onDefaultBranch);
     const push = await git(projectPath, ['push', '-u', remote, `refs/heads/${branch}:refs/heads/${branch}`], PUSH_TIMEOUT_MS);
     if (push.code !== 0) throw failure(push);
   }

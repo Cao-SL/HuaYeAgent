@@ -12,7 +12,7 @@ import {
 } from '@huaye/ui';
 import type { ApprovalChoice, ApprovalRequest } from '@huaye/shared';
 import { api } from '../../lib/api';
-import { sameFile } from '../../lib/approval-preview';
+import { sameFile, shortenProjectPaths } from '../../lib/approval-preview';
 import { asInput, toolPath } from '../../lib/tool-call';
 import { useApp } from '../../stores/app';
 import { useT } from '../../i18n';
@@ -45,7 +45,8 @@ export function ApprovalCard({ request, primary }: { request: ApprovalRequest; p
   // 看得到改动时，标题里已有的路径不必再列一遍
   const showPaths = paths.length > 0 && !(preview && call && paths.length === 1 && sameFile(toolPath(asInput(call.input)), paths[0]!, root));
   const lines = preview && preview !== 'loading' ? preview.lines : null;
-  const title = t.text(action.summaryRef, action.summary);
+  const fullTitle = t.text(action.summaryRef, action.summary);
+  const title = shortenProjectPaths(fullTitle, root);
 
   const respond = (choice: ApprovalChoice, fb?: string) => {
     if (busy) return;
@@ -79,7 +80,7 @@ export function ApprovalCard({ request, primary }: { request: ApprovalRequest; p
         <div className="min-w-0 flex-1 px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-medium text-primary">
             <ShieldAlert className="size-4 shrink-0 text-warning" strokeWidth={1.75} />
-            <span className="line-clamp-2 min-w-0 flex-1 break-words" title={title}>
+            <span className="line-clamp-2 min-w-0 flex-1 break-words" title={fullTitle}>
               {title}
             </span>
             {lines && <LineCount lines={lines} />}

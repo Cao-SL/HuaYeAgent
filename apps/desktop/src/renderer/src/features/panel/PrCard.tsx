@@ -38,7 +38,15 @@ import {
   type BadgeTone,
 } from '@huaye/ui';
 import type { PrAvailability, PrCheck, PrInfo, PrStatus } from '../../../../shared/api';
-import { buildPrFixMessage, canCreatePr, checksSummary, PR_ERROR, type PrErrorCode } from '../../../../shared/pr';
+import {
+  autoMergeWouldNotWait,
+  buildPrFixMessage,
+  canCreatePr,
+  checksNotRegisteredYet,
+  checksSummary,
+  PR_ERROR,
+  type PrErrorCode,
+} from '../../../../shared/pr';
 import { api } from '../../lib/api';
 import { useApp } from '../../stores/app';
 import { useChat } from '../../stores/chat';
@@ -97,7 +105,8 @@ function statusNote(t: Translator, status: PrStatus): string {
   if (status.availability === 'no-gh') return t('pr.noGh');
   if (status.availability === 'not-logged-in') return t('pr.notLoggedIn');
   if (status.availability === 'not-github') return t('pr.notGithub');
-  return status.branch ? t('pr.none', { branch: status.branch }) : t('pr.noBranch');
+  if (!status.branch) return t('pr.noBranch');
+  return t(status.onDefaultBranch ? 'pr.onDefaultBranch' : 'pr.none', { branch: status.branch });
 }
 
 /** 当前分支的 PR：标题、检查结果，以及创建、修复、合并。不是 Git 仓库时不显示 */
@@ -173,7 +182,7 @@ export function PrCard({
       </>
     );
   } else {
-    body = <Note text={statusNote(t, status)}>{status.availability === 'ok' && status.branch ? createButton : null}</Note>;
+    body = <Note text={statusNote(t, status)}>{canCreatePr(status) ? createButton : null}</Note>;
   }
 
   return (
@@ -310,7 +319,7 @@ function PrBody({
       </p>
       {open ? (
         <>
-          <Checks checks={pr.checks} />
+          <Checks checks={pr.checks} notYet={checksNotRegisteredYet(pr, Date.now())} />
           {pr.mergeable === 'conflicting' ? (
             <p className="flex items-center gap-1.5 text-xs text-warning">
               <TriangleAlert size={14} strokeWidth={1.75} className="shrink-0" />
@@ -331,10 +340,10 @@ function PrBody({
   );
 }
 
-function Checks({ checks }: { checks: PrCheck[] }): ReactElement {
+function Checks({ checks, notYet }: { checks: PrCheck[]; notYet: boolean }): ReactElement {
   const t = useT();
   const [expanded, setExpanded] = useState(false);
-  if (checks.length === 0) return <p className="text-xs text-tertiary">{t('pr.checks.none')}</p>;
+  if (checks.length === 0) return <p className="text-xs text-tertiary">{t(notYet ? 'pr.checks.notYet' : 'pr.checks.none')}</p>;
 
   const sorted = [...checks].sort((a, b) => CHECK_ORDER.indexOf(a.state) - CHECK_ORDER.indexOf(b.state));
   const list = (
@@ -457,6 +466,8 @@ function MergeControl({ pr, projectId }: { pr: PrInfo; projectId: string }): Rea
   useEffect(() => setConfirming(false), [auto, method]);
 
   if (pr.draft || pr.mergeable === 'conflicting' || (auto && pr.autoMerge)) return null;
+  // 这时「通过后自动合并」会立刻合并；事先说明，不让用户点了确认才知道
+  if (auto && autoMergeWouldNotWait(pr)) return <p className="min-w-0 text-xs break-words text-secondary">{t('pr.error.autoMergeWouldNotWait')}</p>;
 
   const click = async (e: MouseEvent): Promise<void> => {
     if (!confirming) {

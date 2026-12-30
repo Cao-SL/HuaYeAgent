@@ -1,0 +1,123 @@
+import type { BrowserWindow, WebContents } from 'electron';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Store } from '@huaye/storage';
+import type { EventName } from '../shared/api';
+
+type Invoke = (event: { sender: unknown }, channel: string, ...args: unknown[]) => Promise<unknown>;
+const electron = vi.hoisted(() => ({ invoke: undefined as unknown }));
+vi.mock('electron', () => ({
+  app: {},
+  BrowserWindow: class {},
+  dialog: {},
+  ipcMain: { handle: (_channel: string, fn: unknown) => (electron.invoke = fn) },
+  nativeTheme: {},
+  Notification: class {},
+  screen: {},
+  shell: {},
+}));
+
+const { registerIpc } = await import('./ipc');
+type IpcDeps = Parameters<typeof registerIpc>[0];
+
+/** 发起调用的窗口。只用到这两样 */
+const sender = {} as WebContents;
+let closed: Array<() => void>;
+const caller = {
+  id: 7,
+  webContents: sender,
+  isDestroyed: () => false,
+  once: (_event: string, fn: () => void) => closed.push(fn),
+} as unknown as BrowserWindow;
+
+let store: Store;
+let sent: Array<{ event: EventName; payload: unknown; from: unknown }>;
+let agent: { stop(): void; activeRuns(): never[]; setGoal: ReturnType<typeof vi.fn>; setContextStart: ReturnType<typeof vi.fn>; switchBranch: ReturnType<typeof vi.fn> };
+let providers: { invalidate(): void; test: ReturnType<typeof vi.fn>; addModels(): string[] };
+const call = (channel: string, ...args: unknown[]): Promise<unknown> => (electron.invoke as Invoke)({ sender }, channel, ...args);
+
+beforeEach(() => {
+  store = new Store(':memory:');
+  sent = [];
+  closed = [];
+  agent = { stop: () => undefined, activeRuns: () => [], setGoal: vi.fn(() => '目标'), setContextStart: vi.fn(() => true), switchBranch: vi.fn(() => []) };
+  providers = { invalidate: () => undefined, test: vi.fn(async () => ({ ok: true, models: 1 })), addModels: () => ['m'] };
+  // 只给这些处理函数用得到的依赖；别的处理函数在这里不会被调用
+  registerIpc({
+    store,
+    agent,
+    providers,
+    backgroundTasks: { forget: async () => undefined },
+    conversationDeleted: () => undefined,
+    conversationUpdated: () => undefined,
+    prWatch: { setEnabled: (_id: string, on: boolean) => on },
+    getWindow: () => null,
+    windowOf: (s: WebContents) => (s === sender ? caller : null),
+    notifyOthers: (event: EventName, payload: unknown, from: unknown) => sent.push({ event, payload, from }),
+  } as unknown as IpcDeps);
+});
+afterEach(() => store.close());
+
+describe('通知别的窗口', () => {
+  it('服务商和模型的每种修改都通知，且排除发起的窗口', async () => {
+    const rec = (await call('providers.upsert', { name: 'x', protocol: 'openai' })) as { id: string };
+    await call('providers.addModels', rec.id, ['m']);
+    await call('providers.setModelEngine', rec.id, 'm', null);
+    await call('providers.deleteModel', rec.id, 'm');
+    await call('providers.test', rec.id);
+    await call('providers.delete', rec.id);
+    expect(sent).toEqual(Array.from({ length: 6 }, () => ({ event: 'providers:changed', payload: null, from: caller })));
+  });
+
+  it('只读取、测试失败时不通知', async () => {
+    providers.test.mockResolvedValueOnce({ ok: false, error: { kind: 'network', message: '', retryable: true } });
+    await call('providers.list');
+    await call('providers.models');
+    await call('providers.test', 'p');
+    expect(sent).toEqual([]);
+  });
+
+  it('会话目标、/clear 起点、回复分支', async () => {
+    expect(await call('conversations.setGoal', 'c', '目标')).toBe('目标');
+    expect(await call('conversations.setContextStart', 'c', 'm1')).toBe(true);
+    expect(await call('chat.switchBranch', 'c', '^', 1)).toEqual([]);
+    expect(sent).toEqual([
+      { event: 'conversation:state-changed', payload: { id: 'c', part: 'session' }, from: caller },
+      { event: 'conversation:state-changed', payload: { id: 'c', part: 'session' }, from: caller },
+      { event: 'conversation:state-changed', payload: { id: 'c', part: 'messages' }, from: caller },
+    ]);
+  });
+
+  it('运行中被拒绝的修改不通知', async () => {
+    agent.setContextStart.mockReturnValueOnce(false);
+    agent.switchBranch.mockReturnValueOnce(null);
+    await call('conversations.setContextStart', 'c', 'm1');
+    await call('chat.switchBranch', 'c', '^', 1);
+    expect(sent).toEqual([]);
+  });
+
+  it('手动切换持续修复', async () => {
+    await call('pr.setAutoFix', 'c', true);
+    expect(sent).toEqual([{ event: 'pr:autofix-changed', payload: { conversationId: 'c', enabled: true }, from: caller }]);
+  });
+});
+
+it('窗口带着删除的撤销提示关掉时，通知别的窗口收尾，之后不能再撤销', async () => {
+  const make = (title: string): string => store.createConversation({ title, mode: 'ask' }).id;
+  const token = await call('conversations.delete', make('甲'));
+  await call('conversations.delete', make('乙'));
+  // 窗口还开着，别的窗口来收尾时不能动它还能撤销的删除
+  await call('conversations.finishDeletes', false);
+  expect(await call('conversations.undoDelete', token)).toMatchObject({ title: '甲' });
+
+  const late = await call('conversations.delete', make('丙'));
+  expect(closed).toHaveLength(1);
+  closed[0]!();
+  expect(sent).toEqual([{ event: 'conversation:undo-lost', payload: null, from: caller }]);
+  await call('conversations.finishDeletes', false);
+  expect(await call('conversations.undoDelete', late)).toBeNull();
+});
+
+it('要导出的内容已经不在时报错，不能和用户取消一样悄悄结束', async () => {
+  await expect(call('conversations.exportMarkdown', 'gone')).rejects.toThrow();
+  await expect(call('decks.exportPptx', 'gone')).rejects.toThrow();
+});

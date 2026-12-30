@@ -28,6 +28,8 @@ interface PrState {
   setAutoFix(conversationId: string, enabled: boolean): Promise<void>;
   /** 主进程多次修不好，自己关掉了 */
   autoFixStopped(conversationIds: readonly string[]): void;
+  /** 用户在别的窗口里切换了开关 */
+  autoFixChanged(conversationId: string, enabled: boolean): void;
 }
 
 /** 只认最后一次请求：刚执行完操作时，早先发出的请求可能后到，不能盖掉新结果 */
@@ -107,6 +109,12 @@ export const usePr = create<PrState>((set, get) => {
       // 让在途的读取作废：它可能是关闭之前读到的
       for (const id of conversationIds) autoFixSeq.next(id);
       set((s) => ({ autoFix: { ...s.autoFix, ...Object.fromEntries(conversationIds.map((id) => [id, false])) } }));
+    },
+
+    autoFixChanged(conversationId, enabled) {
+      // 同上：在途的读取可能是切换之前读到的
+      autoFixSeq.next(conversationId);
+      setOn(conversationId, enabled);
     },
   };
 });

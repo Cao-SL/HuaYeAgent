@@ -11,7 +11,7 @@ const info = (id: string): BackgroundTaskInfo => ({ id, conversationId: 'c', com
 
 describe('tasks store', () => {
   beforeEach(() => {
-    useTasks.setState({ tasks: {} });
+    useTasks.setState({ tasks: {}, failed: {} });
     list.mockReset();
   });
 
@@ -26,15 +26,24 @@ describe('tasks store', () => {
     expect(useTasks.getState().tasks.c?.map((t) => t.id)).toEqual(['bg_2']);
   });
 
-  it('falls back to an empty list on failure but keeps what it already has', async () => {
+  it('从没读到过时标记为失败，而不是当成没有任务；读到后清除', async () => {
     list.mockRejectedValueOnce(new Error('x'));
     await useTasks.getState().refresh('c');
+    expect(useTasks.getState().tasks.c).toBeUndefined();
+    expect(useTasks.getState().failed.c).toBe(true);
+    list.mockResolvedValueOnce([]);
+    await useTasks.getState().refresh('c');
     expect(useTasks.getState().tasks.c).toEqual([]);
+    expect(useTasks.getState().failed.c).toBeUndefined();
+  });
+
+  it('读到过之后的失败不影响已有内容，也不标记失败', async () => {
     list.mockResolvedValueOnce([info('bg_1')]);
     await useTasks.getState().refresh('c');
     list.mockRejectedValueOnce(new Error('x'));
     await useTasks.getState().refresh('c');
     expect(useTasks.getState().tasks.c).toHaveLength(1);
+    expect(useTasks.getState().failed.c).toBeUndefined();
   });
 });
 

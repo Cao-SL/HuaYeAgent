@@ -56,3 +56,18 @@ export function sameFile(shown: string, resolved: string, projectRoot: string | 
   if (!shown) return false;
   return norm(shown) === norm(resolved) || (projectRoot !== undefined && `${norm(projectRoot)}/${norm(shown)}` === norm(resolved));
 }
+
+/**
+ * 标题里项目内文件的绝对路径改成相对路径：CLI 引擎总是给绝对路径，整条照搬会把文件名挤到看不见。
+ * 只去掉项目目录这个前缀；后面带「..」的不动，那种路径实际指向项目外面，必须原样给人看。
+ */
+export function shortenProjectPaths(title: string, projectRoot: string | undefined): string {
+  const root = projectRoot?.replace(/[\\/]+$/, '');
+  if (!root) return title;
+  const flat = (p: string): string => p.replace(/\\/g, '/').toLowerCase();
+  const at = flat(title).indexOf(`${flat(root)}/`);
+  if (at < 0) return title;
+  const rest = title.slice(at + root.length + 1);
+  if (!rest || /(^|[\\/])\.\.([\\/]|$)/.test(rest)) return title;
+  return title.slice(0, at) + rest;
+}

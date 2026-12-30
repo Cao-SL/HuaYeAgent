@@ -1,11 +1,10 @@
-import { useState, type ReactElement } from 'react';
+import { type ReactElement } from 'react';
 import { Download, Presentation } from 'lucide-react';
-import { Button, Skeleton, Tooltip, toast } from '@huaye/ui';
+import { Button, Skeleton, Tooltip } from '@huaye/ui';
 import type { DeckRecord } from '@huaye/shared';
-import { api } from '../../lib/api';
 import { formatTime } from '../../lib/format';
 import { useApp } from '../../stores/app';
-import { attempt } from '../panel/shared';
+import { exportToFile, useExporting } from '../../stores/exports';
 import { useT } from '../../i18n';
 
 /** 列表只要页数，不值得为每一份跑完整校验；结构不对就不显示 */
@@ -42,16 +41,9 @@ export function DeckListSkeleton(): ReactElement {
 
 function DeckRow({ deck }: { deck: DeckRecord }): ReactElement {
   const t = useT();
-  const [exporting, setExporting] = useState(false);
+  const exporting = useExporting('deck', deck.id);
   const title = deck.title || t('deck.untitled');
   const count = slideCount(deck.deck);
-
-  const exportPptx = async (): Promise<void> => {
-    setExporting(true);
-    const ok = await attempt(() => api.decks.exportPptx(deck.id), t('deck.exportFailed'));
-    setExporting(false);
-    if (ok) toast.success(t('deck.exported'));
-  };
 
   return (
     <li className="flex min-w-0 items-center gap-2 rounded-md pr-2 transition-colors duration-fast hover:bg-subtle">
@@ -77,7 +69,7 @@ function DeckRow({ deck }: { deck: DeckRecord }): ReactElement {
         icon={<Download />}
         loading={exporting}
         aria-label={t('works.exportNamed', { title })}
-        onClick={() => void exportPptx()}
+        onClick={() => void exportToFile('deck', deck.id)}
       >
         {t('deck.export')}
       </Button>

@@ -14,8 +14,17 @@ import {
   type SplitState,
 } from './split';
 
-vi.mock('./api', () => ({ api: { settings: { setKv: async () => undefined } } }));
+vi.mock('./api', () => ({
+  api: { settings: { setKv: async () => undefined } },
+  onEvent: () => () => undefined,
+  platform: 'win32',
+  isMac: false,
+  isWin: true,
+  modKey: 'Ctrl',
+}));
+vi.stubGlobal('requestAnimationFrame', () => 0);
 const { useApp } = await import('../stores/app');
+const { runCommand } = await import('../features/command/use-shortcuts');
 
 const one = (activeId: string | null): SplitState => ({ activeId, mainId: null, splitId: null, splitFocus: 'main', mainSlot: 0 });
 const two = (mainId: string, splitId: string, splitFocus: SplitSide): SplitState => ({
@@ -121,6 +130,17 @@ describe('app store', () => {
     expect(useApp.getState().activeId).toBeNull();
   });
 
+  it('删除独立副本里的会话后，新会话页回到原项目，不留在可能被清理的副本里', () => {
+    reset();
+    const project = { mode: 'auto', sandbox: 'host-restricted', network: true, createdAt: 0, lastOpenedAt: 0 } as const;
+    useApp.setState({ projects: [{ ...project, id: 'home', name: 'home', path: '/h' }, { ...project, id: 'p1', name: 'x', path: '/h/x', parentId: 'home' }] });
+    useApp.getState().selectConversation('a');
+    expect(useApp.getState().draftProjectId).toBe('p1');
+    useApp.getState().removeConversation('a');
+    expect(useApp.getState()).toMatchObject({ activeId: null, draftProjectId: 'home' });
+    useApp.setState({ projects: [] });
+  });
+
   it('follows the focused side with the current project', () => {
     reset();
     useApp.getState().selectConversation('a');
@@ -140,6 +160,28 @@ describe('app store', () => {
     expect(useApp.getState()).toMatchObject({ mainId: 'b', splitId: 'c', view: 'chat' });
     useApp.getState().newConversation();
     expect(useApp.getState()).toMatchObject({ splitId: null, mainId: null, activeId: null });
+  });
+
+  it('Ctrl+W 分屏时只关有焦点的一侧，与 Ctrl+Alt+W 一致；不在分屏时回到新会话页', () => {
+    const splitOf = (focus: SplitSide): void => {
+      reset();
+      useApp.getState().selectConversation('a');
+      useApp.getState().openSplit('b');
+      useApp.getState().focusSplit(focus);
+    };
+    for (const [focus, left] of [['split', 'a'], ['main', 'b']] as const) {
+      splitOf(focus);
+      runCommand('close-split');
+      const expected = splitFields(useApp.getState());
+      splitOf(focus);
+      runCommand('close-session');
+      expect(splitFields(useApp.getState())).toEqual(expected);
+      expect(useApp.getState()).toMatchObject({ activeId: left, splitId: null, view: 'chat' });
+      expect(useApp.getState().currentProjectId()).toBe(left === 'a' ? 'p1' : 'p2');
+    }
+    runCommand('close-session');
+    expect(useApp.getState()).toMatchObject({ activeId: null, splitId: null });
+    expect(useApp.getState().conversations).toHaveLength(3);
   });
 
   it('closes the side of a conversation that gets archived or deleted, but not of one that already was archived', () => {

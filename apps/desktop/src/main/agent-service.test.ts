@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentEvent, ConversationRecord } from '@huaye/shared';
+import { messageText, type AgentEvent, type ConversationRecord, type InboundMessage, type MessageSource } from '@huaye/shared';
 import { Store } from '@huaye/storage';
 import { AgentService } from './agent-service';
 import { AssetStore } from './assets';
@@ -22,12 +22,15 @@ let store: Store;
 let agent: AgentService;
 let updates: ConversationRecord[];
 let onEvent: (e: AgentEvent & { conversationId: string }) => void;
+/** 有没有窗口能接退回的消息 */
+let composer: InboundMessage[] | null;
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'huaye-agent-'));
   store = new Store(':memory:');
   updates = [];
   onEvent = () => undefined;
+  composer = [];
   agent = new AgentService({
     store,
     providers: new ProviderService(store),
@@ -42,6 +45,7 @@ beforeEach(async () => {
     dataDir: dir,
     broadcast: (e) => onEvent(e),
     conversationUpdated: (c) => updates.push(c),
+    returnToComposer: (_cid, items) => !!composer?.push(...items),
     notify: () => undefined,
   });
 });
@@ -91,6 +95,70 @@ describe('运行结束标未读', () => {
     await agent.send({ conversationId: c.id, text: '你好' });
     await idle();
     expect(updates.some((u) => u.unread)).toBe(false);
+  });
+});
+
+describe('别的会话送来的排队消息', () => {
+  const from: MessageSource = { conversationId: 'other', title: '别的会话', message: '跑测试' };
+  const text = '（来自会话「别的会话」的消息）\n跑测试';
+  const userTexts = (id: string) => store.listMessages(id).filter((m) => m.role === 'user').map(messageText);
+
+  /** 开始一轮，第一次有输出时排入一条自己的、一条外来的，再执行 then */
+  async function whileRunning(url: string, then: (id: string, queuedIds: string[]) => void) {
+    const c = conversation(url);
+    const queue: Array<Extract<AgentEvent, { type: 'queue_updated' }>> = [];
+    let started = false;
+    onEvent = (e) => {
+      if (e.type === 'queue_updated') queue.push(e);
+      if (e.type !== 'text_delta' || started) return;
+      started = true;
+      void (async () => {
+        const own = await agent.send({ conversationId: c.id, text: '自己的' });
+        const other = await agent.send({ conversationId: c.id, text }, from);
+        then(c.id, [own.queuedId!, other.queuedId!]);
+      })();
+    };
+    await agent.send({ conversationId: c.id, text: '你好' });
+    await vi.waitFor(() => expect(queue.length).toBeGreaterThan(1), { timeout: 10_000 });
+    await idle();
+    return { c, queue };
+  }
+
+  it('排队时把内容和来源带给界面，停止后退回输入框', async () => {
+    let active: unknown;
+    let ids: string[] = [];
+    const { c, queue } = await whileRunning('mock://slow', (id, queued) => {
+      ids = queued;
+      active = agent.activeRuns()[0];
+      agent.stop(id);
+    });
+    const item = { id: ids[1], text, from };
+    expect(queue[0]).not.toHaveProperty('inbound');
+    expect(queue[1]).toMatchObject({ ids, inbound: [item] });
+    // 之后才打开的窗口从这里补
+    expect(active).toMatchObject({ inbound: [item] });
+    // 自己的只给 ID，由发送的窗口放回；外来的把内容交过去
+    expect(queue.at(-1)).toMatchObject({ ids: [], returned: [ids[0]] });
+    expect(composer).toEqual([item]);
+    expect(userTexts(c.id)).toEqual(['你好']);
+  });
+
+  it('停止时没有窗口能接：写进会话记录', async () => {
+    composer = null;
+    const { c } = await whileRunning('mock://slow', (id) => agent.stop(id));
+    expect(userTexts(c.id)).toEqual(['你好', text]);
+    expect(updates.at(-1)?.id).toBe(c.id);
+  });
+
+  it('可以撤回；没撤回的照常交给模型', async () => {
+    const { c, queue } = await whileRunning('mock://fast', (id, ids) => expect(agent.unqueue(id, ids[1]!)).toBe(true));
+    expect(queue[2]).not.toHaveProperty('inbound');
+    expect(userTexts(c.id)).toEqual(['你好', '自己的']);
+    expect(composer).toEqual([]);
+
+    const kept = await whileRunning('mock://fast', () => undefined);
+    expect(userTexts(kept.c.id)).toEqual(['你好', '自己的', text]);
+    expect(composer).toEqual([]);
   });
 });
 

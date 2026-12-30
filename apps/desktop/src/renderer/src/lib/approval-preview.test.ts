@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ToolCallBlock } from '@huaye/shared';
-import { approvalPreview, sameFile, writeTarget } from './approval-preview';
+import { approvalPreview, sameFile, writeTarget, shortenProjectPaths } from './approval-preview';
 
 const call = (name: string, input: unknown): ToolCallBlock => ({ type: 'tool_call', id: 'c', name, input });
 const missing = { kind: 'missing' } as const;
@@ -45,5 +45,20 @@ describe('sameFile', () => {
     expect(sameFile('../a.ts', '/a.ts', '/p')).toBe(false);
     expect(sameFile('a.ts', '/elsewhere/a.ts', '/p')).toBe(false);
     expect(sameFile('a.ts', '/p/a.ts', undefined)).toBe(false);
+  });
+});
+
+describe('shortenProjectPaths', () => {
+  it('项目里的绝对路径改成相对路径，不分斜杠方向和大小写', () => {
+    expect(shortenProjectPaths('写入 D:\\work\\demo\\src\\a.ts', 'D:\\work\\demo')).toBe('写入 src\\a.ts');
+    expect(shortenProjectPaths('写入 d:/work/demo/src/a.ts', 'D:\\work\\demo\\')).toBe('写入 src/a.ts');
+    expect(shortenProjectPaths('Edit /home/u/demo/a b.txt', '/home/u/demo')).toBe('Edit a b.txt');
+  });
+
+  it('项目外的路径、指向上级目录的路径、没有项目时原样显示', () => {
+    expect(shortenProjectPaths('写入 D:\\work\\demo2\\a.ts', 'D:\\work\\demo')).toBe('写入 D:\\work\\demo2\\a.ts');
+    expect(shortenProjectPaths('写入 D:\\work\\demo\\..\\secret.txt', 'D:\\work\\demo')).toBe('写入 D:\\work\\demo\\..\\secret.txt');
+    expect(shortenProjectPaths('写入 D:\\work\\demo\\', 'D:\\work\\demo')).toBe('写入 D:\\work\\demo\\');
+    expect(shortenProjectPaths('写入 D:\\work\\demo\\a.ts', undefined)).toBe('写入 D:\\work\\demo\\a.ts');
   });
 });

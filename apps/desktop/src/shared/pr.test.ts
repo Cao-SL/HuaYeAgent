@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PrInfo } from './api';
-import { actionsRunId, buildPrFixMessage, canCreatePr, checksSummary } from './pr';
+import { actionsRunId, autoMergeWouldNotWait, buildPrFixMessage, canCreatePr, checksNotRegisteredYet, checksSummary } from './pr';
 
 const pr = { number: 12, title: '新布局', url: 'https://github.com/o/r/pull/12', branch: 'feat/x' };
 
@@ -27,6 +27,39 @@ describe('checksSummary', () => {
   });
 });
 
+describe('autoMergeWouldNotWait', () => {
+  it('检查没通过而 GitHub 认为现在就能合并时为真', () => {
+    const failing = [{ name: 'a', state: 'failure' as const }];
+    for (const mergeState of ['CLEAN', 'HAS_HOOKS', 'UNSTABLE']) expect(autoMergeWouldNotWait({ mergeState, checks: failing })).toBe(true);
+    expect(autoMergeWouldNotWait({ mergeState: 'BLOCKED', checks: failing })).toBe(false);
+    expect(autoMergeWouldNotWait({ mergeState: 'UNKNOWN', checks: failing })).toBe(false);
+    expect(autoMergeWouldNotWait({ checks: failing })).toBe(false);
+  });
+
+  it('检查已通过或没有检查时不用提醒', () => {
+    expect(autoMergeWouldNotWait({ mergeState: 'CLEAN', checks: [{ name: 'a', state: 'success' }] })).toBe(false);
+    expect(autoMergeWouldNotWait({ mergeState: 'CLEAN', checks: [] })).toBe(false);
+  });
+});
+
+describe('checksNotRegisteredYet', () => {
+  const at = Date.parse('2026-12-30T10:00:00Z');
+  const fresh = { state: 'open' as const, checks: [], createdAt: '2026-12-30T09:59:30Z' };
+
+  it('刚创建且还没有检查时为真，两分钟后不再算', () => {
+    expect(checksNotRegisteredYet(fresh, at)).toBe(true);
+    expect(checksNotRegisteredYet(fresh, at + 2 * 60_000)).toBe(false);
+  });
+
+  it('已有检查、不是打开状态、没有创建时间或时间在未来都不算', () => {
+    expect(checksNotRegisteredYet({ ...fresh, checks: [{ name: 'a', state: 'pending' }] }, at)).toBe(false);
+    expect(checksNotRegisteredYet({ ...fresh, state: 'merged' }, at)).toBe(false);
+    expect(checksNotRegisteredYet({ state: 'open', checks: [] }, at)).toBe(false);
+    expect(checksNotRegisteredYet({ ...fresh, createdAt: '2026-12-30T10:05:00Z' }, at)).toBe(false);
+    expect(checksNotRegisteredYet({ ...fresh, createdAt: 'x' }, at)).toBe(false);
+  });
+});
+
 describe('canCreatePr', () => {
   it('没有 PR，或已有的 PR 已经合并、关闭时可以新建', () => {
     const withPr = (state: PrInfo['state']) => ({ availability: 'ok' as const, branch: 'feat/x', pr: { state } as PrInfo });
@@ -36,6 +69,7 @@ describe('canCreatePr', () => {
     expect(canCreatePr(withPr('open'))).toBe(false);
     expect(canCreatePr({ availability: 'ok' })).toBe(false);
     expect(canCreatePr({ availability: 'not-logged-in', branch: 'feat/x' })).toBe(false);
+    expect(canCreatePr({ availability: 'ok', branch: 'main', onDefaultBranch: true })).toBe(false);
   });
 });
 

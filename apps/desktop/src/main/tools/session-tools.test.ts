@@ -5,7 +5,7 @@ import type { ToolContext, ToolDescribeContext } from '@huaye/agent-core';
 import { newId, type CanonicalMessage, type ContentBlock, type ConversationRecord, type PermissionMode } from '@huaye/shared';
 import type { ToolServices } from '@huaye/tools';
 import type { HostTool } from './index';
-import { renderTranscript, sessionTools, withSource, wokenBySession } from './session-tools';
+import { renderTranscript, sessionTools, withSource, wokenBySession, type SessionToolsDeps } from './session-tools';
 import { taskTools } from './task-tools';
 
 const codec = { encrypt: (s: string) => s, decrypt: (s: string) => s };
@@ -27,7 +27,7 @@ describe('session tools', () => {
   let projectId: string;
   let running: Set<string>;
   let waiting: Set<string>;
-  let send: ReturnType<typeof vi.fn<(id: string, text: string) => Promise<{ queued: boolean }>>>;
+  let send: ReturnType<typeof vi.fn<SessionToolsDeps['send']>>;
   let broadcast: ReturnType<typeof vi.fn<(c: ConversationRecord) => void>>;
   let tools: Map<string, HostTool>;
 
@@ -46,7 +46,7 @@ describe('session tools', () => {
     other = store.createConversation({ title: '修登录', projectId });
     running = new Set([self.id]);
     waiting = new Set();
-    send = vi.fn<(id: string, text: string) => Promise<{ queued: boolean }>>(async () => ({ queued: false }));
+    send = vi.fn<SessionToolsDeps['send']>(async () => ({ queued: false }));
     broadcast = vi.fn<(c: ConversationRecord) => void>();
     const factory = sessionTools({
       store,
@@ -164,9 +164,9 @@ describe('session tools', () => {
     it('sends with a source line and reports whether it was queued', async () => {
       expect(summary('session_send', { session_id: other.id, message: '跑一下\n测试' })).toBe('给会话「修登录」发消息：跑一下 测试');
       expect((await run('session_send', { session_id: other.id, message: '跑一下测试' })).text).toContain('已发送');
-      expect(send).toHaveBeenCalledWith(other.id, '（来自会话「主会话」的消息）\n跑一下测试');
+      expect(send).toHaveBeenCalledWith(other.id, '（来自会话「主会话」的消息）\n跑一下测试', { conversationId: self.id, title: '主会话', message: '跑一下测试' });
       send.mockResolvedValueOnce({ queued: true });
-      expect((await run('session_send', { session_id: other.id, message: '再来' })).text).toContain('已排队');
+      expect((await run('session_send', { session_id: other.id, message: '再来' })).text).toMatch(/已排队，对方还没有收到.*退回到对方的输入框/);
     });
 
     it('rejects itself, archived and unknown sessions before asking for approval', async () => {

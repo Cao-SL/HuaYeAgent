@@ -9,8 +9,9 @@ import { useApp } from '../../stores/app';
 import { useChat } from '../../stores/chat';
 import { focusComposer } from '../command/use-shortcuts';
 import { openProjectFolder } from './actions';
-import { ConversationRow } from './ConversationRow';
+import { ConversationRow, ROW_HEIGHT } from './ConversationRow';
 import { FILTER_LABELS } from './GroupSortMenu';
+import { LazyRows } from './LazyRows';
 import { GroupSortBar, SessionGroup } from './SessionGroup';
 
 function NavItem({
@@ -151,9 +152,7 @@ function SearchResults({ query }: { query: string }): ReactElement | null {
   if (results.length === 0) return <div className="px-2 py-6 text-center text-sm text-tertiary">{t('sidebar.noMatches')}</div>;
   return (
     <div className="space-y-px">
-      {results.map((c) => (
-        <ConversationRow key={c.id} c={c} />
-      ))}
+      <LazyRows items={results} rowHeight={ROW_HEIGHT} render={(c) => <ConversationRow key={c.id} c={c} />} />
     </div>
   );
 }
@@ -274,7 +273,7 @@ export function Sidebar(): ReactElement {
         />
       )}
 
-      <ScrollArea className="min-h-0 flex-1 px-2 pt-2 pb-3" fade>
+      <ScrollArea data-scroll-root="" className="min-h-0 flex-1 px-2 pt-2 pb-3" fade>
         {query ? <SearchResults query={query} /> : <SessionList />}
       </ScrollArea>
 

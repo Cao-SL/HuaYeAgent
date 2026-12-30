@@ -137,6 +137,23 @@ function usageWhere(q: UsageQuery): { where: string; params: number[] } {
   return { where: parts.join(' AND '), params };
 }
 
+/** 包含 text 的 LIKE 模式：% 和 _ 按字面匹配，配合 ESCAPE '!' 使用（不用反斜杠，它在 JSON 里到处都是） */
+const likePattern = (text: string): string => `%${text.replace(/[!%_]/g, '!$&')}%`;
+
+/**
+ * 一个内容块（json_each 的 b）在对话里直接看得到的文字，没有则为 NULL：正文和附件名。
+ * 思考、工具参数和结果平时收在摘要里，搜到了也看不出为什么命中，所以不算。
+ * 文本附件存成 <file name="…"> 包着全文的文本块，界面上只显示文件名，这里同样只取文件名。
+ */
+const VISIBLE_TEXT = `CASE
+  WHEN b.type <> 'object' THEN NULL
+  WHEN json_extract(b.value, '$.type') = 'file' THEN json_extract(b.value, '$.name')
+  WHEN json_extract(b.value, '$.type') <> 'text' THEN NULL
+  WHEN m.role = 'user' AND json_extract(b.value, '$.text') LIKE '<file name="%">%</file>'
+    THEN substr(json_extract(b.value, '$.text'), 13, instr(json_extract(b.value, '$.text'), '">') - 13)
+  ELSE json_extract(b.value, '$.text')
+END`;
+
 export class Store {
   readonly db: Db;
 
@@ -608,6 +625,7 @@ export class Store {
     };
   }
 
+  /** 不给 limit 就是全部：列表被截断的话，多出来的会话在界面上既看不到也搜不到 */
   listConversations(opts: { projectId?: string | null; query?: string; limit?: number } = {}): ConversationRecord[] {
     const where: string[] = [];
     const params: Array<string | number | null> = [];
@@ -620,14 +638,18 @@ export class Store {
     }
     if (opts.query) {
       where.push(
-        '(c.title LIKE ? OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE ?))',
+        `(c.title LIKE ? ESCAPE '!' OR EXISTS (
+          SELECT 1 FROM messages m, json_each(CASE WHEN json_valid(m.content) THEN m.content ELSE '[]' END) b
+          WHERE m.conversation_id = c.id AND m.role IN ('user', 'assistant')
+            AND m.content LIKE ? ESCAPE '!' AND (${VISIBLE_TEXT}) LIKE ? ESCAPE '!'))`,
       );
-      const q = `%${opts.query}%`;
-      params.push(q, q);
+      const q = likePattern(opts.query);
+      // 先拿存储的原文粗筛，绝大多数消息不必拆 JSON；关键词要写成它在 JSON 里的样子，否则带引号、换行的会被漏掉
+      params.push(q, likePattern(JSON.stringify(opts.query).slice(1, -1)), q);
     }
     const sql = `SELECT c.* FROM conversations c ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
       ORDER BY c.pinned DESC, c.updated_at DESC LIMIT ?`;
-    params.push(opts.limit ?? 500);
+    params.push(opts.limit ?? -1);
     return (this.db.prepare(sql).all(...params) as Row[]).map((r) => this.toConversation(r));
   }
 

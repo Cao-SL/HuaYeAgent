@@ -118,6 +118,32 @@ describe('status', () => {
     await expect(status(repo)).rejects.toThrow('HTTP 502: Bad Gateway');
   });
 
+  it('没有 PR 且在默认分支上时标出来；默认分支只查一次', async () => {
+    scenario(noPr, { match: 'repo view', stdout: { defaultBranchRef: { name: 'main' } } });
+    expect(await status(repo)).toEqual({ availability: 'ok', branch: 'feat/x' });
+    git('checkout', '-q', 'main');
+    expect(await status(repo)).toEqual({ availability: 'ok', branch: 'main', onDefaultBranch: true });
+    expect(await status(repo)).toMatchObject({ onDefaultBranch: true });
+    expect(callsOf('repo view')).toHaveLength(1);
+  });
+
+  it('有打开的 PR 时不查默认分支；已经结束的 PR 才查', async () => {
+    const main: Reply = { match: 'repo view', stdout: { defaultBranchRef: { name: 'feat/x' } } };
+    scenario({ match: 'pr view', stdout: prJson() }, main);
+    expect(await status(repo)).not.toHaveProperty('onDefaultBranch');
+    expect(callsOf('repo view')).toEqual([]);
+    scenario({ match: 'pr view', stdout: prJson({ state: 'MERGED' }) }, main);
+    expect(await status(repo)).toMatchObject({ pr: { state: 'merged' }, onDefaultBranch: true });
+  });
+
+  it('查不到默认分支时照常返回，也不会每次刷新都重试', async () => {
+    git('checkout', '-q', 'main');
+    scenario(noPr, { match: 'repo view', code: 1, stderr: 'HTTP 502: Bad Gateway' });
+    expect(await status(repo)).toEqual({ availability: 'ok', branch: 'main' });
+    expect(await status(repo)).toEqual({ availability: 'ok', branch: 'main' });
+    expect(callsOf('repo view')).toHaveLength(1);
+  });
+
   it('分离头指针时没有分支', async () => {
     git('checkout', '-q', '--detach');
     scenario({ match: 'pr view', code: 1, stderr: 'could not determine current branch: not on any branch' });

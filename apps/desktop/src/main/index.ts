@@ -224,6 +224,13 @@ async function bootstrap(): Promise<void> {
       send('agent:event', e);
     },
     conversationUpdated: (c) => send('conversation:updated', c),
+    returnToComposer: (conversationId, items) => {
+      // 只给一个窗口，几个输入框都放一份的话同一条会被发两次。会话单独开着副窗口时给它，否则给主窗口
+      const target = liveWindows().find((w) => parseConversationHash(w.webContents.getURL())?.conversationId === conversationId) ?? win;
+      if (!target || target.isDestroyed()) return false;
+      target.webContents.send('queue:returned' satisfies EventName, { conversationId, items } satisfies HuayeEvents['queue:returned']);
+      return true;
+    },
     notify,
     extraTools: () => mcp.tools(),
     hostTools: (scope) => hostToolsFor(scope),
@@ -238,9 +245,9 @@ async function bootstrap(): Promise<void> {
       store,
       isRunning: (cid) => agent.activeRuns().some((r) => r.conversationId === cid),
       isAwaitingApproval: (cid) => agent.awaitingApproval().includes(cid),
-      send: async (cid, text) => {
+      send: async (cid, text, from) => {
         const s = store.getSettings();
-        const r = await agent.send({ conversationId: cid, text, thinking: s.thinkingEnabled, thinkingEffort: s.thinkingEffort });
+        const r = await agent.send({ conversationId: cid, text, thinking: s.thinkingEnabled, thinkingEffort: s.thinkingEffort }, from);
         return { queued: !!r.queuedId };
       },
       setArchived: (cid, archived) => store.setConversationArchived(cid, archived),
@@ -461,6 +468,7 @@ async function bootstrap(): Promise<void> {
     conversationUpdated: (c) => send('conversation:updated', c),
     conversationDeleted: (id) => send('conversation:deleted', { id }),
     settingsChanged: (s, from) => send('settings:changed', s, from),
+    notifyOthers: send,
     onLanguageChanged: () => buildAppMenu(),
   });
 

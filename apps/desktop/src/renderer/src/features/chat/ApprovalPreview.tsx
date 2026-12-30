@@ -25,9 +25,10 @@ async function readExisting(request: ApprovalRequest): Promise<ExistingFile> {
   try {
     // 按审批读而不是按项目读：要写的文件可能在会话的额外文件夹里，那里同样要看得到会覆盖什么
     const f = await api.files.readForApproval(request.conversationId, request.id);
+    if (!f) return { kind: 'missing' };
     return f.binary ? { kind: 'unknown' } : { kind: 'text', content: f.content };
-  } catch (e) {
-    return { kind: e instanceof Error && e.message.includes('ENOENT') ? 'missing' : 'unknown' };
+  } catch {
+    return { kind: 'unknown' };
   }
 }
 

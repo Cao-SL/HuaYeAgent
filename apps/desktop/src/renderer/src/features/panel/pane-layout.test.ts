@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dropTarget, resizablePairs, resizeWeights } from './pane-layout';
+import { dropTarget, gitLayout, MIN_HEIGHT_FOR_COMMIT_BOX, MIN_HEIGHT_FOR_PR_CARD, resizablePairs, resizeWeights } from './pane-layout';
 
 describe('resizablePairs', () => {
   it('gives a handle between every two expanded neighbours', () => {
@@ -36,6 +36,18 @@ describe('resizeWeights', () => {
 
   it('returns null when nothing can move', () => {
     expect(resizeWeights({ files: 300, changes: 120 }, 'files', 'changes', 10, 120)).toBeNull();
+  });
+});
+
+describe('gitLayout', () => {
+  it('越矮收得越多：先收 PR，再收提交框', () => {
+    expect(gitLayout(900)).toBe('full');
+    expect(gitLayout(MIN_HEIGHT_FOR_PR_CARD)).toBe('full');
+    expect(gitLayout(MIN_HEIGHT_FOR_PR_CARD - 1)).toBe('short');
+    expect(gitLayout(MIN_HEIGHT_FOR_COMMIT_BOX)).toBe('short');
+    expect(gitLayout(MIN_HEIGHT_FOR_COMMIT_BOX - 1)).toBe('compact');
+    // 面板最矮 120，去掉标题条剩 80 多
+    expect(gitLayout(83)).toBe('compact');
   });
 });
 

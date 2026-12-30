@@ -188,6 +188,21 @@ describe('持续修复开关', () => {
     expect(usePr.getState().autoFix.other).toBe(true);
   });
 
+  it('别的窗口切换了开关：跟着变，在途的旧读取不会盖回去；别的会话不受影响', async () => {
+    await usePr.getState().setAutoFix('other', false);
+    const slow = deferred<boolean>();
+    autoFix.mockReturnValueOnce(slow.promise);
+    const loading = usePr.getState().loadAutoFix('c');
+    usePr.getState().autoFixChanged('c', true);
+    expect(on()).toBe(true);
+    slow.resolve(false);
+    await loading;
+    expect(on()).toBe(true);
+    usePr.getState().autoFixChanged('c', false);
+    expect(on()).toBe(false);
+    expect(usePr.getState().autoFix.other).toBe(false);
+  });
+
   it('读不到时标记为 unknown；已经知道的值不因此丢掉', async () => {
     autoFix.mockRejectedValue(new Error('x'));
     await usePr.getState().loadAutoFix('c');

@@ -21,6 +21,7 @@ import { useT, type MessageKey } from '../../i18n';
 import { api, isMac } from '../../lib/api';
 import { displayTitle } from '../../lib/format';
 import { openInNewWindow } from '../../lib/open-window';
+import { exportToFile, useExporting } from '../../stores/exports';
 import { runStatus, sessionStatus, type SessionStatus } from '../../lib/sidebar-list';
 import { useApp } from '../../stores/app';
 import { useChanges } from '../../stores/changes';
@@ -61,6 +62,7 @@ function SessionMenuItems({
 }): ReactElement {
   const t = useT();
   const unread = c.unread && !viewing;
+  const exporting = useExporting('markdown', c.id);
   return (
     <>
       {/* 已经在屏幕上的会话没有可分的另一侧 */}
@@ -90,12 +92,8 @@ function SessionMenuItems({
       </Item>
       <Item
         icon={<Download />}
-        onSelect={() =>
-          void api.conversations
-            .exportMarkdown(c.id)
-            .then((ok) => ok && toast.success(t('chat.exported')))
-            .catch((e: Error) => toast.error(e.message))
-        }
+        disabled={exporting}
+        onSelect={() => void exportToFile('markdown', c.id)}
       >
         {t('sidebar.exportMarkdown')}
       </Item>
@@ -164,6 +162,9 @@ function WorktreeMark({ projectId }: { projectId: string }): ReactElement | null
     </Tooltip>
   );
 }
+
+/** 行高（下面的 h-7），给 LazyRows 占位用 */
+export const ROW_HEIGHT = 'calc(var(--spacing) * 7)';
 
 export const ConversationRow = memo(function ConversationRow({
   c,

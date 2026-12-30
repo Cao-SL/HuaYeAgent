@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, symlink, truncate, writeFile } fr
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createWorktree, removeWorktree, slugify, worktreeStatus } from './worktree';
+import { createWorktree, releaseWorktree, removeWorktree, slugify, worktreeStatus } from './worktree';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -149,7 +149,7 @@ describe('.worktreeinclude', () => {
     });
     const wt = await create();
     expect(wt.copied).toBe(3);
-    expect(wt.skipped).toHaveLength(3);
+    expect(wt.skipped).toEqual([{ reason: 'outside', count: 3, examples: ['../outside.env', join(dir, 'outside.env').replace(/\\/g, '/'), '/etc/passwd'] }]);
     expect(await readFile(join(wt.path, '.env'), 'utf8')).toBe('KEY=1');
     expect(await readFile(join(wt.path, 'apps/web/.env.local'), 'utf8')).toBe('KEY=2');
     expect(await readFile(join(wt.path, 'secrets/deep/key.pem'), 'utf8')).toBe('pem');
@@ -164,6 +164,16 @@ describe('.worktreeinclude', () => {
     expect((await create('two')).copied).toBe(1);
   });
 
+  it('嵌套的仓库不复制，要说明；其他独立副本不提', async () => {
+    await initRepo(join(repo, 'secrets', 'lib'));
+    await put(repo, { 'secrets/lib/x': '1', 'secrets/key': 'k', '.worktreeinclude': '**' });
+    commitAll(join(repo, 'secrets', 'lib'));
+    await create('one');
+    const wt = await create('two');
+    expect(wt.copied).toBe(1);
+    expect(wt.skipped).toEqual([{ reason: 'nestedRepo', count: 1, examples: ['secrets/lib/'] }]);
+  });
+
   it('跳过过大的文件和指向外面的链接', async () => {
     await put(repo, { 'big.bin': '', '.worktreeinclude': '*.bin' });
     await truncate(join(repo, 'big.bin'), 50 * 1024 * 1024 + 1);
@@ -175,7 +185,10 @@ describe('.worktreeinclude', () => {
     );
     const wt = await create();
     expect(wt.copied).toBe(0);
-    expect(wt.skipped).toHaveLength(linked ? 2 : 1);
+    expect(wt.skipped).toEqual([
+      { reason: 'tooLarge', count: 1, examples: ['big.bin'] },
+      ...(linked ? [{ reason: 'notFile', count: 1, examples: ['link.bin'] }] : []),
+    ]);
     expect(existsSync(join(wt.path, 'big.bin'))).toBe(false);
     expect(existsSync(join(wt.path, 'link.bin'))).toBe(false);
   });
@@ -185,14 +198,14 @@ describe('.worktreeinclude', () => {
     await put(repo, { '.worktreeinclude': 'secrets/' });
     const wt = await create();
     expect(wt.copied).toBe(2000);
-    expect(wt.skipped).toEqual(['其余 3 个文件（最多复制 2000 个）']);
+    expect(wt.skipped).toEqual([{ reason: 'tooMany', count: 3, examples: [expect.any(String), expect.any(String), expect.any(String)] }]);
   });
 
   it('合计超过总大小上限的不复制，放得下的继续', async () => {
     await put(repo, { 'secrets/a': 'x'.repeat(60), 'secrets/b': 'x'.repeat(60), 'secrets/c': 'x'.repeat(30), '.worktreeinclude': 'secrets/' });
     const wt = await createWorktree({ projectPath: repo, name: 'x', branchPrefix: 'huaye/', maxCopyBytes: 100 });
     expect(wt.copied).toBe(2);
-    expect(wt.skipped).toEqual(['另有 1 个文件（合计最多复制 1 GB）']);
+    expect(wt.skipped).toEqual([{ reason: 'overTotal', count: 1, examples: ['secrets/b'] }]);
     expect(existsSync(join(wt.path, 'secrets/b'))).toBe(false);
   });
 });
@@ -319,5 +332,122 @@ describe('removeWorktree', () => {
       await expect(removeWorktree({ projectPath: repo, path, force: true })).rejects.toThrow('不能删除');
     }
     expect(existsSync(join(repo, 'a.txt'))).toBe(true);
+  });
+});
+
+describe('releaseWorktree', () => {
+  const release = (wt: { path: string; branch: string }, projectPath = repo) => releaseWorktree({ projectPath, path: wt.path, branch: wt.branch });
+  const registered = (): number => git(repo, 'worktree', 'list').split('\n').length - 1;
+
+  it('干净的副本：目录、登记、分支都清掉', async () => {
+    const wt = await create();
+    expect(await release(wt)).toBeNull();
+    expect(existsSync(wt.path)).toBe(false);
+    expect(registered()).toBe(0);
+    expect(branches()).toEqual(['main']);
+  });
+
+  it('有没提交的改动（含新文件）时什么都不动，也不停里面的进程', async () => {
+    const wt = await create();
+    await put(wt.path, { 'a.txt': 'two\n', 'new.txt': 'n' });
+    const beforeRemove = vi.fn(async () => undefined);
+    expect(await releaseWorktree({ projectPath: repo, ...wt, beforeRemove })).toEqual({ path: wt.path, reason: 'changes', count: 2 });
+    expect(beforeRemove).not.toHaveBeenCalled();
+    expect(await readFile(join(wt.path, 'new.txt'), 'utf8')).toBe('n');
+    expect(registered()).toBe(1);
+    expect(branches()).toEqual(['huaye/fix-login', 'main']);
+  });
+
+  it('有没合并的提交时保留，推送过也一样；合并后才清掉', async () => {
+    const wt = await create();
+    await put(wt.path, { 'a.txt': 'two\n' });
+    commitAll(wt.path);
+    const kept = { path: wt.path, reason: 'commits', count: 1 };
+    expect(await release(wt)).toEqual(kept);
+
+    git(dir, 'init', '--bare', 'remote.git');
+    git(repo, 'remote', 'add', 'origin', join(dir, 'remote.git'));
+    git(wt.path, 'push', '-q', '-u', 'origin', wt.branch);
+    expect(await release(wt)).toEqual(kept);
+    expect(existsSync(join(wt.path, 'a.txt'))).toBe(true);
+
+    git(repo, 'merge', '-q', '--no-ff', '-m', 'merge', wt.branch);
+    expect(await release(wt)).toBeNull();
+    expect(existsSync(wt.path)).toBe(false);
+    expect(branches()).toEqual(['main']);
+  });
+
+  it('只合并到了远端的主分支上也算合并', async () => {
+    const wt = await create();
+    await put(wt.path, { 'a.txt': 'two\n' });
+    commitAll(wt.path);
+    git(dir, 'init', '--bare', 'remote.git');
+    git(repo, 'remote', 'add', 'origin', join(dir, 'remote.git'));
+    git(wt.path, 'push', '-q', 'origin', `${wt.branch}:main`);
+    expect(await release(wt)).toBeNull();
+    expect(branches()).toEqual(['main']);
+  });
+
+  it('提交在副本里另开的分支上，或不属于任何分支时，也保留', async () => {
+    const other = await create('other');
+    git(other.path, 'checkout', '-q', '-b', 'feat/y');
+    await put(other.path, { 'a.txt': 'two\n' });
+    commitAll(other.path);
+    expect(await release(other)).toMatchObject({ reason: 'commits', count: 1 });
+
+    const detached = await create('detached');
+    git(detached.path, 'checkout', '-q', '--detach');
+    await put(detached.path, { 'a.txt': 'three\n' });
+    commitAll(detached.path);
+    expect(await release(detached)).toMatchObject({ reason: 'commits', count: 1 });
+    expect(registered()).toBe(2);
+  });
+
+  it('原项目换了分支后，没动过的副本照样连分支一起清掉', async () => {
+    git(repo, 'checkout', '-q', '-b', 'work');
+    await put(repo, { 'b.txt': 'b' });
+    commitAll(repo);
+    const wt = await create();
+    git(repo, 'checkout', '-q', 'main');
+    expect(await release(wt)).toBeNull();
+    expect(branches()).toEqual(['main', 'work']);
+  });
+
+  it('项目是仓库的子目录时，子目录之外的改动也算', async () => {
+    await put(repo, { 'web/index.ts': 'x' });
+    commitAll(repo);
+    const project = join(repo, 'web');
+    const wt = await create('sub', project);
+    const root = join(project, '.huaye', 'worktrees', 'sub');
+    await put(root, { 'a.txt': 'two\n' });
+    expect(await release(wt, project)).toEqual({ path: root, reason: 'changes', count: 1 });
+    // 副本里对应的子目录被删掉也是改动，不能当成副本已经不在了
+    git(root, 'checkout', '-q', '--', 'a.txt');
+    await rm(wt.path, { recursive: true });
+    expect(await release(wt, project)).toMatchObject({ reason: 'changes' });
+    expect(existsSync(root)).toBe(true);
+  });
+
+  it('目录已被手动删除：清掉登记，没合并的分支留着', async () => {
+    const [clean, ahead] = [await create('clean'), await create('ahead')];
+    await put(ahead.path, { 'a.txt': 'two\n' });
+    commitAll(ahead.path);
+    for (const wt of [clean, ahead]) {
+      await rm(wt.path, { recursive: true });
+      expect(await release(wt)).toBeNull();
+    }
+    expect(registered()).toBe(0);
+    expect(branches()).toEqual(['huaye/ahead', 'main']);
+  });
+
+  it('清理不了时返回原因而不抛错', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const wt = await create();
+    git(repo, 'worktree', 'lock', wt.path);
+    expect(await release(wt)).toMatchObject({ path: wt.path, reason: 'failed', detail: expect.stringContaining('lock') });
+    expect(existsSync(join(wt.path, 'a.txt'))).toBe(true);
+    expect(await releaseWorktree({ projectPath: repo, path: dir })).toMatchObject({ path: dir, reason: 'failed' });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

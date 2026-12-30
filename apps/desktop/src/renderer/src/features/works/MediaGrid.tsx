@@ -2,10 +2,10 @@ import { useRef, type ReactElement } from 'react';
 import { Copy, Download, Maximize2, MessageSquare, Trash2 } from 'lucide-react';
 import { IconButton, Skeleton, Tooltip, ZoomableImage, copyText, toast } from '@huaye/ui';
 import type { Asset } from '@huaye/shared';
-import { api, assetUrl } from '../../lib/api';
+import { assetUrl } from '../../lib/api';
 import { formatTime } from '../../lib/format';
 import { useApp } from '../../stores/app';
-import { attempt } from '../panel/shared';
+import { exportToFile, useExporting } from '../../stores/exports';
 import { useT } from '../../i18n';
 
 const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3';
@@ -33,14 +33,12 @@ export function MediaGridSkeleton(): ReactElement {
 function MediaCard({ asset, onDelete }: { asset: Asset; onDelete(): void }): ReactElement {
   const t = useT();
   const image = useRef<HTMLImageElement>(null);
+  const saving = useExporting('asset', asset.id);
   const conversationId = useApp((s) => s.conversations.find((c) => c.id === asset.conversationId)?.id);
   const src = assetUrl(asset.id);
   const prompt = asset.prompt;
   const caption = prompt ?? asset.name;
 
-  const saveAs = async (): Promise<void> => {
-    if (await attempt(() => api.assets.saveAs(asset.id), t('common.saveFailed'))) toast.success(t('common.saved'));
-  };
   const copyPrompt = async (text: string): Promise<void> => {
     if (await copyText(text)) toast.success(t('mediaLib.promptCopied'));
     else toast.error(t('common.copyFailed'));
@@ -67,7 +65,7 @@ function MediaCard({ asset, onDelete }: { asset: Asset; onDelete(): void }): Rea
             // 大图由 ZoomableImage 管理，这里借它的点击打开，让键盘也能预览
             <IconButton label={t('common.preview')} size="sm" icon={<Maximize2 />} onClick={() => image.current?.click()} />
           ) : null}
-          <IconButton label={t('common.saveAs')} size="sm" icon={<Download />} onClick={() => void saveAs()} />
+          <IconButton label={t('common.saveAs')} size="sm" icon={<Download />} loading={saving} onClick={() => void exportToFile('asset', asset.id)} />
           {prompt ? <IconButton label={t('mediaLib.copyPrompt')} size="sm" icon={<Copy />} onClick={() => void copyPrompt(prompt)} /> : null}
           {conversationId ? (
             <IconButton

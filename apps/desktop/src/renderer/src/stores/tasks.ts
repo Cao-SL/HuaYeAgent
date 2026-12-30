@@ -9,6 +9,8 @@ import { isToolResultMessage, useChat } from './chat';
 interface TasksState {
   /** 会话 → 后台命令；undefined 表示还没取过 */
   tasks: Record<string, BackgroundTaskInfo[] | undefined>;
+  /** 一次都没读到过、最近一次又读取失败的会话。读到过之后的失败不算：继续显示已有的内容 */
+  failed: Record<string, true | undefined>;
   refresh(conversationId: string): Promise<void>;
 }
 
@@ -18,6 +20,7 @@ const again = new Set<string>();
 
 export const useTasks = create<TasksState>((set, get) => ({
   tasks: {},
+  failed: {},
   refresh(cid) {
     const current = inFlight.get(cid);
     if (current) {
@@ -29,10 +32,10 @@ export const useTasks = create<TasksState>((set, get) => ({
         again.delete(cid);
         try {
           const list = await api.tasks.list(cid);
-          set({ tasks: { ...get().tasks, [cid]: list } });
+          set({ tasks: { ...get().tasks, [cid]: list }, ...(get().failed[cid] ? { failed: { ...get().failed, [cid]: undefined } } : {}) });
         } catch {
-          // 取不到时按没有处理：不值得弹提示，下次变化或轮询会再取
-          if (!get().tasks[cid]) set({ tasks: { ...get().tasks, [cid]: [] } });
+          // 偶发失败不值得弹提示，下次变化或轮询会再取；但从来没读到过时不能当成「没有任务」
+          if (!get().tasks[cid]) set({ failed: { ...get().failed, [cid]: true } });
         }
       } while (again.has(cid));
       inFlight.delete(cid);
