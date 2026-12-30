@@ -90,7 +90,7 @@
 | 用途 | 字体栈 |
 | --- | --- |
 | 界面 | `-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Inter", system-ui, sans-serif` |
-| 代码 | `"SF Mono", "JetBrains Mono", Menlo, "Cascadia Code", Consolas, monospace` |
+| 代码 | `"SF Mono", "JetBrains Mono", Menlo, "Cascadia Code", Consolas, "PingFang SC", "Microsoft YaHei UI", monospace`（中文回退到界面字体，不落到宋体） |
 
 字号阶梯（px）：12 辅助 · 13 侧栏/标签 · 14 界面正文 · **15 对话正文（行高 1.7）** · 17 小标题 · 20 标题 · 28 空状态大标题。
 字重只用 400 / 500 / 600。界面使用系统字体以获得原生质感；JetBrains Mono 可选打包，缺失时回退 Cascadia Code / Menlo。
@@ -99,6 +99,7 @@
 
 - 间距基于 4px：4 / 8 / 12 / 16 / 24 / 32 / 48。
 - 圆角：小控件 6px · 按钮/输入 8px · 卡片 12px · 输入框容器/弹层 16px。
+- 浮层是毛玻璃（半透明底色 + 背景模糊）。没有 GPU 合成的机器上背景模糊不生效，这时底色改为接近不透明，避免底下的字透出来。
 - 阴影只用于浮层（菜单、命令面板、Toast），两级：`sm` 用于菜单，`lg` 用于对话框；平面元素不加阴影。
 
 ### 3.5 图标与插画
@@ -147,7 +148,7 @@
 
 ### 4.4 全局快捷键
 
-会话、面板、菜单这几组键位与 Claude Desktop 相同。完整列表以 `Ctrl+/` 打开的速查表为准（与代码里的快捷键表同源）。
+会话、面板、菜单这几组键位与 Claude Desktop 相同。下表按 Windows 写；macOS 上 `Ctrl` 是 ⌘，但 `Ctrl+Tab`、`Ctrl+\``、`Ctrl+O` 三组仍是物理 Ctrl（显示为 ⌃，因为 ⌘Tab、⌘\` 被系统占用），代码里这几项写作 `Control`。macOS 上 ⌘W 是关闭会话，关闭窗口是 ⇧⌘W。完整列表以 `Ctrl+/` 打开的速查表为准（与代码里的快捷键表同源）。
 
 | 快捷键 | 动作 |
 | --- | --- |
@@ -189,7 +190,7 @@ macOS 下 `Ctrl` 对应 `⌘`，但 `Ctrl+Tab`、`Ctrl+\``、`Ctrl+O` 两个平�
 
 - **行内评论**：改动面板的差异里，鼠标移到某一行出现「+」，点击写评论，`Enter` 添加。可以写多条，面板底部显示数量，`Ctrl+Enter` 一次提交给 AI。
 - **代码审查**（`/code-review`）：AI 审查本会话的改动，结果是一张卡片，逐条列出问题（严重程度、文件和行号、说明）。每条可以单独「修复」或「忽略」，也可以「全部修复」。
-- **PR 卡片**：显示当前分支的 PR 和各项检查。检查失败时可以交给 AI 修复；全部通过后可以合并。合并前就地确认（按钮变成「确认合并」），不弹对话框。
+- **PR 卡片**：显示当前分支的 PR 和各项检查。检查失败时可以交给 AI 修复；全部通过后可以合并。合并前就地确认（按钮变成「确认合并」），不弹对话框。详情面板和 Git 视图里的两张卡片是同一份状态。Git 视图较矮时（低于 400px）PR 收成一行（标题、状态、最要紧的检查结果），点开是浮层里的完整卡片，保证提交框和文件列表看得到。
 
 ### 4.8 独立副本、定时任务、浏览器
 
