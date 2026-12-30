@@ -17,6 +17,7 @@ import {
   type ViewUpdate,
 } from '@uiw/react-codemirror';
 import { cn } from '../lib/cn';
+import { formatShortcut } from '../lib/platform';
 import type { UiStrings } from '../lib/ui-strings';
 import { buttonBase, buttonVariants, type ButtonVariant } from './button';
 import { fieldBase } from './input';
@@ -380,7 +381,8 @@ class AddMarker extends GutterMarker {
     el.type = 'button';
     // 行号栏对读屏是隐藏的，里面不放可聚焦元素；键盘用 Alt+C
     el.tabIndex = -1;
-    el.title = `${this.label} (Alt+C)`;
+    // 提示按平台的写法显示（macOS 是 ⌥C）；aria-keyshortcuts 是给辅助技术的规范写法，保持 Alt+C
+    el.title = `${this.label} (${formatShortcut('Alt+C')})`;
     el.className = 'flex size-4 cursor-pointer items-center justify-center rounded-sm bg-accent text-on-accent shadow-control hover:bg-accent-hover';
     const lh = view.defaultLineHeight;
     el.style.marginTop = `${this.offset * lh + Math.max(0, (lh - 16) / 2)}px`;
