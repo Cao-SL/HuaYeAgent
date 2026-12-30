@@ -47,7 +47,8 @@ jobs:
             args="$args -c.mac.identity=-"
           fi
           cd apps/desktop
-          if [ -n "$UPDATE_URL" ]; then args="$args -c.publish.url=$UPDATE_URL/\${os}/\${arch}";
+          # 地址只到 ${os}：带上 ${arch} 的话各架构的清单会互相覆盖，原因见 electron-builder.yml
+          if [ -n "$UPDATE_URL" ]; then args="$args -c.publish.url=$UPDATE_URL/\${os}";
           else node scripts/use-github-updates.mjs "$GITHUB_REPOSITORY"; fi
           pnpm exec electron-builder $args
 
@@ -64,7 +65,7 @@ jobs:
           args="--config electron-builder.yml --win --publish never"
           cd apps/desktop
           # 没有自建更新服务器时改用本仓库的 GitHub Releases 作为更新源
-          if [ -n "$UPDATE_URL" ]; then args="$args -c.publish.url=$UPDATE_URL/\${os}/\${arch}";
+          if [ -n "$UPDATE_URL" ]; then args="$args -c.publish.url=$UPDATE_URL/\${os}";
           else node scripts/use-github-updates.mjs "$GITHUB_REPOSITORY"; fi
           pnpm exec electron-builder $args
 

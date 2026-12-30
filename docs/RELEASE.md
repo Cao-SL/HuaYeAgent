@@ -100,7 +100,11 @@ CI 的 `verify` 任务在 Windows 和 macOS 上各打一个 `--dir` 包并运行
   - **默认：GitHub Releases，不需要服务器。** 未设置 `HUAYE_UPDATE_URL` 时，`scripts/use-github-updates.mjs` 把更新源改为本仓库的 Releases，安装包会读取其中的 `latest*.yml`。
     - 条件一：仓库是**公开**的。私有仓库需要令牌，不应打进安装包。
     - 条件二：Release 已从草稿**正式发布**，草稿对更新程序不可见。
-  - **自建服务器**：在仓库 Variables 中设置 `HUAYE_UPDATE_URL`（如 `https://updates.example.com`），`release.yml` 会以 `-c.publish.url=$HUAYE_UPDATE_URL/${os}/${arch}` 写进安装包。把 Release 中的 `latest*.yml`、安装包和 `.blockmap` 上传到对应目录即可。
-    - ⚠️ **这条路线现在产出的 `latest.yml` 不能直接用**（2026-12-30 实测 0.3.1，会话前就存在）。更新地址里带 `${arch}` 时，electron-builder 给合并安装包、x64 安装包、arm64 安装包各写一次 `latest.yml`，写到同一个文件，最后写的 arm64 胜出，所以清单只指向 `…-arm64-setup.exe`。把它放进 x64 的目录，x64 用户会下载到 arm64 的安装包。`scripts/check-update-manifest.mjs` 查不出这个问题（引用的文件确实存在）。GitHub Releases 路线不受影响：三个安装包的更新配置相同，清单会合并成一份，`path` 指向合并安装包。启用自建服务器之前要先定一种做法：地址里去掉 `${arch}`（所有架构共用合并安装包），或者每个架构单独打包、各自保留一份清单。
+  - **自建服务器**：在仓库 Variables 中设置 `HUAYE_UPDATE_URL`（如 `https://updates.example.com`），`release.yml` 会以 `-c.publish.url=$HUAYE_UPDATE_URL/${os}` 写进安装包。把 Release 中的 `latest*.yml`、安装包和 `.blockmap` 上传到对应系统的目录（`win/`、`mac/`）即可，各架构共用一个目录。
+    - 地址里**不能带 `${arch}`**。带了之后每个架构的安装包各有一份更新配置，electron-builder 给它们各写一次 `latest*.yml`，写到同一个文件，最后写的架构胜出。2026-12-30 实测 0.3.1：清单只指向 `…-arm64-setup.exe`，x64 用户会下载到 arm64 的安装包。原来的配置就是这样，已改掉。
+    - 共用目录时清单合并成一份，列出合并安装包和各架构的安装包。更新程序（electron-updater 6.8）优先选文件名里带本机架构的那个，没有就用第一个（合并安装包）；macOS 上按架构挑 zip。
+    - `scripts/check-update-manifest.mjs` 现在会检查目录里的每个安装包（`-setup.exe`、`-mac.zip`）都被清单引用，清单被另一个架构覆盖时发布流程会失败。
+    - 2026-12-30 实测（Windows x64）：在本机起一个只监听 127.0.0.1 的更新服务器，放上重新打包的产物并把清单的版本号改高，打包出来的 x64 程序检查更新后下载的是 x64 安装包，缓存里的文件与它逐字节一致，界面显示「重启并更新」，程序没有自己安装。换回修之前的清单，同一个程序下载的是 arm64 安装包。
+    - 没有验证的：真的点「重启并更新」之后的安装；arm64 机器上的选包；macOS 的清单（同一机制，要等 CI 在 macOS 上打包时由检查脚本确认）；真实的更新服务器从来没有部署过。
   - **本地打包**（`pnpm dist`）用 `electron-builder.yml` 中的占位地址（`.invalid` 域名，永远解析不到），检查更新会显示「无法连接更新服务器」，不影响使用。
 - **联调**：设置环境变量 `HUAYE_UPDATE_URL=http://127.0.0.1:<port>/`，用任意静态文件服务器托管上述文件。

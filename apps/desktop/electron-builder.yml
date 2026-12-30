@@ -38,9 +38,12 @@ afterPack: scripts/after-pack.cjs
 # 尚未部署更新服务器，检查更新会以「检查更新失败」状态结束而不会影响使用。
 # 正式发布时替换为真实地址，或在 CI 中用 `electron-builder -c.publish.url=<地址>` 覆盖；
 # 服务器目录下需放置 electron-builder 产出的 latest*.yml 与安装包。运行时也可用环境变量 HUAYE_UPDATE_URL 临时指定。
+# 地址里不能带 ${arch}：带了之后每个架构的安装包各有一份更新配置，electron-builder 给它们各写一次 latest*.yml，
+# 写到同一个文件，最后写的那个架构胜出，另一个架构的用户会下载到装不上的安装包（0.3.1 实测只剩 arm64）。
+# 各架构共用一个目录时清单会合并成一份：Windows 用合并安装包，macOS 的更新程序自己按架构挑 zip。
 publish:
   provider: generic
-  url: https://updates.huaye.invalid/${os}/${arch}
+  url: https://updates.huaye.invalid/${os}
 
 mac:
   category: public.app-category.developer-tools
