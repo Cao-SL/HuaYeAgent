@@ -43,8 +43,8 @@ test('是打包版本，node-pty 已解包且可执行', async () => {
   if (info.platform === 'linux') {
     // node-pty 没有 Linux 的预编译产物，包里带的是构建机上编译出来的那份
     const built = join(pty, 'build', 'Release');
+    // Linux 上 node-pty 直接 forkpty，没有 spawn-helper（那是 macOS 才用的）
     expect(readdirSync(built)).toContain('pty.node');
-    accessSync(join(built, 'spawn-helper'), constants.X_OK);
     const others = existsSync(join(pty, 'prebuilds')) ? readdirSync(join(pty, 'prebuilds'), { recursive: true }).filter((f) => String(f).endsWith('.node')) : [];
     expect(others, '别的平台的预编译产物不应被打进包里').toEqual([]);
     return;
