@@ -40,6 +40,15 @@ test('是打包版本，node-pty 已解包且可执行', async () => {
   expect(info.packaged).toBe(true);
   const pty = join(info.resources, 'app.asar.unpacked', 'node_modules', 'node-pty');
   expect(existsSync(join(pty, 'package.json'))).toBe(true);
+  if (info.platform === 'linux') {
+    // node-pty 没有 Linux 的预编译产物，包里带的是构建机上编译出来的那份
+    const built = join(pty, 'build', 'Release');
+    expect(readdirSync(built)).toContain('pty.node');
+    accessSync(join(built, 'spawn-helper'), constants.X_OK);
+    const others = existsSync(join(pty, 'prebuilds')) ? readdirSync(join(pty, 'prebuilds'), { recursive: true }).filter((f) => String(f).endsWith('.node')) : [];
+    expect(others, '别的平台的预编译产物不应被打进包里').toEqual([]);
+    return;
+  }
   const prebuilt = join(pty, 'prebuilds', `${info.platform}-${info.arch}`);
   expect(readdirSync(prebuilt)).toContain('pty.node');
   // 其它平台的预编译产物不应被打进包里

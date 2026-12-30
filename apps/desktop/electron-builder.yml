@@ -90,6 +90,8 @@ nsis:
   shortcutName: HuaYe Agent
 
 linux:
+  # 不设的话程序名取自包名 @huaye/desktop，变成 @huayedesktop：命令行里难打，scripts/test-packaged.mjs 也找不到
+  executableName: huaye-agent
   icon: resources/icon.png
   category: Development
   target: [AppImage]
