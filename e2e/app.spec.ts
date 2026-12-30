@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
+import { closeApp } from './close-app';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // electron 包的入口导出的是可执行文件路径
@@ -26,9 +27,7 @@ test.beforeEach(async () => {
 
 test.afterEach(async () => {
   // app.close() 在仍有运行中的会话 / 待批准请求时可能卡住（窗口关闭被拦截），直接结束进程更可靠
-  const proc = app.process();
-  await Promise.race([app.close(), new Promise((r) => setTimeout(r, 5_000))]).catch(() => {});
-  if (proc.exitCode === null) proc.kill();
+  await closeApp(app);
   try {
     rmSync(dataDir, { recursive: true, force: true });
   } catch {

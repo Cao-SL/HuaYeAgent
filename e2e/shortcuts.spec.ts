@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, expect, _electron as electron, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import type { HuayeApi, HuayeBridge } from '../apps/desktop/src/shared/api';
+import { closeApp } from './close-app';
 
 // 在真实应用里逐项验证快捷键表。同一份测试在 Windows 和 macOS 上都要通过：开发机没有 Mac，macOS 键位靠 CI 上跑这份测试来验证。
 //
@@ -129,10 +130,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   if (!app) return;
-  // 理由同 app.spec.ts：终端还开着时 app.close() 可能卡住
-  const proc = app.process();
-  await Promise.race([app.close(), new Promise((r) => setTimeout(r, 5_000))]).catch(() => {});
-  if (proc.exitCode === null) proc.kill();
+  await closeApp(app);
   try {
     rmSync(dir, { recursive: true, force: true });
   } catch {

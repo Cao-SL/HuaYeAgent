@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import type { HuayeApi, HuayeBridge } from '../apps/desktop/src/shared/api';
+import { closeApp } from './close-app';
 
 // 从界面把运行位置切到 Docker，再让 AI 执行一条命令：沙箱层有单元测试，这里验证的是应用把它接对了
 // （选项可选、项目设置生效、工作区和额外文件夹都挂进了容器）。
@@ -37,9 +38,7 @@ test.skip(!ready, `需要 Docker 和已经拉好的 ${IMAGE} 镜像`);
 
 test.afterAll(async () => {
   if (!app) return;
-  const proc = app.process();
-  await Promise.race([app.close(), new Promise((r) => setTimeout(r, 5_000))]).catch(() => {});
-  if (proc.exitCode === null) proc.kill();
+  await closeApp(app);
   try {
     rmSync(dir, { recursive: true, force: true });
   } catch {

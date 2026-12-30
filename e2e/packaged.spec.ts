@@ -2,6 +2,7 @@ import { accessSync, constants, existsSync, mkdtempSync, readdirSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
+import { closeApp } from './close-app';
 
 /**
  * 安装包冒烟测试：直接启动 electron-builder 产出的应用（不是开发版），覆盖只有打包后才会出错的部分——
@@ -24,11 +25,7 @@ test.beforeAll(async () => {
   await expect(win.locator('textarea').last()).toBeVisible({ timeout: 30_000 });
 });
 
-test.afterAll(async () => {
-  const proc = app?.process();
-  await Promise.race([app?.close(), new Promise((r) => setTimeout(r, 5_000))]).catch(() => {});
-  if (proc && proc.exitCode === null) proc.kill();
-});
+test.afterAll(() => closeApp(app));
 
 test('是打包版本，node-pty 已解包且可执行', async () => {
   const info = await app.evaluate(({ app }) => ({

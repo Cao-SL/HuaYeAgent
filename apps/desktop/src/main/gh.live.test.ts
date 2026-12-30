@@ -62,8 +62,8 @@ describe.skipIf(!LIVE)('live: 真实的 gh 和真实仓库', () => {
     const [failed] = await logsForFailed(repo, pr);
     expect(failed?.name).toBe(check.name);
     expect(failed?.log.trim().length ?? 0, '应取到失败日志').toBeGreaterThan(0);
-    // 只留这个任务自己的行：每行开头是任务名
-    const job = check.name.split(' / ').slice(1).join(' / ');
-    expect(failed?.log).toContain(job);
+    // 应用会去掉每行开头的任务名和时间，留下的是日志本身；失败的那一步总有一行错误标记
+    expect(failed?.log).toMatch(/##\[error\]/);
+    expect(failed?.log).not.toContain(`${check.name.split(' / ').slice(1).join(' / ')}\t`);
   }, 120_000);
 });

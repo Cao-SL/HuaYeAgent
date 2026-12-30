@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import type { HuayeApi, HuayeBridge } from '../apps/desktop/src/shared/api';
 import { wire } from '../packages/claude-cli/src/testing/wire';
+import { closeApp } from './close-app';
 
 // 用假 CLI 跑通「模型分流 → CLI 进程 → 闸门审批 → 界面」整条链路，不需要本机安装 CLI，也不访问网络
 const here = dirname(fileURLToPath(import.meta.url));
@@ -80,9 +81,7 @@ async function send(text: string): Promise<void> {
 }
 
 test.afterEach(async () => {
-  const proc = app.process();
-  await Promise.race([app.close(), new Promise((r) => setTimeout(r, 5_000))]).catch(() => {});
-  if (proc.exitCode === null) proc.kill();
+  await closeApp(app);
   try {
     rmSync(dir, { recursive: true, force: true });
   } catch {
