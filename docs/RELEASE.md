@@ -39,7 +39,7 @@ CI 的 `verify` 任务在 Windows 和 macOS 上各打一个 `--dir` 包并运行
 | Windows x64 | 本机 `pnpm dist` | ✅ 安装包冒烟测试 4/4；真实安装、应用内升级（0.1.0→0.1.1）并自动重启、静默卸载均通过 |
 | Windows arm64 | 本机交叉产出 | ✅ CI 的 `windows-11-arm`（`platforms.yml`）在 arm64 真机上跑 verify、E2E（26 通过）、打包和安装包冒烟测试（4/4），2026-12-30 首次通过。安装包本身没有在 arm64 机器上装过；解开核对过内容：主程序和 `pty.node` 都是 arm64，只带 `win32-arm64` 的预编译产物 |
 | macOS arm64 / x64 | CI `macos-latest` / `release.yml` | ✅ 本开发机是 Windows，无法本地构建或运行；由 CI 跑 verify、E2E 和安装包冒烟测试，2026-12-30 在 Apple Silicon 机器上通过（E2E 27 通过，冒烟测试 4/4）。没有人手动用过。mac 专属的登录 shell 环境与 spawn-helper 修正有单元测试（后者的权限用例只在 POSIX 上运行） |
-| Linux x64 | CI `ubuntu-latest`（`platforms.yml`） | ✅ CI 跑 verify（含沙箱的真实 Docker 测试）、E2E（26 通过）、打包和冒烟测试（4/4，含真实终端），2026-12-30 首次通过。只打了目录包，AppImage 没有打过也没有装过；没有人手动用过 |
+| Linux x64 | CI `ubuntu-latest`（`platforms.yml`） | ✅ CI 跑 verify（含沙箱的真实 Docker 测试）、E2E（27 通过，含从界面切到 Docker 沙箱执行命令）、目录包的冒烟测试（4/4，含真实终端），再打 AppImage 并直接运行它跑同一份冒烟测试（4/4），2026-12-30 首次通过。CI 的机器没有 FUSE，AppImage 是解开后运行的（`APPIMAGE_EXTRACT_AND_RUN=1`），没有试过挂载运行；没有人手动用过 |
 
 ### macOS 适配要点
 
