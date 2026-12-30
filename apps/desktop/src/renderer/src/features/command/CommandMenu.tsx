@@ -37,6 +37,7 @@ import {
   Minimize2,
   Sparkles,
   Target,
+  RefreshCw,
   Zap,
 } from 'lucide-react';
 import { CommandPalette, type CommandActionGroup } from '@huaye/ui';
@@ -53,6 +54,7 @@ import { useChat } from '../../stores/chat';
 import { runCommand, focusComposer } from './use-shortcuts';
 import { OPEN_CONTEXT_METER_EVENT } from '../chat/ContextMeter';
 import { LANGUAGES, useT } from '../../i18n';
+import { checkCliUpdates } from '../../stores/cli';
 import { DRAFT_GOAL, useSession } from '../../stores/session';
 import { archiveConversation } from '../sidebar/actions';
 
@@ -208,6 +210,17 @@ export function CommandMenu(): ReactElement {
       items: [
         { id: 'settings', label: t('common.settings'), icon: <Settings {...ICON} />, shortcut: 'Mod+,', onSelect: () => app().openSettings('general') },
         { id: 'models', label: t('settings.tab.models'), icon: <Cpu {...ICON} />, keywords: ['model', 'api key', 'provider'], onSelect: () => app().openSettings('models') },
+        {
+          id: 'cli-update',
+          label: t('cli.command.check'),
+          icon: <RefreshCw {...ICON} />,
+          keywords: ['cli', 'claude', 'update', 'version', 'gengxin', '更新', '版本'],
+          // 结果显示在模型服务页的 Claude CLI 一行里
+          onSelect: () => {
+            app().openSettings('models');
+            void checkCliUpdates();
+          },
+        },
         { id: 'mcp', label: t('command.mcp'), icon: <Plug {...ICON} />, keywords: ['mcp', 'plugin'], onSelect: () => app().openSettings('mcp') },
         { id: 'usage', label: t('settings.tab.usage'), icon: <BarChart3 {...ICON} />, keywords: ['usage', 'token', 'cache', '用量', '缓存', '统计'], onSelect: () => app().openSettings('usage') },
         { id: 'shortcuts', label: t('shortcuts.title'), icon: <Keyboard {...ICON} />, shortcut: 'Mod+/', onSelect: () => runCommand('shortcuts') },

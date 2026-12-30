@@ -14,6 +14,7 @@ import { tasksZh } from './parts/tasks';
 import { crossZh } from './parts/cross';
 import { splitZh } from './parts/split';
 import { sideZh } from './parts/side';
+import { cliZh } from './parts/cli';
 
 /**
  * 简体中文文案，是所有界面文案的唯一来源：新增 key 先加在这里，en-US 缺 key 会直接编译失败。
@@ -872,4 +873,5 @@ export const zhCN = {
   ...crossZh,
   ...splitZh,
   ...sideZh,
+  ...cliZh,
 } as const;

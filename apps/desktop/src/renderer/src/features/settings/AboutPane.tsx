@@ -1,11 +1,14 @@
 import { BarChart3, CircleCheck, FolderOpen, RefreshCw, RotateCw } from 'lucide-react';
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
-import { Badge, Button, formatShortcut, Kbd, Progress, toast } from '@huaye/ui';
+import { Badge, Button, formatShortcut, Kbd, Progress, Skeleton, toast } from '@huaye/ui';
 import type { UpdateStatus } from '../../../../shared/api';
 import { api } from '../../lib/api';
 import { formatTime } from '../../lib/format';
 import { errorMessage, SettingsGroup, SettingsPage, SettingsRow } from './parts';
 import { useApp } from '../../stores/app';
+import { canUseCli } from '@huaye/shared';
+import { cliFound, updateAvailable, useCli } from '../../stores/cli';
+import { CLI_STATE } from './CliStatusRow';
 import { AppMark } from './AppMark';
 import { installUpdate, useUpdateStatus } from './use-update-status';
 import { t as translate } from '../../i18n/core';
@@ -79,6 +82,7 @@ export function AboutPane(): ReactElement {
             </Badge>
           ) : null}
         </SettingsRow>
+        <CliRow />
       </SettingsGroup>
 
       <SettingsGroup>
@@ -100,6 +104,46 @@ export function AboutPane(): ReactElement {
         </div>
       </SettingsGroup>
     </SettingsPage>
+  );
+}
+
+/** 只显示结果。检查和更新都在模型服务页做，这里给一个过去的入口 */
+function CliRow(): ReactElement {
+  const info = useCli((s) => s.info);
+  const failed = useCli((s) => s.loadFailed);
+  const relevant = useApp((s) => s.providers.some((p) => canUseCli(p.protocol)));
+  const t = useT();
+  useEffect(() => {
+    useCli
+      .getState()
+      .load()
+      .catch(() => undefined);
+  }, []);
+
+  let status: ReactNode = failed ? <span className="text-xs text-secondary">{t('cli.load.failed')}</span> : <Skeleton className="h-5 w-16" />;
+  if (info) {
+    const { tone, label } = CLI_STATE[info.state];
+    status =
+      info.state === 'ok' && info.latest.state === 'ok' && updateAvailable(info) ? (
+        <Badge tone="accent" dot>
+          {t('cli.about.updateTo', { version: info.latest.version })}
+        </Badge>
+      ) : (
+        <Badge tone={tone} dot title={info.detail}>
+          {t(label, { version: info.minVersion })}
+        </Badge>
+      );
+  }
+  return (
+    <SettingsRow label="Claude CLI" description={info?.version ? t('cli.about.version', { version: info.version }) : undefined}>
+      {status}
+      {/* 模型服务页在这种情况下不显示 CLI 那一行，「管理」过去了也没有东西可管 */}
+      {relevant || (info && cliFound(info)) ? (
+        <Button size="sm" onClick={() => useApp.getState().openSettings('models')}>
+          {t('cli.about.manage')}
+        </Button>
+      ) : null}
+    </SettingsRow>
   );
 }
 

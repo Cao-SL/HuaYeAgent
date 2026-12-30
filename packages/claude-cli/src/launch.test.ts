@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { buildCliArgs, buildCliEnv, buildCliSettings, isCliArtifact } from './launch';
 import { compareVersions, detectClaudeCli, findClaudeCli } from './locate';
@@ -123,8 +124,10 @@ describe('查找 CLI', () => {
       detectClaudeCli({}, { path: '/no/such/claude' }),
       detectClaudeCli({ PATH: '' }),
     ]);
-    expect(ok).toMatchObject({ ok: true, version: '2.1.358' });
-    expect(old).toEqual({ ok: false, reason: 'too_old', version: '2.1.100' });
+    const found = { command: fake, realPath: await realpath(process.execPath), installMethod: 'unknown' };
+    expect(ok).toEqual({ ok: true, version: '2.1.358', ...found });
+    // 版本过低时也带着启动命令：更新要用它
+    expect(old).toEqual({ ok: false, reason: 'too_old', version: '2.1.100', ...found });
     expect(bad).toMatchObject({ ok: false, reason: 'unusable' });
     expect(none).toEqual({ ok: false, reason: 'not_found' });
   });

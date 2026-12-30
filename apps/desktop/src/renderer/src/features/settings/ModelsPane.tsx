@@ -62,7 +62,7 @@ export function ModelsPane(): ReactElement {
         </Button>
       }
     >
-      {visible.some((p) => canUseCli(p.protocol)) ? <CliStatusRow /> : null}
+      <CliStatusRow optional={!visible.some((p) => canUseCli(p.protocol))} />
       {expanded === NEW ? (
         <ProviderCard
           expanded

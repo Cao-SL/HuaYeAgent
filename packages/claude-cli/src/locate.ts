@@ -1,7 +1,10 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { sanitizeEnv } from '@huaye/sandbox';
+import { installMethodOf, type CliInstallMethod } from './install-method';
 
 /** hook 的 onFailure: "block" 从这个版本开始支持；更低的版本在闸门失联时会放行工具 */
 export const MIN_CLI_VERSION = '2.1.295';
@@ -12,10 +15,19 @@ export interface CliCommand {
   prefixArgs?: string[];
 }
 
+interface FoundCli {
+  /** 启动时用它，不要换成 realPath：官方安装的链接指向带版本号的文件，用真实路径会在更新后仍启动旧版本 */
+  command: CliCommand;
+  version: string;
+  /** 解析符号链接后的位置，用于显示和判断安装方式 */
+  realPath?: string;
+  installMethod?: CliInstallMethod;
+}
+
 export type CliDetection =
-  | { ok: true; command: CliCommand; version: string }
+  | ({ ok: true } & FoundCli)
   | { ok: false; reason: 'not_found' }
-  | { ok: false; reason: 'too_old'; version: string }
+  | ({ ok: false; reason: 'too_old' } & FoundCli)
   | { ok: false; reason: 'unusable'; detail: string };
 
 export function compareVersions(a: string, b: string): number {
@@ -67,6 +79,8 @@ function readVersion(cmd: CliCommand, env: NodeJS.ProcessEnv): Promise<string> {
   });
 }
 
+const realPathOf = (p: string): Promise<string> => realpath(p).catch(() => p);
+
 /** 查找 CLI 并检查版本；任何失败都以结果返回，不抛异常。 */
 export async function detectClaudeCli(env: NodeJS.ProcessEnv = process.env, command = findClaudeCli(env)): Promise<CliDetection> {
   if (!command) return { ok: false, reason: 'not_found' };
@@ -74,8 +88,11 @@ export async function detectClaudeCli(env: NodeJS.ProcessEnv = process.env, comm
     const out = await readVersion(command, env);
     const version = /\d+\.\d+\.\d+/.exec(out)?.[0];
     if (!version) return { ok: false, reason: 'unusable', detail: `无法识别版本：${out.trim().slice(0, 200)}` };
-    if (compareVersions(version, MIN_CLI_VERSION) < 0) return { ok: false, reason: 'too_old', version };
-    return { ok: true, command, version };
+    const realPath = await realPathOf(command.path);
+    // 主目录本身也可能是链接，要和 realPath 用同一种写法才比得上
+    const installMethod = installMethodOf(realPath, process.platform, await realPathOf(homedir()));
+    const found: FoundCli = { command, version, realPath, installMethod };
+    return compareVersions(version, MIN_CLI_VERSION) < 0 ? { ok: false, reason: 'too_old', ...found } : { ok: true, ...found };
   } catch (e) {
     return { ok: false, reason: 'unusable', detail: e instanceof Error ? e.message : String(e) };
   }

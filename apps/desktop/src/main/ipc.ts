@@ -373,6 +373,11 @@ const SCHEMAS: Schemas = {
     list: z.union([z.tuple([]), z.tuple([id.optional()])]) as unknown as z.ZodType<unknown[]>,
     openDir: none,
   },
+  cli: {
+    info: t(z.boolean().optional()),
+    checkLatest: t(z.boolean().optional()),
+    update: none,
+  },
   updates: {
     check: none,
     status: none,
@@ -978,6 +983,11 @@ export function registerIpc(d: IpcDeps): void {
         mkdirSync(d.skills.userDir(), { recursive: true });
         await shell.openPath(d.skills.userDir());
       },
+    },
+    cli: {
+      info: (refresh) => d.cli.info(refresh),
+      checkLatest: (force) => d.cli.checkLatest(force),
+      update: () => d.cli.update(),
     },
     updates: {
       check: () => d.updates.check(),

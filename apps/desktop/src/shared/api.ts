@@ -229,7 +229,42 @@ export interface CliStatus {
   minVersion: string;
   /** state 为 unusable 时的具体原因 */
   detail?: string;
+  /** 可执行文件的位置（解析符号链接之后）；没找到时没有 */
+  path?: string;
+  installMethod?: CliInstallMethod;
 }
+
+/**
+ * Claude CLI 是怎么装上的。决定「更新」能不能由应用代劳，以及手动更新该用哪条命令：
+ * npm 和官方安装由 `claude update` 处理；Homebrew / WinGet 要走各自的包管理器。
+ */
+export type CliInstallMethod = 'npm' | 'native' | 'homebrew' | 'winget' | 'unknown';
+
+/** 最新版本的检查结果。unknown：还没查过（或测试环境里没有配置查询地址） */
+export type CliLatest =
+  | { state: 'unknown' }
+  | { state: 'ok'; version: string; checkedAt: number }
+  | { state: 'error'; message: string; checkedAt: number };
+
+/** 一次更新的进展。done.changed 为 false 表示本来就是最新 */
+export type CliUpdateState =
+  | { state: 'idle' }
+  | { state: 'running'; startedAt: number }
+  | { state: 'done'; from?: string; to?: string; changed: boolean; finishedAt: number }
+  | { state: 'failed'; message: string; /** 命令输出的最后几行，给用户排查用 */ output: string; finishedAt: number };
+
+/** 设置页展示 Claude CLI 所需的全部信息 */
+export interface CliInfo extends CliStatus {
+  latest: CliLatest;
+  update: CliUpdateState;
+  /** 有会话正在由 CLI 运行。Windows 上运行中的程序文件被锁住，此时更新会失败甚至装坏，所以不让更新 */
+  busy: boolean;
+  /** 手动更新时在终端执行的命令，按安装方式给出；没安装时是安装命令 */
+  manualCommand: string;
+}
+
+/** 官方更新日志，更新成功后给用户看 */
+export const CLI_CHANGELOG_URL = 'https://code.claude.com/docs/en/changelog';
 
 /** 每个会话最多排队的条数：再多通常是误操作，也会让一次插话的上下文过长 */
 export const QUEUE_LIMIT = 10;
@@ -554,6 +589,14 @@ export interface HuayeApi {
     /** 在系统文件管理器中打开用户技能目录（不存在则创建） */
     openDir(): Promise<void>;
   };
+  cli: {
+    /** refresh 为 true 时重新检测本机的 CLI（不联网） */
+    info(refresh?: boolean): Promise<CliInfo>;
+    /** 查最新版本号。默认 6 小时内不重复查；force 为 true 时立即查。查不到不抛错，结果在 latest 里 */
+    checkLatest(force?: boolean): Promise<CliInfo>;
+    /** 执行更新，结束（成功或失败）后返回；不能更新时（忙、安装方式不支持、已在更新）直接返回当前信息 */
+    update(): Promise<CliInfo>;
+  };
   updates: {
     /** 立即检查（有新版本会在后台下载），返回检查后的状态 */
     check(): Promise<UpdateStatus>;
@@ -675,6 +718,8 @@ export interface HuayeEvents {
   'settings:changed': AppSettings;
   /** 别的窗口增删改了服务商或模型，列表要重新拉取；发起修改的窗口自己不会收到 */
   'providers:changed': null;
+  /** CLI 的检测结果、最新版本、更新进展或忙闲变了；发给所有窗口 */
+  'cli:changed': CliInfo;
   'files:changed': { projectId: string; paths: string[] };
   'terminal:data': { id: string; data: string };
   'terminal:exit': { id: string; code: number | null };
@@ -733,6 +778,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   media: ['options'],
   mcp: ['list', 'upsert', 'delete', 'status', 'reconnect'],
   skills: ['list', 'openDir'],
+  cli: ['info', 'checkLatest', 'update'],
   updates: ['check', 'status', 'install'],
   usage: ['report', 'conversation', 'requests'],
   pr: ['status', 'create', 'merge', 'failedLogs', 'autoFix', 'setAutoFix'],

@@ -1,4 +1,5 @@
 export { detectClaudeCli, findClaudeCli, compareVersions, MIN_CLI_VERSION, type CliCommand, type CliDetection } from './locate';
+export { CLI_INSTALL_COMMAND, cliUpdateCommand, installMethodOf, type CliInstallMethod } from './install-method';
 export {
   buildCliArgs,
   buildCliEnv,

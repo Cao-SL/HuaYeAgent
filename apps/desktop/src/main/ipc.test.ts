@@ -32,6 +32,7 @@ const caller = {
 let store: Store;
 let sent: Array<{ event: EventName; payload: unknown; from: unknown }>;
 let agent: { stop(): void; activeRuns(): never[]; setGoal: ReturnType<typeof vi.fn>; setContextStart: ReturnType<typeof vi.fn>; switchBranch: ReturnType<typeof vi.fn> };
+let cli: { info: ReturnType<typeof vi.fn>; checkLatest: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
 let providers: { invalidate(): void; test: ReturnType<typeof vi.fn>; addModels(): string[] };
 const call = (channel: string, ...args: unknown[]): Promise<unknown> => (electron.invoke as Invoke)({ sender }, channel, ...args);
 
@@ -41,11 +42,13 @@ beforeEach(() => {
   closed = [];
   agent = { stop: () => undefined, activeRuns: () => [], setGoal: vi.fn(() => '目标'), setContextStart: vi.fn(() => true), switchBranch: vi.fn(() => []) };
   providers = { invalidate: () => undefined, test: vi.fn(async () => ({ ok: true, models: 1 })), addModels: () => ['m'] };
+  cli = { info: vi.fn(async () => 'info'), checkLatest: vi.fn(async () => 'latest'), update: vi.fn(async () => 'updated') };
   // 只给这些处理函数用得到的依赖；别的处理函数在这里不会被调用
   registerIpc({
     store,
     agent,
     providers,
+    cli,
     backgroundTasks: { forget: async () => undefined },
     conversationDeleted: () => undefined,
     conversationUpdated: () => undefined,
@@ -115,6 +118,36 @@ it('窗口带着删除的撤销提示关掉时，通知别的窗口收尾，之�
   expect(sent).toEqual([{ event: 'conversation:undo-lost', payload: null, from: caller }]);
   await call('conversations.finishDeletes', false);
   expect(await call('conversations.undoDelete', late)).toBeNull();
+});
+
+describe('Claude CLI 的版本与更新', () => {
+  it('参数可以省略，照原样交给服务', async () => {
+    expect(await call('cli.info')).toBe('info');
+    expect(await call('cli.info', undefined)).toBe('info');
+    expect(await call('cli.info', true)).toBe('info');
+    expect(await call('cli.checkLatest')).toBe('latest');
+    expect(await call('cli.checkLatest', true)).toBe('latest');
+    expect(await call('cli.update')).toBe('updated');
+    expect(cli.info.mock.calls.map((a) => a[0])).toEqual([undefined, undefined, true]);
+    expect(cli.checkLatest.mock.calls.map((a) => a[0])).toEqual([undefined, true]);
+  });
+
+  it.each([
+    ['cli.info', ['yes']],
+    ['cli.info', [true, 1]],
+    ['cli.checkLatest', [1]],
+    ['cli.checkLatest', [null]],
+    ['cli.checkLatest', [{ url: 'http://x' }]],
+  ])('%s 拒绝不合规的参数 %j', async (channel, args) => {
+    await expect(call(channel, ...args)).rejects.toThrow('参数无效');
+    expect(cli.info).not.toHaveBeenCalled();
+    expect(cli.checkLatest).not.toHaveBeenCalled();
+  });
+
+  it('多余的参数不会传给更新', async () => {
+    await call('cli.update', '--force');
+    expect(cli.update).toHaveBeenCalledWith();
+  });
 });
 
 it('要导出的内容已经不在时报错，不能和用户取消一样悄悄结束', async () => {

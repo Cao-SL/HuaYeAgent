@@ -861,7 +861,7 @@ export class AgentService {
       const visible = await visibleHistory();
       const previous = visible.filter((m) => m.role === 'user').at(-2)?.meta?.context;
       const context = turnUser?.meta?.context;
-      const r = await runCliTurn(makeDeps(readState, onEvent, tools), {
+      const start = () => runCliTurn(makeDeps(readState, onEvent, tools), {
         runId,
         conversationId: conv.id,
         command,
@@ -894,6 +894,7 @@ export class AgentService {
           if (projectRoot) await this.d.checkpoints.snapshot({ conversationId: conv.id, runId, projectRoot }, p);
         },
       });
+      const r = await this.d.cli.track(start, ctrl.signal);
       store.setKv(cliSessionKey(conv.id), r.session);
       if (r.reason === 'error') this.d.cli.invalidate();
       return r;

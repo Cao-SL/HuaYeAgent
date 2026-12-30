@@ -1,6 +1,6 @@
 // 假 CLI：按 FAKE_CLI_SCENARIO 指定的步骤输出事件、询问闸门，让进程管理可以离线测试。
 // 每收到一条用户消息，执行到下一个 { turn: true } 为止；没有后续步骤时等输入结束再退出，与真实 CLI 一致。
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const args = process.argv.slice(2);
@@ -9,9 +9,32 @@ const print = (o) => process.stdout.write(`${JSON.stringify({ session_id: 'sess-
 /** Windows 上管道写入是异步的，直接退出会丢掉末尾的输出 */
 const quit = (code) => new Promise(() => process.stdout.write('', () => process.exit(code)));
 
+const versionFile = process.env.FAKE_CLI_VERSION_FILE;
+/** 版本放在文件里，更新之后再次启动才能看到新版本 */
+const version = versionFile && existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim() : (process.env.FAKE_CLI_VERSION ?? '2.1.358');
+
 if (args.includes('--version')) {
-  process.stdout.write(`${process.env.FAKE_CLI_VERSION ?? '2.1.358'} (Claude Code)\n`);
+  process.stdout.write(`${version} (Claude Code)\n`);
   process.exit(0);
+}
+
+// FAKE_CLI_UPDATE：to:<版本> 更新成功；fail 失败；current（默认）已是最新
+if (args[0] === 'update') {
+  const mode = process.env.FAKE_CLI_UPDATE ?? 'current';
+  process.stdout.write(`Current version: ${version}\nChecking for updates...\n`);
+  await new Promise((r) => setTimeout(r, Number(process.env.FAKE_CLI_UPDATE_DELAY_MS ?? 300)));
+  if (mode === 'fail') {
+    process.stderr.write('\u001b[31mError: Failed to install update\u001b[39m\nEACCES: permission denied\nTry running with elevated permissions\n');
+    await quit(1);
+  }
+  if (mode.startsWith('to:')) {
+    const next = mode.slice(3);
+    if (versionFile) writeFileSync(versionFile, next);
+    process.stdout.write(`\u001b[32mSuccessfully updated from ${version} to version ${next}\u001b[39m\n`);
+    await quit(0);
+  }
+  process.stdout.write(`Claude Code is up to date (${version})\n`);
+  await quit(0);
 }
 
 const settings = JSON.parse(readFileSync(opt('--settings'), 'utf8'));

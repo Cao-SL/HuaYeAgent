@@ -144,7 +144,7 @@ test('Claude 模型由 CLI 运行：修改文件前请求批准，回复旁标�
   expect(calls[0]!.args.join(' ')).not.toContain('sk-test');
 });
 
-test('CLI 版本过低：退回内置引擎并说明原因，设置里给出安装命令', async () => {
+test('CLI 版本过低：退回内置引擎并说明原因，设置里可以直接更新', async () => {
   await launch(editTurn, { FAKE_CLI_VERSION: '2.0.1' });
   const conversationId = await setup('claude-test');
   await send('你好');
@@ -160,7 +160,10 @@ test('CLI 版本过低：退回内置引擎并说明原因，设置里给出安�
   const settings = win.getByRole('dialog', { name: '设置' });
   await settings.getByRole('button', { name: '模型服务' }).click();
   await expect(settings.getByText(/版本过低，需要 2\.1\.\d+ 以上/)).toBeVisible();
-  await expect(settings.getByText('npm install -g @anthropic-ai/claude-code')).toBeVisible();
+  // 以前这里给一条让用户去终端执行的命令；现在版本过低时直接给「更新」，命令只在更新失败后出现
+  const cli = settings.getByRole('region', { name: 'Claude CLI' });
+  await expect(cli.getByRole('button', { name: '更新', exact: true })).toBeEnabled();
+  await expect(cli.getByText('更新后，Claude 模型会由 Claude CLI 运行；更新前使用内置引擎。')).toBeVisible();
   await shot('settings-outdated');
 });
 

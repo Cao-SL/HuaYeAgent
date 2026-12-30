@@ -24,8 +24,11 @@ let updates: ConversationRecord[];
 let onEvent: (e: AgentEvent & { conversationId: string }) => void;
 /** 有没有窗口能接退回的消息 */
 let composer: InboundMessage[] | null;
+/** CLI 忙闲的每次变化：设置里据此禁用「更新」 */
+let cliBusy: boolean[];
 
 beforeEach(async () => {
+  cliBusy = [];
   dir = await mkdtemp(join(tmpdir(), 'huaye-agent-'));
   store = new Store(':memory:');
   updates = [];
@@ -41,7 +44,9 @@ beforeEach(async () => {
     web: { searchAvailable: () => false } as unknown as WebService,
     skills: new SkillsService(dir),
     // 指向假 CLI：不依赖本机是否安装，也不会误用真的
-    cli: new ClaudeCliService(async () => ({ ok: true, version: '2.1.358', command: { path: process.execPath, prefixArgs: [FAKE] } })),
+    cli: new ClaudeCliService(async () => ({ ok: true, version: '2.1.358', command: { path: process.execPath, prefixArgs: [FAKE] } }), {
+      emit: (i) => cliBusy.push(i.busy),
+    }),
     dataDir: dir,
     broadcast: (e) => onEvent(e),
     conversationUpdated: (c) => updates.push(c),
@@ -190,6 +195,8 @@ describe('Claude CLI 引擎', () => {
     expect(second?.env.MAX_THINKING_TOKENS).toBe('0');
     const replies = store.listMessages(c.id).filter((m) => m.role === 'assistant');
     expect(replies.map((m) => [m.meta?.engine, m.meta?.engineFallback])).toEqual([['cli', undefined], ['cli', undefined]]);
+    // 每一轮运行期间登记为忙、结束后恢复：运行中更新 CLI 会撞上被锁住的文件。第一个 false 是首次检测完成时发的
+    expect(cliBusy.filter((b, i) => b !== cliBusy[i - 1])).toEqual([false, true, false, true, false]);
   });
 
   it('额外的文件夹：交给 CLI、写进提示词，修改自动放行并记入检查点', async () => {

@@ -2,7 +2,7 @@ import { createReadStream, mkdirSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { app, BrowserWindow, Menu, Notification, protocol, safeStorage } from 'electron';
+import { app, BrowserWindow, Menu, net, Notification, protocol, safeStorage } from 'electron';
 import { Store, type SecretCodec } from '@huaye/storage';
 import { detectDocker, detectShell } from '@huaye/sandbox';
 import type { EventName, HuayeEvents } from '../shared/api';
@@ -193,7 +193,16 @@ async function bootstrap(): Promise<void> {
   const media = new MediaService(store);
   const web = new WebService(store);
   const skills = new SkillsService(dataDir);
-  const cli = new ClaudeCliService();
+  const cli = new ClaudeCliService(undefined, {
+    // 走 Electron 的网络栈，自动用系统代理
+    fetch: (url, init) => {
+      // net.fetch 默认会带 cookie；不关缓存的话，手动检查可能拿到旧结果。
+      // cache 单独成变量：Electron 支持它，但 Node 的 RequestInit 类型里没有
+      const options = { ...init, credentials: 'omit', cache: 'no-store' } as const;
+      return net.fetch(url, options);
+    },
+    emit: (info) => send('cli:changed', info),
+  });
   // 提前检测，第一次对话就不用等
   void cli.detect();
   const mcp = new McpService(store, (s) => send('mcp:status', s));
