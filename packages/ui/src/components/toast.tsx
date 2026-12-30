@@ -11,6 +11,12 @@ export { toast };
 export type { ExternalToast, ToasterProps };
 
 /**
+ * 应用标题栏高 52px，整条是窗口拖拽区，压在上面的按钮会点不动；再往下留 8px 间隙。
+ * 只给 top：调用方改用底部位置时，其余三边仍是 sonner 的默认边距。
+ */
+const TOASTER_OFFSET = { top: 60 };
+
+/**
  * 全局 Toast 容器，应用根部挂一次。
  * 使用 sonner 的 unstyled 模式，外观完全由 token 类名决定，从而与其他浮层保持一致。
  */
@@ -19,9 +25,12 @@ export function Toaster({ toastOptions, className, ...props }: ToasterProps) {
   return (
     <SonnerToaster
       theme={theme}
-      position="bottom-center"
+      // 放底部会盖住输入框下面那一行（文件夹、分支、权限模式）
+      position="top-center"
       gap={8}
-      offset={24}
+      offset={TOASTER_OFFSET}
+      // 窗口窄于 600px 时 sonner 改用这一组边距，默认 16px 会落进标题栏
+      mobileOffset={TOASTER_OFFSET}
       visibleToasts={4}
       // 模态对话框打开时 Radix 给 body 设了 pointer-events: none，Toast 会继承而点不动，需显式恢复
       className={cn('huaye-toaster pointer-events-auto', className)}

@@ -1,7 +1,7 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { api } from '../../../lib/api';
 import { useApp } from '../../../stores/app';
-import { toastRegion, toastTop } from './toast-space';
+import { avoidToasts, toastRegion } from './toast-space';
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -78,9 +78,10 @@ export function useNativeView(ref: RefObject<HTMLElement | null>, show: boolean)
     const report = () => {
       frame = 0;
       const r = el.getBoundingClientRect();
-      // toast 要停留好几秒，整个藏起来太打扰，只让出底部
-      const height = Math.min(r.bottom, toastTop(r) ?? r.bottom) - r.y;
-      const rect = r.width > 0 && height > 0 ? { x: r.x, y: r.y, width: r.width, height } : null;
+      // toast 要停留好几秒，整个藏起来太打扰，只让出被它占住的那一头（toast 靠上让顶边，靠下让底边）
+      const { top, bottom } = avoidToasts(r);
+      const height = bottom - top;
+      const rect = r.width > 0 && height > 0 ? { x: r.x, y: top, width: r.width, height } : null;
       const key = JSON.stringify(rect);
       if (key === last) return;
       last = key;
