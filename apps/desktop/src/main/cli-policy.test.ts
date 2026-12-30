@@ -32,12 +32,12 @@ describe('describeCliCall', () => {
     ['Edit', { file_path: join(root, 'a.ts'), old_string: 'x', new_string: 'y' }, 'plan', 'deny'],
     ['Edit', { file_path: join(root, 'a.ts'), old_string: 'x', new_string: 'y' }, 'ask', 'ask'],
     ['Write', { file_path: join(root, 'a.ts'), content: '' }, 'auto', 'allow'],
-    ['Write', { file_path: resolve('/etc/a'), content: '' }, 'auto', 'ask'],
+    // 项目外的普通位置。不能用 /etc：在 macOS / Linux 上它是系统目录，任何模式都直接拒绝
+    ['Write', { file_path: resolve('/elsewhere/a'), content: '' }, 'auto', 'ask'],
     ['NotebookEdit', { notebook_path: join(root, 'n.ipynb'), new_source: '' }, 'plan', 'deny'],
     ['Bash', { command: 'git status' }, 'plan', 'allow'],
     ['Bash', { command: 'npm publish' }, 'auto', 'ask'],
     ['Bash', { command: 'rm -rf /' }, 'full', 'deny'],
-    ['PowerShell', { command: 'Remove-Item -Recurse -Force C:\\' }, 'full', 'deny'],
     ['mcp__huaye__web_fetch', { url: 'https://a.test' }, 'auto', 'ask'],
     ['mcp__huaye__generate_image', { prompt: '猫' }, 'ask', 'ask'],
     ['mcp__huaye__generate_image', { prompt: '猫' }, 'auto', 'allow'],
@@ -48,6 +48,11 @@ describe('describeCliCall', () => {
     ['BrandNewTool', { x: 1 }, 'auto', 'ask'],
   ])('%s %j，%s 模式 → %s', (name, input, mode, expected) => {
     expect(verdict(name, input, mode)).toBe(expected);
+  });
+
+  // CLI 的 PowerShell 工具只在 Windows 上有，C:\ 也只在 Windows 上是盘符根目录
+  it.runIf(process.platform === 'win32')('PowerShell 删盘符根目录，完全模式也拒绝', () => {
+    expect(verdict('PowerShell', { command: 'Remove-Item -Recurse -Force C:\\' }, 'full')).toBe('deny');
   });
 
   it.each([
