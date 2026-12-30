@@ -42,7 +42,7 @@ export const PANES: Record<PaneId, PaneDef> = {
   details: { label: 'pane.details', icon: <Info />, ready: true, Body: DetailsPane },
   tasks: { label: 'pane.tasks', icon: <ListChecks />, ready: true, Body: TasksPane },
   side: { label: 'pane.side', icon: <MessageCircleQuestion />, ready: true, shortcut: 'Mod+;', noToggle: true, Body: SideChatPane },
-  terminal: { label: 'panel.terminal', icon: <SquareTerminal />, needsProject: 'panel.terminal.needsProject', ready: true, shortcut: 'Ctrl+`' },
+  terminal: { label: 'panel.terminal', icon: <SquareTerminal />, needsProject: 'panel.terminal.needsProject', ready: true, shortcut: 'Control+`' },
 };
 
 /** 顶栏开关从左到右的顺序 */

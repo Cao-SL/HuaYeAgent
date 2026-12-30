@@ -186,9 +186,13 @@ describe('PrWatcher', () => {
       watcher.setEnabled('c1', true);
       watcher.setEnabled('c2', true);
       watcher.setEnabled('elsewhere', true);
+      const onAtStop: boolean[] = [];
+      const onStopped = vi.fn<(ids: string[]) => void>(() => void onAtStop.push(watcher.isEnabled('c1')));
+      watcher.onStopped = onStopped;
       for (let i = 1; i <= MAX_ATTEMPTS; i++) await failAgain(i);
       expect(deps.send).toHaveBeenCalledTimes(3);
       expect(deps.notify).not.toHaveBeenCalled();
+      expect(onStopped).not.toHaveBeenCalled();
       deps.projectPath.mockImplementation((id) => (id === 'elsewhere' ? undefined : '/p'));
       await failAgain(9);
       expect(deps.send).toHaveBeenCalledTimes(3);
@@ -196,6 +200,9 @@ describe('PrWatcher', () => {
       expect(deps.notify.mock.calls[0]?.[1]).toContain('PR #7');
       // 同一目录上的都关掉，否则另一个会接着修同一个 PR
       expect(kv.get('pr.autofix')).toEqual(['elsewhere']);
+      expect(onStopped.mock.calls).toEqual([[['c1', 'c2']]]);
+      // 界面收到通知后可能马上重新读开关，那时必须已经是关
+      expect(onAtStop).toEqual([false]);
       watcher.setEnabled('c1', true);
       await watcher.tick();
       expect(deps.send).toHaveBeenCalledTimes(4);

@@ -16,7 +16,7 @@ import {
   type LucideProps,
 } from 'lucide-react';
 import { Button, EmptyState, IconButton, Tabs, TabsList, TabsTrigger, cn, toast } from '@huaye/ui';
-import { api } from '../../lib/api';
+import { api, isMac } from '../../lib/api';
 import { useApp } from '../../stores/app';
 import { getLanguage, t } from '../../i18n/core';
 import { useT } from '../../i18n';
@@ -148,6 +148,8 @@ function useBackShortcut(ref: RefObject<HTMLElement | null>, onBack: () => void)
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (!e.altKey || e.key !== 'ArrowLeft') return;
+      // macOS 上 ⌥← 是按词移动光标（⌥⇧← 按词选择），在输入框和编辑器里不能抢
+      if (isMac && e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches('input, textarea'))) return;
       const el = ref.current;
       if (!el || el.offsetParent === null) return;
       e.preventDefault();

@@ -61,6 +61,8 @@ export interface PrWatchDeps {
 export class PrWatcher {
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy = false;
+  /** 自动关掉了这些会话的持续修复。界面据此立刻更新开关，不用等下次刷新 */
+  onStopped?: (conversationIds: string[]) => void;
 
   constructor(private readonly d: PrWatchDeps) {}
 
@@ -132,9 +134,11 @@ export class PrWatcher {
   /** 同一目录上开着的会话修的是同一个 PR，只关一个的话另一个会接着修下去 */
   private giveUp(path: string, pr: PrInfo, count: number): void {
     const chats = new Set(this.d.conversationsAt(path));
-    this.d.setKv(ENABLED_KEY, this.enabled().filter((id) => !chats.has(id)));
+    const enabled = this.enabled();
+    this.d.setKv(ENABLED_KEY, enabled.filter((id) => !chats.has(id)));
     // 用户看过之后重新打开，就从头算
     this.setAttempts(pr.url, 0);
+    this.onStopped?.(enabled.filter((id) => chats.has(id)));
     this.d.notify(mt('pr.autoFixStopped'), mt('pr.autoFixStoppedBody', { number: pr.number, title: pr.title, count }));
   }
 

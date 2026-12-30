@@ -630,6 +630,8 @@ export interface HuayeEvents {
   'devserver:changed': { projectId: string };
   /** 有后台命令开始或结束；输出增长不通知 */
   'tasks:changed': { conversationId: string };
+  /** 持续修复多次修不好，主进程把这些会话的开关关掉了 */
+  'pr:autofix-stopped': { conversationIds: string[] };
   'side:event':
     | { requestId: string; type: 'delta'; text: string }
     | { requestId: string; type: 'done' }
@@ -644,6 +646,8 @@ export interface HuayeBridge {
   platform: string;
   /** 窗口是否启用了系统材质（Mica / vibrancy），决定根背景是否透明 */
   material: boolean;
+  /** 这台机器上 backdrop-filter 不生效（没有 GPU 合成），浮层要用接近不透明的底色 */
+  noBlur: boolean;
 }
 
 /** API 命名空间与方法名，用于在 preload 中生成代理、在 main 中校验注册完整性 */

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactElement, type ReactNode } from 'react';
 import {
   Ban,
   ChevronDown,
@@ -26,7 +26,11 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
   IconButton,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Skeleton,
+  Spinner,
   Switch,
   Tooltip,
   cn,
@@ -38,10 +42,10 @@ import { buildPrFixMessage, canCreatePr, checksSummary, PR_ERROR, type PrErrorCo
 import { api } from '../../lib/api';
 import { useApp } from '../../stores/app';
 import { useChat } from '../../stores/chat';
+import { observePr, usePr, watchPr, type PrEntry } from '../../stores/pr';
 import { useT, type MessageKey, type Translator } from '../../i18n';
 import { attempt, errMsg, rowClass } from './shared';
 
-const REFRESH_MS = 60_000;
 const CONFIRM_MS = 4000;
 const MAX_LISTED_CHECKS = 6;
 
@@ -78,67 +82,22 @@ function errorText(t: Translator, e: unknown): string {
 
 const openUrl = (url: string): void => void attempt(() => api.system.openExternal(url));
 
-/** 取 PR 状态并保持更新：挂载时、窗口重新获得焦点时、可见期间每分钟一次 */
-function usePrStatus(projectId: string, el: HTMLElement | null) {
-  const [status, setStatus] = useState<PrStatus | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const [loading, setLoading] = useState(false);
-  /** 只认最后一次请求：切换项目或刚执行完操作时，早先发出的请求可能后到 */
-  const seq = useRef(0);
-  const fetchedAt = useRef(0);
+const LOADING: PrEntry = { status: null, error: null, loading: true };
 
-  const apply = useCallback((next: PrStatus) => {
-    seq.current++;
-    fetchedAt.current = Date.now();
-    setStatus(next);
-    setError(null);
-    setLoading(false);
-  }, []);
+/** 读取一个项目的 PR 状态，并在挂载期间保持更新。el 是显示它的元素，用来判断看不看得见 */
+export function usePrEntry(projectId: string, el: HTMLElement | null): PrEntry {
+  // 先登记再登记元素：下面两个 effect 的顺序不能换
+  useEffect(() => watchPr(projectId), [projectId]);
+  useEffect(() => (el ? observePr(projectId, el) : undefined), [projectId, el]);
+  return usePr((s) => s.entries[projectId]) ?? LOADING;
+}
 
-  const refresh = useCallback(async () => {
-    const mine = ++seq.current;
-    fetchedAt.current = Date.now();
-    setLoading(true);
-    try {
-      const next = await api.pr.status(projectId);
-      if (mine === seq.current) apply(next);
-    } catch (e) {
-      if (mine !== seq.current) return;
-      setError(e);
-      setLoading(false);
-    }
-  }, [projectId, apply]);
-
-  useEffect(() => {
-    setStatus(null);
-    setError(null);
-    void refresh();
-    return () => {
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- seq 是计数器不是节点，清理时就是要改最新值，让在途的请求作废
-      seq.current++;
-    };
-  }, [refresh]);
-
-  useEffect(() => {
-    // 面板关掉后组件仍然挂载，看不见时不必反复启动 gh
-    const refreshIfVisible = (): void => {
-      if (document.visibilityState === 'visible' && (!el || el.offsetParent !== null)) void refresh();
-    };
-    const timer = setInterval(refreshIfVisible, REFRESH_MS);
-    window.addEventListener('focus', refreshIfVisible);
-    // 重新打开面板时，隐藏期间没更新过的内容已经过时
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting) && Date.now() - fetchedAt.current >= REFRESH_MS) void refresh();
-    });
-    if (el) observer.observe(el);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener('focus', refreshIfVisible);
-      observer.disconnect();
-    };
-  }, [el, refresh]);
-
-  return { status, error, loading, refresh, apply };
+/** 没有 PR 可显示时的说明 */
+function statusNote(t: Translator, status: PrStatus): string {
+  if (status.availability === 'no-gh') return t('pr.noGh');
+  if (status.availability === 'not-logged-in') return t('pr.notLoggedIn');
+  if (status.availability === 'not-github') return t('pr.notGithub');
+  return status.branch ? t('pr.none', { branch: status.branch }) : t('pr.noBranch');
 }
 
 /** 当前分支的 PR：标题、检查结果，以及创建、修复、合并。不是 Git 仓库时不显示 */
@@ -154,8 +113,7 @@ export function PrCard({
 }): ReactElement | null {
   const t = useT();
   const [el, setEl] = useState<HTMLElement | null>(null);
-  const { status, error, loading, refresh, apply } = usePrStatus(projectId, el);
-  const [creating, setCreating] = useState(false);
+  const { status, error, loading, busy } = usePrEntry(projectId, el);
 
   const availability = status?.availability ?? (error ? 'error' : undefined);
   useEffect(() => {
@@ -166,21 +124,17 @@ export function PrCard({
   const pr = status?.pr;
 
   const create = async (): Promise<void> => {
-    setCreating(true);
     try {
-      const next = await api.pr.create(projectId);
-      apply(next);
+      const next = await usePr.getState().run(projectId, 'create', () => api.pr.create(projectId));
       if (next.pr) toast.success(t('pr.created', { number: next.pr.number }));
     } catch (e) {
       toast.error(t('pr.createFailed'), { description: errorText(t, e) });
-    } finally {
-      setCreating(false);
     }
   };
 
   const createButton = (
     <Tooltip content={t('pr.createHint')}>
-      <Button size="sm" icon={<GitPullRequest />} loading={creating} onClick={() => void create()}>
+      <Button size="sm" icon={<GitPullRequest />} loading={busy === 'create'} onClick={() => void create()}>
         {t('pr.create')}
       </Button>
     </Tooltip>
@@ -196,7 +150,7 @@ export function PrCard({
     );
   } else if (status.availability === 'no-gh') {
     body = (
-      <Note text={t('pr.noGh')}>
+      <Note text={statusNote(t, status)}>
         <Button size="sm" icon={<ExternalLink />} onClick={() => openUrl('https://cli.github.com')}>
           {t('pr.installGh')}
         </Button>
@@ -204,30 +158,22 @@ export function PrCard({
     );
   } else if (status.availability === 'not-logged-in') {
     body = (
-      <Note text={t('pr.notLoggedIn')}>
+      <Note text={statusNote(t, status)}>
         <Button size="sm" icon={<SquareTerminal />} onClick={() => useApp.getState().openPanel('terminal')}>
           {t('pr.openTerminal')}
         </Button>
       </Note>
     );
-  } else if (status.availability === 'not-github') {
-    body = <Note text={t('pr.notGithub')} />;
   } else if (pr) {
     // 换了 PR 就重新开始：二次确认、展开状态都不能带到另一个 PR 上
     body = (
       <>
-        <PrBody key={pr.url} pr={pr} projectId={projectId} conversationId={conversationId} onStatus={apply} />
+        <PrBody key={pr.url} pr={pr} projectId={projectId} conversationId={conversationId} />
         {canCreatePr(status) ? <Note text={t('pr.createAnother')}>{createButton}</Note> : null}
       </>
     );
-  } else if (status.branch) {
-    body = (
-      <Note text={t('pr.none', { branch: status.branch })}>
-        {createButton}
-      </Note>
-    );
   } else {
-    body = <Note text={t('pr.noBranch')} />;
+    body = <Note text={statusNote(t, status)}>{status.availability === 'ok' && status.branch ? createButton : null}</Note>;
   }
 
   return (
@@ -254,7 +200,7 @@ export function PrCard({
           size="sm"
           icon={<RefreshCw />}
           loading={loading}
-          onClick={() => void refresh()}
+          onClick={() => void usePr.getState().refresh(projectId)}
         />
       </header>
       {error ? (
@@ -265,6 +211,69 @@ export function PrCard({
       {body}
     </section>
   );
+}
+
+/** 面板太矮、放不下整张卡片时用的一行：标题、状态和最要紧的检查结果，点开是完整的卡片 */
+export function PrRow({ projectId, conversationId }: { projectId: string; conversationId?: string }): ReactElement | null {
+  const t = useT();
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  const { status, error } = usePrEntry(projectId, el);
+  if (status?.availability === 'no-repo') return null;
+  const pr = status?.pr;
+  const worst = pr?.state === 'open' ? CHECK_ORDER.find((s) => pr.checks.some((c) => c.state === s)) : undefined;
+  const note = error ? t('pr.loadFailed', { error: errorText(t, error) }) : status && !pr ? statusNote(t, status) : undefined;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          ref={setEl}
+          type="button"
+          title={[pr?.title, note].filter(Boolean).join('\n') || undefined}
+          className="group flex size-full min-w-0 items-center gap-2 px-3 text-left text-sm transition-colors duration-fast hover:bg-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+        >
+          <GitPullRequest size={16} strokeWidth={1.75} className="shrink-0 text-tertiary" />
+          {pr ? (
+            <>
+              <span className="min-w-0 truncate font-medium text-primary">
+                <span className="text-tertiary">#{pr.number}</span> {pr.title}
+              </span>
+              <StateBadge pr={pr} />
+            </>
+          ) : (
+            <span className="shrink-0 font-medium text-primary">{t('pr.title')}</span>
+          )}
+          {!status && !error ? <Spinner size="sm" /> : null}
+          {note ? <span className={cn('min-w-0 truncate text-xs', error ? 'text-danger' : 'text-tertiary')}>{note}</span> : null}
+          <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-secondary">
+            {pr && worst ? (
+              <>
+                <CheckIcon state={worst} />
+                {t(`pr.checks.${worst}`, { count: pr.checks.filter((c) => c.state === worst).length })}
+              </>
+            ) : null}
+            <ChevronDown
+              size={14}
+              strokeWidth={1.75}
+              className="text-tertiary transition-transform duration-fast group-data-[state=open]:rotate-180 motion-reduce:transition-none"
+            />
+          </span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        aria-label={t('pr.title')}
+        // 浮层自己有外框，去掉卡片的，免得框套框
+        className="max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width) overflow-y-auto p-3 [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent [&>section]:p-0"
+      >
+        <PrCard projectId={projectId} conversationId={conversationId} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function CheckIcon({ state }: { state: CheckState }): ReactElement {
+  const { icon: Icon, className } = CHECK_ICON[state];
+  return <Icon size={14} strokeWidth={1.75} className={cn('shrink-0', className)} aria-hidden />;
 }
 
 function Note({ text, children }: { text: string; children?: ReactNode }): ReactElement {
@@ -287,12 +296,10 @@ function PrBody({
   pr,
   projectId,
   conversationId,
-  onStatus,
 }: {
   pr: PrInfo;
   projectId: string;
   conversationId?: string;
-  onStatus: (s: PrStatus) => void;
 }): ReactElement {
   const t = useT();
   const open = pr.state === 'open';
@@ -315,7 +322,7 @@ function PrBody({
             {conversationId && pr.checks.some((c) => c.state === 'failure') ? (
               <FixButton pr={pr} projectId={projectId} conversationId={conversationId} />
             ) : null}
-            <MergeControl pr={pr} projectId={projectId} onStatus={onStatus} />
+            <MergeControl pr={pr} projectId={projectId} />
           </div>
           {conversationId ? <AutoFixSwitch pr={pr} conversationId={conversationId} /> : null}
         </>
@@ -364,10 +371,9 @@ function Checks({ checks }: { checks: PrCheck[] }): ReactElement {
 
 function CheckRow({ check }: { check: PrCheck }): ReactElement {
   const t = useT();
-  const { icon: Icon, className } = CHECK_ICON[check.state];
   const content = (
     <>
-      <Icon size={14} strokeWidth={1.75} className={cn('shrink-0', className)} aria-hidden />
+      <CheckIcon state={check.state} />
       <span className="min-w-0 flex-1 truncate text-xs" title={check.name}>
         {check.name}
       </span>
@@ -417,51 +423,31 @@ function FixButton({ pr, projectId, conversationId }: { pr: PrInfo; projectId: s
 
 function AutoFixSwitch({ pr, conversationId }: { pr: PrInfo; conversationId: string }): ReactElement {
   const t = useT();
-  /** null：还没读到，先禁用，避免点一下反而把已开启的关掉 */
-  const [on, setOn] = useState<boolean | null>(null);
-  /** 只认最后一次：读取还没返回时用户又点了开关，读到的旧值不能盖掉它 */
-  const seq = useRef(0);
-  const [unknown, setUnknown] = useState(false);
+  const on = usePr((s) => s.autoFix[conversationId]);
+  // 别的窗口也能改这个开关，所以每次刷新 PR 都重新读
+  useEffect(() => void usePr.getState().loadAutoFix(conversationId), [conversationId, pr]);
 
-  useEffect(() => setOn(null), [conversationId]);
-  // 多次修不好时主进程会自己关掉，所以每次刷新 PR 都重新读
-  useEffect(() => {
-    const mine = ++seq.current;
-    api.pr
-      .autoFix(conversationId)
-      .then((v) => {
-        if (mine !== seq.current) return;
-        setOn(v);
-        setUnknown(false);
-      })
-      // 开关保持禁用，要说明原因，不然看起来像是坏了
-      .catch(() => mine === seq.current && setUnknown(true));
-  }, [conversationId, pr]);
-
-  const change = async (next: boolean): Promise<void> => {
-    seq.current++;
-    setOn(next);
-    const saved = await attempt(() => api.pr.setAutoFix(conversationId, next), t('pr.autoFixFailed'));
-    if (saved === undefined) setOn(!next);
-  };
+  const change = (next: boolean): Promise<void> =>
+    attempt(() => usePr.getState().setAutoFix(conversationId, next), t('pr.autoFixFailed'));
 
   return (
     <label className="flex items-center gap-3 border-t border-border pt-2">
       <span className="min-w-0 flex-1">
         <span className="block text-xs text-primary">{t('pr.autoFix')}</span>
-        <span className="block text-xs text-tertiary">{t(unknown && on === null ? 'pr.autoFixUnknown' : 'pr.autoFixHint')}</span>
+        <span className="block text-xs text-tertiary">{t(on === 'unknown' ? 'pr.autoFixUnknown' : 'pr.autoFixHint')}</span>
       </span>
-      <Switch size="sm" aria-label={t('pr.autoFix')} checked={on ?? false} disabled={on === null} onCheckedChange={(v) => void change(v)} />
+      {/* 还没读到时先禁用，避免点一下反而把已开启的关掉 */}
+      <Switch size="sm" aria-label={t('pr.autoFix')} checked={on === true} disabled={typeof on !== 'boolean'} onCheckedChange={(v) => void change(v)} />
     </label>
   );
 }
 
 /** 全部通过或根本没有检查时是「合并」，否则是「通过后自动合并」；合并不可撤销，点两次才执行 */
-function MergeControl({ pr, projectId, onStatus }: { pr: PrInfo; projectId: string; onStatus: (s: PrStatus) => void }): ReactElement | null {
+function MergeControl({ pr, projectId }: { pr: PrInfo; projectId: string }): ReactElement | null {
   const t = useT();
   const [method, setMethod] = useState<MergeMethod>('squash');
   const [confirming, setConfirming] = useState(false);
-  const [merging, setMerging] = useState(false);
+  const merging = usePr((s) => s.entries[projectId]?.busy === 'merge');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const checks = checksSummary(pr.checks);
   const auto = checks === 'not-passed' || pr.mergeable !== 'mergeable';
@@ -483,16 +469,14 @@ function MergeControl({ pr, projectId, onStatus }: { pr: PrInfo; projectId: stri
     if (e.detail > 1) return;
     clearTimeout(timer.current);
     setConfirming(false);
-    setMerging(true);
     try {
-      const next = await api.pr.merge(projectId, { method, number: pr.number, ...(auto ? { auto } : {}) });
-      onStatus(next);
+      const next = await usePr
+        .getState()
+        .run(projectId, 'merge', () => api.pr.merge(projectId, { method, number: pr.number, ...(auto ? { auto } : {}) }));
       const done = next.pr?.number === pr.number ? next.pr : undefined;
       toast.success(done?.state === 'merged' ? t('pr.merged', { number: pr.number }) : t(done?.autoMerge ? 'pr.autoMergeOn' : 'pr.mergeRequested'));
     } catch (err) {
       toast.error(t('pr.mergeFailed'), { description: errorText(t, err) });
-    } finally {
-      setMerging(false);
     }
   };
 

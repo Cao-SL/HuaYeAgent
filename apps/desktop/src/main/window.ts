@@ -36,6 +36,14 @@ interface WindowOptions {
   hash?: string;
 }
 
+/**
+ * 没有 GPU 合成（软件渲染：虚拟机、远程桌面、显卡驱动被禁用）时，backdrop-filter 基本不生效，
+ * 半透明的菜单和提示条底下的字会清晰地透出来。这时让页面把浮层底色改成接近不透明。
+ */
+function backdropBlurWorks(): boolean {
+  return !/^(disabled|unavailable)/.test(String(app.getGPUFeatureStatus().gpu_compositing));
+}
+
 /** 主窗口和副窗口共用：外观、安全设置必须完全一致 */
 function createWindow({ bounds, minWidth, minHeight, hash }: WindowOptions): BrowserWindow {
   const isWin = process.platform === 'win32';
@@ -64,7 +72,7 @@ function createWindow({ bounds, minWidth, minHeight, hash }: WindowOptions): Bro
       sandbox: true,
       nodeIntegration: false,
       spellcheck: false,
-      additionalArguments: material ? ['--huaye-material'] : [],
+      additionalArguments: [...(material ? ['--huaye-material'] : []), ...(backdropBlurWorks() ? [] : ['--huaye-no-blur'])],
     },
   });
 
@@ -116,6 +124,15 @@ export function createConversationWindow(conversationId: string, from: BrowserWi
   const bounds = childBounds(from?.getBounds() ?? workArea, workArea, { width: 900, height: 700 });
   // 侧栏默认折叠，可以比主窗口窄；640 能放下展开的侧栏和对话区
   return createWindow({ bounds, minWidth: 640, minHeight: 480, hash: conversationHash(conversationId) });
+}
+
+/**
+ * 让系统材质（Mica / vibrancy）跟应用的主题走。不设的话材质一直跟系统：
+ * 系统亮色、应用选暗色时，半透明的侧栏会透出亮底，变成一片灰，分组标题几乎看不清。
+ * 选「跟随系统」时交还给系统，页面里的 prefers-color-scheme 也随之恢复。
+ */
+export function applyThemeSource(theme: 'system' | 'light' | 'dark'): void {
+  nativeTheme.themeSource = theme;
 }
 
 export function setTitleBarTheme(win: BrowserWindow, theme: 'light' | 'dark'): void {

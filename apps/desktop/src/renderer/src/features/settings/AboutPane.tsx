@@ -1,8 +1,8 @@
 import { BarChart3, CircleCheck, FolderOpen, RefreshCw, RotateCw } from 'lucide-react';
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
-import { Badge, Button, Kbd, Progress, toast } from '@huaye/ui';
+import { Badge, Button, formatShortcut, Kbd, Progress, toast } from '@huaye/ui';
 import type { UpdateStatus } from '../../../../shared/api';
-import { api, isMac } from '../../lib/api';
+import { api } from '../../lib/api';
 import { formatTime } from '../../lib/format';
 import { errorMessage, SettingsGroup, SettingsPage, SettingsRow } from './parts';
 import { useApp } from '../../stores/app';
@@ -89,7 +89,7 @@ export function AboutPane(): ReactElement {
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title={t('about.shortcuts')} footer={t('about.shortcuts.footer', { mod: isMac ? '⌘' : 'Ctrl' })}>
+      <SettingsGroup title={t('about.shortcuts')} footer={t('about.shortcuts.footer', { keys: formatShortcut('Mod+/') })}>
         <div className="grid grid-cols-2 divide-border">
           {SHORTCUTS.map((s) => (
             <div key={s.label} className="flex min-h-10 items-center justify-between gap-3 border-b border-border px-3.5 py-2 odd:border-r [&:nth-last-child(-n+2)]:border-b-0">

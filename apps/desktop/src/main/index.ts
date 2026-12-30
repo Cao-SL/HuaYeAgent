@@ -31,7 +31,7 @@ import { TerminalService } from './terminal-service';
 import { UpdateService } from './updater';
 import { SchedulerService } from './scheduler';
 import { WebService } from './web-service';
-import { createConversationWindow, createMainWindow } from './window';
+import { applyThemeSource, createConversationWindow, createMainWindow } from './window';
 import { initMainI18n, mt } from './i18n';
 import { mergeLoginEnv, readLoginShellEnv } from './login-env';
 import { createPrWatcher } from './pr-watch';
@@ -115,7 +115,9 @@ function buildAppMenu(): void {
           { label: mt('menu.newChat'), accelerator: 'Cmd+N', click: cmd('new') },
           { label: mt('menu.openFolder'), accelerator: 'Cmd+Shift+O', click: cmd('open-folder') },
           { type: 'separator' },
-          { role: 'close' },
+          // close 角色自带 ⌘W，会抢在页面前面把窗口关掉；⌘W 在这里是「关闭会话」
+          { label: mt('menu.closeSession'), accelerator: 'Cmd+W', click: cmd('close-session') },
+          { role: 'close', accelerator: 'Cmd+Shift+W' },
         ],
       },
       { role: 'editMenu' },
@@ -502,6 +504,9 @@ async function bootstrap(): Promise<void> {
     existing.focus();
   }
 
+  // 要在建窗口之前：窗口底色和标题栏按钮的颜色在创建时就按它取值
+  applyThemeSource(store.getSettings().theme);
+
   const open = () => {
     const main = createMainWindow(store);
     win = main;
@@ -517,6 +522,7 @@ async function bootstrap(): Promise<void> {
   void mcp.startAll();
   updates.start();
   scheduler.start();
+  prWatch.onStopped = (conversationIds) => send('pr:autofix-stopped', { conversationIds });
   prWatch.start();
 
   app.on('second-instance', () => {

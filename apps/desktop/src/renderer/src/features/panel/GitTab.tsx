@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState, type ReactElement } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -29,10 +29,11 @@ import {
   Spinner,
   Textarea,
   cn,
+  formatShortcut,
   toast,
 } from '@huaye/ui';
 import type { GitStatus } from '../../../../shared/api';
-import { api, modKey, onEvent } from '../../lib/api';
+import { api, onEvent } from '../../lib/api';
 import { useActiveConversation, useApp } from '../../stores/app';
 import {
   DetailHeader,
@@ -46,7 +47,7 @@ import {
   rowClass,
   useDebouncedCallback,
 } from './shared';
-import { PrCard } from './PrCard';
+import { PrCard, PrRow, usePrEntry } from './PrCard';
 import { CommentCount, ReviewShell, useDiffReview } from './ReviewBar';
 import { useT, type MessageKey } from '../../i18n';
 
@@ -89,6 +90,24 @@ function split(status: GitStatus): { staged: Entry[]; changes: Entry[] } {
   return { staged, changes };
 }
 
+/** 比这更矮时，PR 卡片和提交框会占满整个视图，看不到文件；这时 PR 只显示一行 */
+const MIN_HEIGHT_FOR_PR_CARD = 400;
+
+function PrArea({ short, projectId, conversationId }: { short: boolean; projectId: string; conversationId?: string }): ReactElement {
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  // 在外层也登记一次：拖动面板高度时一行和卡片会互相替换，不能因此重新取数
+  usePrEntry(projectId, el);
+  return (
+    <div ref={setEl} className={cn('border-b border-border empty:hidden', short ? 'h-9 shrink-0' : 'max-h-1/2 min-h-0 overflow-y-auto p-2')}>
+      {short ? (
+        <PrRow projectId={projectId} conversationId={conversationId} />
+      ) : (
+        <PrCard projectId={projectId} conversationId={conversationId} />
+      )}
+    </div>
+  );
+}
+
 export function GitTab(props: { projectId: string; active: boolean }): ReactElement {
   return (
     <ReviewShell>
@@ -109,6 +128,21 @@ function GitChanges({ projectId, active }: { projectId: string; active: boolean 
   const [target, setTarget] = useState<{ path: string; staged: boolean } | null>(null);
   const [branches, setBranches] = useState<{ current: string; all: string[] } | null>(null);
   const [folded, setFolded] = useState<{ staged: boolean; changes: boolean }>({ staged: false, changes: false });
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+  const [short, setShort] = useState(false);
+
+  // 画之前先量一次，免得矮面板里先闪一下整张卡片
+  useLayoutEffect(() => {
+    if (!root) return;
+    const measure = (): void => {
+      // 隐藏时高度是 0，保持原样
+      if (root.clientHeight) setShort(root.clientHeight < MIN_HEIGHT_FOR_PR_CARD);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [root]);
 
   const setMessage = (v: string): void => {
     setMessageState(v);
@@ -249,7 +283,8 @@ function GitChanges({ projectId, active }: { projectId: string; active: boolean 
   const commitLabel = staged.length > 0 ? t('git.commitFiles', { count: staged.length }) : t('git.commitAll');
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    // 下面各块都有最小高度，加起来仍放不下时整体滚动，不让内容被裁掉
+    <div ref={setRoot} className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
       <Toolbar>
         <DropdownMenu
           onOpenChange={(o) => {
@@ -294,20 +329,18 @@ function GitChanges({ projectId, active }: { projectId: string; active: boolean 
         <IconButton label={t('common.refresh')} size="sm" icon={<RefreshCw />} onClick={() => void reload()} />
       </Toolbar>
 
-      {/* 检查项很多时让它自己滚动，不把提交框和文件列表挤出去 */}
-      <div className="max-h-1/2 shrink-0 overflow-y-auto border-b border-border p-2 empty:hidden">
-        <PrCard projectId={projectId} conversationId={conversationId} />
-      </div>
+      <PrArea short={short} projectId={projectId} conversationId={conversationId} />
 
-      <div className="flex shrink-0 flex-col gap-2 border-b border-border p-2">
+      {/* 提交说明很长时先压缩输入框（压缩后里面要能滚动），给文件列表留出位置 */}
+      <div className="flex min-h-28 flex-col gap-2 border-b border-border p-2">
         <Textarea
           autoResize
           rows={2}
           maxHeight={160}
           value={message}
-          placeholder={t('git.message.placeholder', { mod: modKey })}
+          placeholder={t('git.message.placeholder', { keys: formatShortcut('Mod+Enter') })}
           aria-label={t('git.message')}
-          className="selectable"
+          className="selectable min-h-14 overflow-y-auto!"
           onChange={(e) => setMessage(e.target.value)}
           onKeyDown={(e) => {
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -318,6 +351,7 @@ function GitChanges({ projectId, active }: { projectId: string; active: boolean 
         />
         <Button
           variant="primary"
+          className="shrink-0"
           icon={<GitCommitHorizontal />}
           loading={committing}
           disabled={!canCommit}
@@ -327,7 +361,7 @@ function GitChanges({ projectId, active }: { projectId: string; active: boolean 
         </Button>
       </div>
 
-      <ScrollArea className="flex-1 px-1.5 py-1">
+      <ScrollArea className="min-h-16 flex-1 px-1.5 py-1">
         {staged.length === 0 && changes.length === 0 ? (
           <EmptyState icon={<Check />} title={t('git.clean')} description={t('git.clean.desc')} />
         ) : (

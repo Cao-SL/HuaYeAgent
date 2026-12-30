@@ -90,5 +90,6 @@ describe.runIf(process.platform === 'win32')('Windows', () => {
     copyFileSync(process.execPath, join(project, 'git.exe'));
     await new Promise<void>((done, reject) => execFile(resolveBin('git'), ['init', '-q', project], (e) => (e ? reject(e) : done())));
     expect(await isGitRepo(project)).toBe(true);
-  });
+    // 要复制 80 MB 的 node.exe 再启动两个进程，机器忙的时候默认的 5 秒不够
+  }, 30_000);
 });

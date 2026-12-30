@@ -31,7 +31,8 @@
   --accent-hover-d: #9090f5;
 
   --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Inter', system-ui, sans-serif;
-  --font-code: 'SF Mono', 'JetBrains Mono', Menlo, 'Cascadia Code', Consolas, monospace;
+  /* 等宽字体都不含中文：不写中文回退的话，Windows 会用 monospace 对应的新宋体，路径和命令里的中文与界面字体脱节 */
+  --font-code: 'SF Mono', 'JetBrains Mono', Menlo, 'Cascadia Code', Consolas, 'PingFang SC', 'Microsoft YaHei UI', monospace;
 
   --duration-fast: 120ms;
   --duration-normal: 200ms;
@@ -110,7 +111,7 @@
   --scrollbar-hover: rgb(26 26 30 / 0.3);
 
   /* 毛玻璃浮层：半透明表面 + backdrop-blur + 1px 半透明描边 + 极轻阴影 */
-  --bg-popover: color-mix(in srgb, var(--bg-surface) 76%, transparent);
+  --bg-popover: color-mix(in srgb, var(--bg-surface) var(--popover-alpha, 76%), transparent);
   --bg-elevated: #ffffff;
   --bg-control: #ffffff;
   --bg-control-hover: #f6f6f8;
@@ -155,7 +156,7 @@
   --scrollbar: rgb(236 236 239 / 0.14);
   --scrollbar-hover: rgb(236 236 239 / 0.26);
 
-  --bg-popover: color-mix(in srgb, var(--bg-subtle) 72%, transparent);
+  --bg-popover: color-mix(in srgb, var(--bg-subtle) var(--popover-alpha, 72%), transparent);
   --bg-elevated: #46464c;
   --bg-control: #2c2c31;
   --bg-control-hover: #36363b;
@@ -202,7 +203,7 @@
     --scrollbar: rgb(236 236 239 / 0.14);
     --scrollbar-hover: rgb(236 236 239 / 0.26);
 
-    --bg-popover: color-mix(in srgb, var(--bg-subtle) 72%, transparent);
+    --bg-popover: color-mix(in srgb, var(--bg-subtle) var(--popover-alpha, 72%), transparent);
     --bg-elevated: #46464c;
     --bg-control: #2c2c31;
     --bg-control-hover: #36363b;

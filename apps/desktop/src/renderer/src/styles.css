@@ -14,6 +14,14 @@ html.has-material body {
   background-color: transparent;
 }
 
+/*
+ * 没有 GPU 合成的机器（虚拟机、远程桌面）上 backdrop-filter 不生效，
+ * 半透明浮层底下的字会清晰地透出来，和浮层自己的字叠在一起。这时把浮层底色改成接近不透明。
+ */
+html.no-backdrop-blur {
+  --popover-alpha: 96%;
+}
+
 html,
 body,
 #root {

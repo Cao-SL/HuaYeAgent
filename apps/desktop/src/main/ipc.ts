@@ -37,7 +37,7 @@ import type { TerminalService } from './terminal-service';
 import type { UpdateService } from './updater';
 import type { SchedulerService } from './scheduler';
 import type { BackgroundTasks } from './background-tasks';
-import { setTitleBarTheme } from './window';
+import { applyThemeSource, setTitleBarTheme } from './window';
 import { mt } from './i18n';
 import { createWorktree, removeWorktree, worktreeStatus } from './worktree';
 import { ExtraDirError, normalizeDir, resolveExtraDir, resolveExtraDirs } from './extra-dirs';
@@ -538,9 +538,10 @@ export function registerIpc(d: IpcDeps): void {
     settings: {
       get: async () => store.getSettings(),
       update: async (patch) => {
-        const before = store.getSettings().language;
+        const before = store.getSettings();
         const next = store.updateSettings(patch as Parameters<Store['updateSettings']>[0]);
-        if (next.language !== before) d.onLanguageChanged();
+        if (next.language !== before.language) d.onLanguageChanged();
+        if (next.theme !== before.theme) applyThemeSource(next.theme);
         d.settingsChanged(next, callerWindow());
         return next;
       },

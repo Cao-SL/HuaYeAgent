@@ -1,8 +1,8 @@
 import { Check, Monitor, Moon, Sun } from 'lucide-react';
 import { useMemo, useState, type ReactElement } from 'react';
 import { MAX_STEPS_DEFAULT, MAX_STEPS_OPTIONS, resolveCompactionConfig, type AppSettings, type PermissionMode, type ThemeSetting } from '@huaye/shared';
-import { Button, cn, Input, SegmentedControl, Select, Switch, toast, Tooltip, type SelectOption } from '@huaye/ui';
-import { api, modKey } from '../../lib/api';
+import { Button, cn, formatShortcut, Input, SegmentedControl, Select, Switch, toast, Tooltip, type SelectOption } from '@huaye/ui';
+import { api } from '../../lib/api';
 import { useApp } from '../../stores/app';
 import { LANGUAGES, useT, type Language } from '../../i18n';
 import { ACCENTS, chatModelOptions, modeDetail, modeLabel, modelKey, modeOptions, parseModelKey } from './constants';
@@ -188,7 +188,7 @@ export function GeneralPane(): ReactElement {
       </SettingsGroup>
 
       <SettingsGroup title={t('general.input')}>
-        <SettingsRow label={t('general.sendOnEnter')} description={t('general.sendOnEnter.desc', { mod: modKey })}>
+        <SettingsRow label={t('general.sendOnEnter')} description={t('general.sendOnEnter.desc', { keys: formatShortcut('Mod+Enter') })}>
           <Switch
             aria-label={t('general.sendOnEnter')}
             checked={settings.sendOnEnter}

@@ -5,7 +5,7 @@ import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { IconButton, useResolvedTheme } from '@huaye/ui';
-import { api, onEvent } from '../../lib/api';
+import { api, isMac, onEvent } from '../../lib/api';
 import { t } from '../../i18n/core';
 import { useT } from '../../i18n';
 
@@ -91,11 +91,11 @@ function getSession(projectId: string): Session {
     if (s.id) void api.terminal.write(s.id, data);
   });
   term.onResize(({ cols, rows }) => s.id && void api.terminal.resize(s.id, cols, rows));
-  // Ctrl/⌘+C 有选区时复制，否则交给 shell 作为中断信号
+  // 有选区时复制，否则交给 shell 作为中断信号。macOS 上复制是 ⌘C，Ctrl+C 永远是中断
   term.attachCustomKeyEventHandler((e) => {
     // 面板和会话的快捷键在终端里也要能用：返回 false 让 xterm 不处理，事件继续冒泡给全局快捷键
     if (isTerminalPassthrough(e)) return false;
-    if (e.type === 'keydown' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && term.hasSelection()) {
+    if (e.type === 'keydown' && (isMac ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === 'c' && term.hasSelection()) {
       void navigator.clipboard.writeText(term.getSelection());
       return false;
     }

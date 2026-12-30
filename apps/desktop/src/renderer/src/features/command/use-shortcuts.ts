@@ -17,7 +17,8 @@ export interface ShortcutDef {
 /**
  * 全局快捷键表：快捷键帮助页与命令面板共用，保证展示与实际一致。
  * 会话、面板、菜单这几组键位与 Claude Desktop 相同，方便它的用户直接上手（ADR 0002 第 7 节）。
- * 写 Mod 的在 macOS 上是 ⌘；写 Ctrl 的两个平台都是 Ctrl（⌘Tab、⌘` 被系统占用）。
+ * 写 Mod 的在 macOS 上是 ⌘；写 Control 的两个平台都是物理 Ctrl（⌘Tab、⌘` 被系统占用），macOS 上显示为 ⌃。
+ * 不能写成 Ctrl：显示时 Ctrl 会被当作主修饰键换成 ⌘，照着按就切走了应用。
  */
 export const SHORTCUTS: ShortcutDef[] = [
   { keys: 'Mod+K', label: 'shortcuts.palette', group: 'general' },
@@ -25,8 +26,8 @@ export const SHORTCUTS: ShortcutDef[] = [
   { keys: 'Mod+Shift+O', label: 'common.openFolder', group: 'general' },
   { keys: 'Mod+,', label: 'common.settings', group: 'general' },
   { keys: 'Mod+/', label: 'shortcuts.list', group: 'general' },
-  { keys: 'Ctrl+Tab', label: 'shortcuts.nextSession', group: 'general' },
-  { keys: 'Ctrl+Shift+Tab', label: 'shortcuts.prevSession', group: 'general' },
+  { keys: 'Control+Tab', label: 'shortcuts.nextSession', group: 'general' },
+  { keys: 'Control+Shift+Tab', label: 'shortcuts.prevSession', group: 'general' },
   { keys: 'Mod+Shift+]', label: 'shortcuts.nextSession', group: 'general' },
   { keys: 'Mod+Shift+[', label: 'shortcuts.prevSession', group: 'general' },
   { keys: 'Mod+W', label: 'shortcuts.closeSession', group: 'general' },
@@ -47,8 +48,8 @@ export const SHORTCUTS: ShortcutDef[] = [
   { keys: 'Mod+B', label: 'command.toggleSidebar', group: 'view' },
   { keys: 'Mod+J', label: 'command.togglePanel', group: 'view' },
   { keys: 'Mod+Shift+F', label: 'sidebar.searchPlaceholder', group: 'view' },
-  { keys: 'Ctrl+`', label: 'shortcuts.terminal', group: 'view' },
-  { keys: 'Ctrl+O', label: 'shortcuts.transcript', group: 'view' },
+  { keys: 'Control+`', label: 'shortcuts.terminal', group: 'view' },
+  { keys: 'Control+O', label: 'shortcuts.transcript', group: 'view' },
   { keys: 'Mod+Shift+D', label: 'shortcuts.changes', group: 'view' },
   { keys: 'Alt+C', label: 'shortcuts.commentLine', group: 'view' },
   { keys: 'Mod+Enter', label: 'shortcuts.submitComments', group: 'view' },

@@ -1,7 +1,6 @@
 import { BarChart3, BookOpen, Cpu, Image as ImageIcon, Info, Plug, Settings2, ShieldCheck, X } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
-import { cn, Dialog, DialogContent, IconButton } from '@huaye/ui';
-import { modKey } from '../../lib/api';
+import { cn, Dialog, DialogContent, formatShortcut, IconButton } from '@huaye/ui';
 import { useApp, type SettingsTab } from '../../stores/app';
 import { AboutPane } from './AboutPane';
 import { GeneralPane } from './GeneralPane';
@@ -72,7 +71,7 @@ export function SettingsDialog(): ReactElement {
           >
             <div className="flex items-center justify-between px-2 pb-3">
               <span className="text-md font-semibold text-primary">{t('common.settings')}</span>
-              <span className="text-xs text-tertiary">{modKey}+,</span>
+              <span className="text-xs text-tertiary">{formatShortcut('Mod+,')}</span>
             </div>
             {TABS.map((item) => {
               const active = item.id === tab;
