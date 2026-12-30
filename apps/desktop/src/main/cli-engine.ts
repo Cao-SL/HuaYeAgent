@@ -110,6 +110,10 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
     return { allow: false, reason };
   };
 
+  // 文件路径比较前都解析成了真实路径，配置目录也要同样解析：它在链接之下（macOS 的 /tmp）或是 Windows 短路径时，字面上对不上
+  let configReal: Promise<string> | undefined;
+  const realConfigDir = (): Promise<string> => (configReal ??= p.fs.resolve(p.configDir, 'read').catch(() => p.configDir));
+
   const gate = async (call: GateCall, signal: AbortSignal): Promise<GateDecision> => {
     const described = describeCliCall(call, deps.tools, tools, deps.describeContext());
     if (!described.ok) return { allow: false, reason: described.error };
@@ -121,7 +125,8 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
       try {
         const r = await resolveRealPaths(action.paths, action.kind, p.fs, p.projectRoot, p.extraDirs);
         real = r.real;
-        action.paths = action.kind === 'read' && real.every((f) => isCliArtifact(p.configDir, f)) ? [] : r.check;
+        const configDir = await realConfigDir();
+        action.paths = action.kind === 'read' && real.every((f) => isCliArtifact(configDir, f)) ? [] : r.check;
       } catch (e) {
         violation = e instanceof Error ? e.message : String(e);
       }

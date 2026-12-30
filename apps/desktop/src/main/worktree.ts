@@ -225,9 +225,10 @@ async function detachedCommits(path: string): Promise<number> {
 
 export async function worktreeStatus(path: string): Promise<WorktreeStatus> {
   if (!existsSync(path)) return { exists: false, dirty: false, changedFiles: 0, unpushed: 0 };
-  const [gitDir, commonDir] = (await git(path, ['rev-parse', '--git-dir', '--git-common-dir'])).trim().split('\n');
+  // 两个都让 git 给成绝对路径：否则一个是绝对的、一个是相对的，Windows 短路径（RUNNER~1）下 git 用长路径、我们拼出来的是短路径，明明是同一个目录却比不上
+  const [gitDir, commonDir] = (await git(path, ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'])).trim().split('\n');
   // 副本的 .git 文件丢了的话，git 会往上找到原项目，报出来的是原项目的状态
-  if (resolve(path, gitDir ?? '') === resolve(path, commonDir ?? '')) throw new Error(mt('worktree.notWorktree'));
+  if (!gitDir || resolve(gitDir) === resolve(commonDir ?? '')) throw new Error(mt('worktree.notWorktree'));
   const changedFiles = (await gitStatus(path)).files.length;
   const unpushed = await countCommits(path, ['@{upstream}..HEAD']).catch(async () => {
     // 没有上游分支：只存在于这个分支上的提交都算没推送
