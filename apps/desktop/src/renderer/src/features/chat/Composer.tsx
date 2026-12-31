@@ -17,7 +17,7 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react';
-import { Badge, IconButton, Kbd, Tooltip, cn, toast, toastUndo } from '@huaye/ui';
+import { Badge, IconButton, Kbd, Tooltip, cn, formatShortcut, toast, toastUndo } from '@huaye/ui';
 import type { PermissionMode } from '@huaye/shared';
 import { QUEUE_LIMIT, TEXT_ATTACHMENT_MAX_CHARS, type Attachment, type SkillSummary } from '../../../../shared/api';
 import { startCodeReview } from '../../lib/code-review';
@@ -772,7 +772,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
             shownSuggestion ??
             props.placeholder ??
             (running
-              ? t('composer.placeholderRunning', { key: steerKey })
+              ? // 写进文字里的快捷键和快捷键表用同一种写法（macOS 上是 ⌘↩ 这类符号，不是 ⌘+Enter）
+                t('composer.placeholderRunning', { key: formatShortcut(sendOnEnter ? 'Mod+Enter' : 'Mod+Shift+Enter') })
               : project
                 ? t('composer.prompt.project')
                 : t('composer.prompt.chat'))
