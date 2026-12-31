@@ -153,6 +153,11 @@ export interface CanonicalMessage {
     parentId?: string | null;
     /** 这条用户消息是会话内循环替用户发的，round 是第几轮 */
     loop?: { round: number };
+    /**
+     * 这条「用户消息」是另一个会话里的 AI 送来的，不是用户说的话。
+     * 自动模式的判断器只认用户亲口说过的话作为授权，靠它把这种消息排除在外
+     */
+    fromSession?: { conversationId: string; title: string };
     /** 用户消息发出时的环境快照；请求时与上一条用户消息对比，变化部分渲染为 system-reminder（ADR 0002 §4） */
     context?: TurnContext;
   };

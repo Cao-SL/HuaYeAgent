@@ -40,21 +40,42 @@ const DEFAULT_TIMEOUT_MS = 30_000;
  */
 const MAX_OUTPUT_TOKENS = 2000;
 
-const ATTACHED_FILE = /^<file name="([^"\n]*)">\n[\s\S]*\n<\/file>$/;
+/** 文件名里可能有引号：写成 [^"] 的话，这种附件认不出来，内容会被当成用户说的话 */
+const ATTACHED_FILE = /^<file name="([\s\S]*?)">\n[\s\S]*\n<\/file>$/;
 
 /**
- * 从对话记录里取出判断器能看的部分。
- * 附件的内容不算用户说的话（那是别人写的文件），只留下文件名。
+ * 存成「用户消息」、但从这一行起不是用户说的话：
+ * - 别的会话送来的消息。新消息另有 meta.fromSession；早先存下的、以及退回输入框后由用户再次发出的，只有这个开头
+ * - 让 AI 修复 PR 检查的消息里附的日志：那是外部程序的输出，可能夹带别人写的指令
+ * 两种文字都由应用拼出（session-tools 的 withSource、shared/pr 的 buildPrFixMessage），改了格式这里要跟着改，主进程那边有测试对着
+ */
+const NOT_USER_WORDS = /^(?:（来自会话「.*」的消息）$|下面是各项检查的日志，)/m;
+
+/** 标记之后的文字分不清是谁写的，一律不算：少一份授权只是多问一次，多一份就可能放行不该放行的 */
+function ownWords(text: string): string {
+  const at = text.search(NOT_USER_WORDS);
+  return at < 0 ? text : text.slice(0, at);
+}
+
+/**
+ * 从对话记录里取出判断器能看的部分。要传存下来的原始消息，不能传压缩过的历史：摘要是 AI 写的。
+ * 附件的内容不算用户说的话（那是别人写的文件），只留下文件名；别的会话送来的消息整条跳过。
+ *
+ * exceptCallId 是正在审核的调用：它自己、以及同一条回复里排在它后面还没轮到的，都不算「之前的调用」。
  */
 export function reviewEvents(history: readonly CanonicalMessage[], exceptCallId?: string): ReviewEvent[] {
   const events: ReviewEvent[] = [];
+  // 有的服务商每次请求都从头编号，早先的调用可能同名：只认最后一条
+  const current =
+    exceptCallId === undefined ? undefined : history.findLast((m) => m.content.some((b) => b.type === 'tool_call' && b.id === exceptCallId));
   for (const msg of history) {
     if (msg.role === 'user') {
+      if (msg.meta?.fromSession) continue;
       const parts: string[] = [];
       for (const b of msg.content) {
         if (b.type === 'text') {
           const file = ATTACHED_FILE.exec(b.text);
-          parts.push(file ? `[附件：${file[1]}]` : b.text);
+          parts.push(file ? `[附件：${file[1]}]` : ownWords(b.text));
         } else if (b.type === 'image') parts.push('[图片]');
         else if (b.type === 'file') parts.push(`[附件：${b.name}]`);
       }
@@ -62,7 +83,9 @@ export function reviewEvents(history: readonly CanonicalMessage[], exceptCallId?
       if (text) events.push({ type: 'user', text });
     } else if (msg.role === 'assistant') {
       for (const b of msg.content) {
-        if (b.type === 'tool_call' && b.id !== exceptCallId) events.push({ type: 'call', tool: b.name, input: b.input });
+        if (b.type !== 'tool_call') continue;
+        if (msg === current && b.id === exceptCallId) break;
+        events.push({ type: 'call', tool: b.name, input: b.input });
       }
     }
   }

@@ -41,6 +41,7 @@ const MODE_LABEL_KEYS: Record<PermissionMode, MessageKey> = {
   plan: 'mode.plan',
   ask: 'mode.ask',
   auto: 'mode.auto',
+  smart: 'mode.smart',
   full: 'mode.full',
 };
 
@@ -49,6 +50,7 @@ const MODE_DETAIL_KEYS: Record<PermissionMode, MessageKey> = {
   plan: 'mode.plan.detail',
   ask: 'mode.ask.detail',
   auto: 'mode.auto.detail',
+  smart: 'mode.smart.detail',
   full: 'mode.full.detail',
 };
 
@@ -60,11 +62,12 @@ export function modeDetail(m: PermissionMode): string {
   return t(MODE_DETAIL_KEYS[m]);
 }
 
-/** 与输入框权限切换器的颜色提示一致（DESIGN 4.2：只读灰、请求蓝、自动绿、完全橙） */
+/** 与输入框权限切换器的颜色提示一致（DESIGN 4.2，见 lib/modes.ts） */
 export const MODE_TONES: Record<PermissionMode, BadgeTone> = {
   plan: 'neutral',
   ask: 'accent',
   auto: 'success',
+  smart: 'strong',
   full: 'warning',
 };
 

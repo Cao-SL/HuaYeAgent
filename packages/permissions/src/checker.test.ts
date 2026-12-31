@@ -44,6 +44,7 @@ const MATRIX: Record<PermissionMode, Record<ToolKind, Verdict>> = {
   plan: { read: 'allow', write: 'deny', execute: 'deny', network: 'deny', generate: 'ask', meta: 'allow' },
   ask: { read: 'allow', write: 'ask', execute: 'ask', network: 'ask', generate: 'ask', meta: 'allow' },
   auto: { read: 'allow', write: 'allow', execute: 'ask', network: 'ask', generate: 'allow', meta: 'allow' },
+  smart: { read: 'allow', write: 'allow', execute: 'ask', network: 'ask', generate: 'allow', meta: 'allow' },
   full: { read: 'allow', write: 'allow', execute: 'allow', network: 'allow', generate: 'allow', meta: 'allow' },
 };
 
@@ -57,6 +58,44 @@ describe('模式默认表（kind × mode 全矩阵）', () => {
       });
     }
   }
+});
+
+describe('smart 的规则部分与 auto 逐条相同，只有原因里的模式名不同', () => {
+  const write = (...paths: string[]): ActionDescriptor => ({ tool: 'write_file', kind: 'write', summary: '写入', paths });
+  const read = (...paths: string[]): ActionDescriptor => ({ tool: 'read_file', kind: 'read', summary: '读取', paths });
+  const cases: Array<[string, ActionDescriptor, Partial<PermissionContext>?]> = [
+    ...Object.entries(sample).map(([kind, action]): [string, ActionDescriptor] => [`默认 ${kind}`, action]),
+    ...['git status', 'npm test', 'npm install', 'git push', 'rm -rf dist', 'git status && npm install', 'git status; ls', 'echo $(git rev-parse HEAD)', 'bash -c "ls"', 'echo hi > out.txt', 'echo hi > /tmp/out.txt', 'echo hi > $OUT', '   ', 'rm -rf /', 'cat ~/.ssh/id_rsa'].map(
+      (c): [string, ActionDescriptor] => [`命令 ${c}`, sh(c)],
+    ),
+    ['项目外写入', write('/etc/x')],
+    ['额外文件夹写入', write('/data/x'), { extraWritableRoots: ['/data'] }],
+    ['cd 进额外文件夹', sh('cd /data && npm test'), { extraWritableRoots: ['/data'] }],
+    ['多路径取最严', write(`${ROOT}/a`, '/tmp/b')],
+    ['没有路径的写入', { tool: 'x', kind: 'write', summary: 'x' }],
+    ['没有命令的执行', { tool: 'x', kind: 'execute', summary: 'x' }],
+    ['项目外读取', read('/home/alice/notes.txt')],
+    ['敏感文件', read('/home/alice/.ssh/id_rsa')],
+    ['没有项目：写入', write('/tmp/a'), { projectRoot: null }],
+    ['没有项目：只读命令', sh('ls'), { projectRoot: null }],
+    ['允许规则', sh('git push'), { rules: [rule('Bash(git push:*)')] }],
+    ['拒绝规则', sh('npm test'), { rules: [rule('Bash(npm test)', 'deny')] }],
+    ['工具规则', sample.network, { rules: [rule('Tool(web_fetch)')] }],
+    ['主机规则', sample.network, { rules: [rule('Network(example.com)')] }],
+  ];
+  it.each(cases)('%s', (_name, action, extra) => {
+    const auto = checker.check(action, ctx('auto', extra));
+    const smart = checker.check(action, ctx('smart', extra));
+    expect([smart.verdict, smart.ruleId, smart.reasonRef?.key]).toEqual([auto.verdict, auto.ruleId, auto.reasonRef?.key]);
+    expect(smart.reason).toBe(auto.reason.replaceAll('接受编辑模式', '自动模式'));
+    expect(smart.reason).not.toContain('接受编辑');
+  });
+
+  it('原因里写的是自己的模式名；上面的用例三种结论都有', () => {
+    expect(checker.check(sh('npm install'), ctx('auto')).reason).toMatch(/^接受编辑模式：/);
+    expect(checker.check(sh('npm install'), ctx('smart')).reason).toMatch(/^自动模式：/);
+    expect(new Set(cases.map(([, a, extra]) => checker.check(a, ctx('smart', extra)).verdict))).toEqual(new Set(['allow', 'ask', 'deny']));
+  });
 });
 
 describe('只读 / 安全命令白名单', () => {

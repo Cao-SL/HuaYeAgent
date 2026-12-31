@@ -5,7 +5,7 @@ import { setTimeout as realSleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineTool, FileReadState, StepInterrupter, ToolRegistry, type AgentDeps, type Tool } from '@huaye/agent-core';
+import { defineTool, FileReadState, StepInterrupter, ToolRegistry, type AgentDeps, type AskReviewer, type ReviewOutcome, type Tool } from '@huaye/agent-core';
 import { createPermissionChecker } from '@huaye/permissions';
 import { createGuardedFs } from '@huaye/sandbox';
 import type { AgentEvent, ApprovalResponse, CanonicalMessage, PermissionMode, ToolResultBlock } from '@huaye/shared';
@@ -94,7 +94,7 @@ const slowPicture = defineTool<{ prompt: string }, ToolServices>({
   },
 });
 
-async function turn(steps: object[], o: { mode?: PermissionMode; answer?: ApprovalResponse['choice']; stopOnApproval?: AbortController; steerOnApproval?: boolean; steerOnProgress?: boolean; projectRoot?: string | null; questions?: PendingQuestions; memory?: Store; loops?: LoopService; interrupter?: StepInterrupter; env?: NodeJS.ProcessEnv } = {}) {
+async function turn(steps: object[], o: { mode?: PermissionMode; answer?: ApprovalResponse['choice']; stopOnApproval?: AbortController; steerOnApproval?: boolean; steerOnProgress?: boolean; projectRoot?: string | null; questions?: PendingQuestions; memory?: Store; loops?: LoopService; interrupter?: StepInterrupter; env?: NodeJS.ProcessEnv; reviewer?: AskReviewer } = {}) {
   pictureRuns.mockClear();
   const scenario = join(dir, 'scenario.json');
   const dump = join(dir, 'dump.jsonl');
@@ -125,6 +125,7 @@ async function turn(steps: object[], o: { mode?: PermissionMode; answer?: Approv
         o.stopOnApproval?.abort();
         if (o.steerOnApproval) interrupter.interrupt();
       }),
+    ...(o.reviewer ? { reviewer: o.reviewer } : {}),
     toolContext: (c: { id: string }, signal: AbortSignal, progress: (t: string) => void) => ({ runId: 'r1', callId: c.id, signal, progress, readState: new FileReadState() }),
     describeContext: () => ({ cwd: project, projectRoot: project, resolvePath: (p: string) => join(project, p) }),
     audit: (_a: unknown, d: { verdict: string }) => verdicts.push(d.verdict),
@@ -209,6 +210,72 @@ describe('runCliTurn', () => {
     expect(slowStopped).toHaveBeenCalledTimes(1);
     expect(r.outcomes).toEqual(['cancelled']);
     expect(r.toolResults[0]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('已中断') as string }] });
+  });
+
+  describe('规则给出「询问」后先审核', () => {
+    const publish = [...call('t1', 'Bash', { command: 'npm publish' }), ...done];
+    const reviewer = (review: (signal: AbortSignal) => Promise<ReviewOutcome>) => ({ next: () => ({ by: 'reviewer' as const }), review: (_r: unknown, signal: AbortSignal) => review(signal), userApproved: vi.fn() });
+    const says = (verdict: ReviewOutcome['verdict']) => reviewer(async () => ({ verdict, reason: '会发布出去' }));
+    const steps = (r: Awaited<ReturnType<typeof turn>>) =>
+      r.events.flatMap((e) => (e.type === 'auto_review' ? [e.outcome?.verdict ?? 'start'] : e.type.startsWith('approval_') ? [e.type] : []));
+
+    it('放行：不弹审批卡，CLI 照常执行', async () => {
+      const r = await turn(publish, { mode: 'smart', reviewer: says('allow') });
+      expect(steps(r)).toEqual(['start', 'allow']);
+      expect(r.toolResults[0]?.isError).toBeUndefined();
+      expect(r.outcomes).toEqual(['ok']);
+    });
+
+    it('拦下：不执行，原因交给模型，审计按拒绝记', async () => {
+      const r = await turn(publish, { mode: 'smart', reviewer: says('block') });
+      expect(steps(r)).toEqual(['start', 'block']);
+      expect(r.toolResults[0]).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/自动审核.*会发布出去[\s\S]*不要换一种写法/) as string }] });
+      expect(r.outcomes).toEqual(['denied']);
+      expect(r.result.reason).toBe('done');
+    });
+
+    it('判断不了：弹审批卡，批准后执行并告诉审核者', async () => {
+      const rv = says('unsure');
+      const r = await turn(publish, { mode: 'smart', reviewer: rv, answer: 'allow_once' });
+      expect(steps(r)).toEqual(['start', 'unsure', 'approval_request', 'approval_resolved']);
+      expect(r.events.find((e) => e.type === 'approval_request')).toMatchObject({ request: { reason: expect.stringContaining('没能判断') as string, reasonRef: { key: 'decision.reviewUnsure' } } });
+      expect(rv.userApproved).toHaveBeenCalledTimes(1);
+      expect(r.toolResults[0]?.isError).toBeUndefined();
+    });
+
+    it('审核期间插话：不等判断器，按取消记审计，运行继续', async () => {
+      const interrupter = new StepInterrupter();
+      const rv = reviewer(() => {
+        interrupter.interrupt();
+        return new Promise(() => undefined);
+      });
+      const r = await turn([...call('t1', 'Bash', { command: 'npm publish' }), { turn: true }, ...done], { mode: 'smart', reviewer: rv, interrupter });
+      expect(r.result.reason).toBe('done');
+      expect(steps(r)).toEqual(['start']);
+      expect(r.outcomes).toEqual(['cancelled']);
+      expect(r.toolResults[0]?.isError).toBe(true);
+    });
+
+    it('审核期间停止：不放行', async () => {
+      const ctrl = new AbortController();
+      const rv = reviewer(() => {
+        ctrl.abort();
+        return Promise.resolve({ verdict: 'allow', reason: '' });
+      });
+      const r = await turn(call('t1', 'Bash', { command: 'npm publish' }), { mode: 'smart', reviewer: rv, stopOnApproval: ctrl });
+      expect(r.result.reason).toBe('cancelled');
+      expect(steps(r)).toEqual(['start']);
+      expect(r.outcomes).toEqual(['cancelled']);
+    });
+
+    it('CLI 收到的启动参数与接受编辑模式相同，不带应用自己的模式名', async () => {
+      // 临时文件的路径每次都不同，只比其余的
+      const fixed = (args: string[]) => args.map((a) => a.replace(/run-\w+/, 'run'));
+      const [auto, smart] = [await turn(done, { mode: 'auto' }), await turn(done, { mode: 'smart' })];
+      expect(fixed(smart.args)).toEqual(fixed(auto.args));
+      expect(smart.args[smart.args.indexOf('--permission-mode') + 1]).toBe('default');
+      expect(smart.args.join(' ')).not.toContain('smart');
+    });
   });
 
   it('越界写入在完全模式下也拒绝', async () => {

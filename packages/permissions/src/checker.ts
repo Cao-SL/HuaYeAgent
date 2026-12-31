@@ -8,6 +8,7 @@ import {
   type LocalizedText,
   type PermissionChecker,
   type PermissionContext,
+  type PermissionMode,
   type PermissionRule,
   type Verdict,
 } from '@huaye/shared';
@@ -67,8 +68,17 @@ interface CompiledRule {
   parsed: ParsedRule;
 }
 
+/** 判断规则时用到的模式 */
+type RuleMode = Exclude<PermissionMode, 'smart'>;
+
+/**
+ * smart 的规则部分必须和 auto 逐条相同（区别只在「询问」之后由谁来答），所以在入口处换成 auto，
+ * 下面的判断都不知道有 smart 这个模式：以后改 auto 的规则时不会漏掉它。原因里的模式名仍用原来的。
+ */
+const ruleMode = (mode: PermissionMode): RuleMode => (mode === 'smart' ? 'auto' : mode);
+
 interface EvalContext {
-  ctx: PermissionContext;
+  ctx: PermissionContext & { mode: RuleMode };
   env: PathEnv;
   bl: BlacklistEnv;
   allow: CompiledRule[];
@@ -331,13 +341,14 @@ export function createPermissionChecker(opts: PermissionCheckerOptions = {}): Pe
   };
 
   return {
-    check(action: ActionDescriptor, ctx: PermissionContext): Decision {
+    check(action: ActionDescriptor, given: PermissionContext): Decision {
+      const ctx = { ...given, mode: ruleMode(given.mode) };
       const compiled: CompiledRule[] = [];
       for (const rule of ctx.rules) {
         const parsed = parse(rule.pattern);
         if (parsed) compiled.push({ rule, parsed });
       }
-      const mode = lt(`decision.mode.${ctx.mode}`);
+      const mode = lt(`decision.mode.${given.mode}`);
       const e: EvalContext = {
         ctx,
         env,

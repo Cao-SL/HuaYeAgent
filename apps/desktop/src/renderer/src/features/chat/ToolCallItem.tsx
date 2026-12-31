@@ -1,9 +1,10 @@
 import type { ReactElement } from 'react';
-import { Check, ChevronRight, ExternalLink, X } from 'lucide-react';
-import { CodeBlock, DiffView, Markdown, Spinner, cn } from '@huaye/ui';
+import { Check, ChevronRight, ExternalLink, ShieldCheck, ShieldX, X } from 'lucide-react';
+import { Badge, CodeBlock, DiffView, Markdown, Spinner, Tooltip, cn } from '@huaye/ui';
 import type { ToolCallBlock, ToolResultBlock } from '@huaye/shared';
 import { formatDuration } from '../../lib/format';
 import { useApp } from '../../stores/app';
+import type { CallReview } from '../../stores/call-reviews';
 import { asInput, editSegments, str, toolId, toolPath } from '../../lib/tool-call';
 import type { ToolStatus } from '../../lib/tool-summary';
 import { toolMeta } from './tool-meta';
@@ -15,6 +16,8 @@ interface Props {
   call: ToolCallBlock;
   result?: ToolResultBlock;
   status: ToolStatus;
+  /** 自动模式的审核状态 */
+  review?: CallReview;
   progress?: string;
   durationMs?: number;
   /** 产物由外层统一显示 */
@@ -29,7 +32,7 @@ function resultText(r: ToolResultBlock | undefined): string {
     .join('\n');
 }
 
-function Detail({ call, result, progress }: Pick<Props, 'call' | 'result' | 'progress'>): ReactElement {
+function Detail({ call, result, progress, blocked }: Pick<Props, 'call' | 'result' | 'progress'> & { blocked: boolean }): ReactElement {
   const input = asInput(call.input);
   const text = resultText(result);
   const t = useT();
@@ -100,7 +103,7 @@ function Detail({ call, result, progress }: Pick<Props, 'call' | 'result' | 'pro
     <div className="selectable mt-1.5 mb-1 space-y-2 pl-6">
       {body}
       {id !== 'shell' && id !== 'read_file' && result?.isError && text && (
-        <div className="rounded-md bg-danger-soft px-3 py-2 text-sm break-words text-danger">{text}</div>
+        <div className={cn('rounded-md px-3 py-2 text-sm break-words', blocked ? 'bg-warning-soft text-warning' : 'bg-danger-soft text-danger')}>{text}</div>
       )}
       {openFile && (
         <button type="button" onClick={openFile} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
@@ -112,8 +115,25 @@ function Detail({ call, result, progress }: Pick<Props, 'call' | 'result' | 'pro
   );
 }
 
+/** 放在展开按钮外面：原因在提示气泡里，键盘要能停在它上面，而按钮里不能再套一个可聚焦的元素 */
+function AllowedMark({ reason }: { reason: string }): ReactElement {
+  const t = useT();
+  return (
+    <Tooltip disabled={!reason} content={t('autoMode.reason', { reason })}>
+      <span
+        role="note"
+        tabIndex={reason ? 0 : undefined}
+        className="flex shrink-0 items-center gap-1 rounded-sm px-1 text-xs text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      >
+        <ShieldCheck className="size-3" strokeWidth={1.75} aria-hidden />
+        {t('autoMode.allowed')}
+      </span>
+    </Tooltip>
+  );
+}
+
 /** 紧凑的单行工具调用条目（DESIGN 4.3），点击展开参数与结果 */
-export function ToolCallItem({ call, result, status, progress, durationMs, hideDisplay }: Props): ReactElement {
+export function ToolCallItem({ call, result, status, review, progress, durationMs, hideDisplay }: Props): ReactElement {
   const [open, toggle] = useExpanded(call.id);
   // toolMeta 内部用模块级 t()，这里订阅语言让切换后重新计算
   const t = useT();
@@ -123,41 +143,59 @@ export function ToolCallItem({ call, result, status, progress, durationMs, hideD
   const verb = active ? meta.verb[0] : meta.verb[1];
   const target = meta.target(input);
   const lastLine = progress?.trim().split('\n').pop();
+  const reviewing = review?.phase === 'reviewing';
+  const blocked = review?.phase === 'block';
 
   return (
     <div className="msg-in">
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={open}
-        className="group flex max-w-full items-center gap-2 rounded-md py-1 pr-2 text-left text-sm text-secondary outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-accent"
-      >
-        <span
-          className={cn(
-            'flex size-5 shrink-0 items-center justify-center rounded-md',
-            status === 'error' ? 'bg-danger-soft text-danger' : 'bg-subtle text-secondary group-hover:text-primary',
-          )}
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={open}
+          className="group flex min-w-0 items-center gap-2 rounded-md py-1 pr-2 text-left text-sm text-secondary outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-accent"
         >
-          {meta.icon}
-        </span>
-        <span className="shrink-0">{verb}</span>
-        {target && <span className="min-w-0 truncate font-mono text-xs text-tertiary group-hover:text-secondary" title={target}>{target}</span>}
-        <span className="ml-1 flex shrink-0 items-center gap-1 text-xs text-tertiary">
-          {status === 'running' && <Spinner size="xs" />}
-          {status === 'waiting' && <span className="text-warning">{t('tool.waiting')}</span>}
-          {status === 'done' && <Check className="size-3 text-success" strokeWidth={2} />}
-          {status === 'error' && <X className="size-3 text-danger" strokeWidth={2} />}
-          {durationMs !== undefined && !active && formatDuration(durationMs)}
-        </span>
-        <ChevronRight
-          className={cn('size-3.5 shrink-0 text-tertiary opacity-0 transition-all duration-fast group-hover:opacity-100', open && 'rotate-90 opacity-100')}
-          strokeWidth={1.75}
-        />
-      </button>
+          <span
+            className={cn(
+              'flex size-5 shrink-0 items-center justify-center rounded-md',
+              blocked
+                ? 'bg-warning-soft text-warning'
+                : status === 'error'
+                  ? 'bg-danger-soft text-danger'
+                  : 'bg-subtle text-secondary group-hover:text-primary',
+            )}
+          >
+            {meta.icon}
+          </span>
+          <span className="shrink-0">{verb}</span>
+          {target && <span className="min-w-0 truncate font-mono text-xs text-tertiary group-hover:text-secondary" title={target}>{target}</span>}
+          <span className="ml-1 flex shrink-0 items-center gap-1 text-xs text-tertiary">
+            {(status === 'running' || reviewing) && <Spinner size="xs" aria-hidden={reviewing || undefined} />}
+            {reviewing && t('autoMode.reviewing')}
+            {status === 'waiting' && <span className="text-warning">{t('tool.waiting')}</span>}
+            {status === 'done' && <Check className="size-3 text-success" strokeWidth={2} />}
+            {blocked && (
+              <Badge tone="warning">
+                <ShieldX aria-hidden />
+                {t('autoMode.blocked')}
+              </Badge>
+            )}
+            {status === 'error' && !blocked && <X className="size-3 text-danger" strokeWidth={2} />}
+            {/* 拦下的没有执行，那段时间是审核花的 */}
+            {durationMs !== undefined && !active && !blocked && formatDuration(durationMs)}
+          </span>
+          <ChevronRight
+            className={cn('size-3.5 shrink-0 text-tertiary opacity-0 transition-all duration-fast group-hover:opacity-100', open && 'rotate-90 opacity-100')}
+            strokeWidth={1.75}
+          />
+        </button>
+        {review?.phase === 'allow' && <AllowedMark reason={review.reason} />}
+      </div>
+      {blocked && review.reason && <p className="pl-7 text-xs break-words text-secondary">{t('autoMode.reason', { reason: review.reason })}</p>}
       {status === 'running' && lastLine && !open && (
         <div className="truncate pl-7 font-mono text-xs text-tertiary">{lastLine}</div>
       )}
-      {open && <Detail call={call} result={result} progress={progress} />}
+      {open && <Detail call={call} result={result} progress={progress} blocked={blocked} />}
       {!hideDisplay && result?.display && result.display.length > 0 && <DisplayBlocks blocks={result.display} />}
     </div>
   );

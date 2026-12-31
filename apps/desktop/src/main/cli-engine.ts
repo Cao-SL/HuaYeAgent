@@ -1,5 +1,5 @@
 import { canSendToCli, isAttachment, isCliArtifact, isSteeredResult, runClaudeCli, type ClaudeCliParams, type ClaudeCliResult, type CliCommand, type CliSessionState, type CliThinking, type GateCall, type GateDecision } from '@huaye/claude-cli';
-import { ANTHROPIC_STYLE, diffContext, memorySection, reminderBlock, type AgentDeps, type HarnessProfile, type StepInterrupter, type Tool, type ToolOutput } from '@huaye/agent-core';
+import { ANTHROPIC_STYLE, askReason, diffContext, memorySection, reminderBlock, reviewAsk, type AgentDeps, type HarnessProfile, type StepInterrupter, type Tool, type ToolOutput } from '@huaye/agent-core';
 import {
   newId,
   type AgentEvent,
@@ -151,19 +151,23 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
     }
     const decision: Decision = violation ? { verdict: 'deny', reason: violation } : deps.permissions.check(action, deps.permissionContext());
     const block = { type: 'tool_call' as const, id: call.id, name: call.name, input: call.input };
-    const auditId = deps.audit?.(action, decision, block);
+    // CLI 被停止时闸门的连接要等进程退出才断开，所以运行自己的信号也要看
+    const asked = decision.verdict === 'ask' ? await reviewAsk(deps, p.runId, { call: block, action, decision }, AbortSignal.any([p.signal, signal])) : null;
+    const auditId = deps.audit?.(action, decision, block, asked && 'outcome' in asked ? asked.outcome : undefined);
     if (auditId !== undefined) audits.set(call.id, auditId);
     if (decision.verdict === 'deny') return deny(call.id, `操作被权限策略拒绝：${decision.reason}`);
 
-    if (decision.verdict === 'ask') {
+    if (asked?.kind === 'interrupted') return deny(call.id, '操作已取消', 'cancelled');
+    if (asked?.kind === 'block') return deny(call.id, asked.text);
+
+    if (asked?.kind === 'ask') {
       const request: ApprovalRequest = {
         id: newId('apr'),
         runId: p.runId,
         conversationId: p.conversationId,
         callId: call.id,
         action,
-        reason: decision.reason,
-        ...(decision.reasonRef ? { reasonRef: decision.reasonRef } : {}),
+        ...askReason(asked, decision),
       };
       deps.emit({ type: 'approval_request', runId: p.runId, request });
       let resp;
@@ -178,6 +182,7 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
       if (resp.choice === 'deny') {
         return deny(call.id, `用户拒绝了此操作${resp.feedback ? `，理由：${resp.feedback}` : ''}。请根据用户意见调整方案，不要重复相同的请求。`);
       }
+      deps.reviewer?.userApproved();
     }
 
     if (action.kind === 'write') {

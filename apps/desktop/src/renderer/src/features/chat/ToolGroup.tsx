@@ -1,10 +1,11 @@
 import type { ReactElement } from 'react';
-import { ChevronRight, CircleAlert } from 'lucide-react';
+import { ChevronRight, CircleAlert, ShieldX } from 'lucide-react';
 import { Spinner, cn } from '@huaye/ui';
 import type { ToolCallBlock } from '@huaye/shared';
 import { asInput, type ToolCategory } from '../../lib/tool-call';
 import { displayBlocks, splitSteps, summarizeSteps, type ToolStep } from '../../lib/tool-summary';
 import { useT, type MessageKey } from '../../i18n';
+import type { CallReview } from '../../stores/call-reviews';
 import { ChapterDivider } from './ChapterDivider';
 import { chapterPhase, splitChapters, type ChapterSegment } from './chapters';
 import { DisplayBlocks } from './DisplayBlocks';
@@ -17,7 +18,7 @@ import { questionPhase, splitQuestions, type CallSegment } from './question-card
 import { useQuestionDrafts } from './question-drafts';
 import { ToolCallItem } from './ToolCallItem';
 import { toolMeta } from './tool-meta';
-import { toolStatus, type ToolContextInfo } from './tool-status';
+import { shownReview, toolStatus, type ToolContextInfo } from './tool-status';
 import { splitVisuals, visualPhase, type VisualSegment } from './visual-call';
 import { VisualBlock, VisualWorking } from './VisualBlock';
 
@@ -37,6 +38,7 @@ function Step({ step, tools, hideDisplay }: { step: ToolStep; tools: ToolContext
       call={step.call}
       result={step.result}
       status={step.status}
+      review={shownReview(id, step.status, tools.reviews)}
       progress={tools.run?.progress[id]}
       durationMs={tools.durations[id] ?? tools.results.get(id)?.durationMs}
       hideDisplay={hideDisplay}
@@ -50,7 +52,15 @@ function StepSummary({ steps, groupKey, tools }: { steps: ToolStep[]; groupKey: 
   // 只有一步时用户已经点开了详情，第二步到来变成摘要后不能把它藏起来
   const [firstOpen] = useExpanded(groupKey);
   const [open, toggle] = useExpanded(`group:${groupKey}`, firstOpen);
-  const { counts, lines, failed, current } = summarizeSteps(steps);
+  const summary = summarizeSteps(steps);
+  const { counts, lines } = summary;
+  const inPhase = (phase: CallReview['phase']): ToolStep[] => steps.filter((s) => shownReview(s.call.id, s.status, tools.reviews)?.phase === phase);
+  const reviewing = inPhase('reviewing')[0];
+  // 几步同时在做时显示正在审核的那一步，否则「正在审核」会挂在别的步骤后面
+  const current = reviewing ?? summary.current;
+  // 拦下的没有执行过，不算执行失败
+  const blocked = inPhase('block').length;
+  const failed = summary.failed - blocked;
   const display = displayBlocks(steps);
 
   let label: string;
@@ -83,7 +93,14 @@ function StepSummary({ steps, groupKey, tools }: { steps: ToolStep[]; groupKey: 
         <span className="min-w-0 truncate" title={label}>
           {label}
         </span>
+        {reviewing && <span className="shrink-0 text-xs text-tertiary">{t('autoMode.reviewing')}</span>}
         {!current && lines && <LineCount lines={lines} />}
+        {blocked > 0 && (
+          <span className="flex shrink-0 items-center gap-1 text-xs text-warning">
+            <ShieldX className="size-3" strokeWidth={1.75} />
+            {t('autoMode.blockedCount', { count: blocked })}
+          </span>
+        )}
         {failed > 0 && (
           <span className="flex shrink-0 items-center gap-1 text-xs text-danger">
             <CircleAlert className="size-3" strokeWidth={1.75} />

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ToolResultBlock } from '@huaye/shared';
 import type { LiveRun } from '../../stores/chat';
-import { toolStatus } from './tool-status';
+import { shownReview, toolStatus } from './tool-status';
 
 const run = (patch: Partial<LiveRun> = {}): LiveRun => ({ approvals: [], running: {}, ...patch }) as unknown as LiveRun;
 const none = new Map<string, ToolResultBlock>();
@@ -27,5 +27,24 @@ describe('toolStatus', () => {
     expect(toolStatus('a', { results: none, durations: {}, run: run({ running: { a: 1 } }) })).toBe('running');
     expect(toolStatus('a', { results: none, durations: {}, run: run({ live: { toolCalls: [{ id: 'a' }] } as never }) })).toBe('pending');
     expect(toolStatus('a', { results: none, durations: {} })).toBe('error');
+  });
+});
+
+describe('自动模式的审核', () => {
+  const reviewing = { phase: 'reviewing', runId: 'r' } as const;
+  const block = { phase: 'block', reason: '' } as const;
+
+  it('一拦下就算失败，不等结果；已有的结果优先', () => {
+    const ctx = { results: none, durations: {}, reviews: { a: block }, run: run({ running: { a: 1 } }) };
+    expect(toolStatus('a', ctx)).toBe('error');
+    expect(toolStatus('a', { ...ctx, results: new Map([['a', { type: 'tool_result' as const, callId: 'a', name: 'x', content: [] }]]) })).toBe('done');
+  });
+
+  it('等批准或已经做完时不显示「正在审核」；结果成功时不显示「已拦下」', () => {
+    expect(shownReview('a', 'pending', { a: reviewing })).toBe(reviewing);
+    expect(shownReview('a', 'waiting', { a: reviewing })).toBeUndefined();
+    expect(shownReview('a', 'done', { a: reviewing })).toBeUndefined();
+    expect(shownReview('a', 'done', { a: block })).toBeUndefined();
+    expect(shownReview('a', 'done', undefined)).toBeUndefined();
   });
 });

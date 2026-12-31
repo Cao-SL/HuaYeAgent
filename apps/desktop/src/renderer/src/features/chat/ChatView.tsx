@@ -146,6 +146,7 @@ function MessageList({
   const run = useChat((s) => s.runs[conversationId]);
   const durations = useChat((s) => s.durations);
   const failedCalls = useChat((s) => s.failedCalls);
+  const reviews = useChat((s) => s.reviews[conversationId]);
   const loading = useChat((s) => s.loading[conversationId] && !s.messages[conversationId]);
   const results = useMemo(() => indexToolResults(messages), [messages]);
   const branchInfo = useChat((s) => s.branches[conversationId]);
@@ -173,7 +174,7 @@ function MessageList({
     [visible, results, merge, showThinking],
   );
   // 已经做完的消息拿不到 run，引用不变，就不会跟着流式输出重渲染
-  const settled = useMemo((): ToolContextInfo => ({ results, durations, failed: failedCalls }), [results, durations, failedCalls]);
+  const settled = useMemo((): ToolContextInfo => ({ results, durations, failed: failedCalls, reviews }), [results, durations, failedCalls, reviews]);
   const active: ToolContextInfo = { ...settled, run };
   const turnStart = useMemo(() => visible.findLastIndex((m) => m.role === 'user'), [visible]);
 

@@ -7,8 +7,8 @@ import { api } from '../../lib/api';
 import { topProjects } from '../../lib/worktree';
 import { useApp } from '../../stores/app';
 import { getLanguage, useT, type MessageKey } from '../../i18n';
-import { modeDetail, modeLabel, MODE_TONES } from './constants';
-import { deleteWithUndo, errorMessage, groupRowClass, SettingsGroup, SettingsPage, usePendingDeletes } from './parts';
+import { chatModelOptions, modeDetail, modeLabel, modelKey, MODE_TONES, parseModelKey } from './constants';
+import { deleteWithUndo, errorMessage, groupRowClass, SettingsGroup, SettingsPage, SettingsRow, usePendingDeletes } from './parts';
 
 type Effect = PermissionRule['effect'];
 
@@ -42,6 +42,7 @@ export function PermissionsPane(): ReactElement {
   return (
     <SettingsPage title={t('settings.tab.permissions')} description={t('perm.description')}>
       <ModesGroup />
+      <AutoModeGroup />
       <RulesGroup />
       <AuditGroup />
     </SettingsPage>
@@ -62,6 +63,43 @@ function ModesGroup(): ReactElement {
           {m.id === defaultMode ? <span className="shrink-0 text-xs text-tertiary">{t('perm.default')}</span> : null}
         </div>
       ))}
+    </SettingsGroup>
+  );
+}
+
+const FOLLOW = '__follow__';
+
+function AutoModeGroup(): ReactElement {
+  const providerId = useApp((s) => s.settings.reviewProviderId);
+  const model = useApp((s) => s.settings.reviewModel);
+  const providers = useApp((s) => s.providers);
+  const models = useApp((s) => s.models);
+  const update = useApp((s) => s.updateSettings);
+  const t = useT();
+
+  const options: SelectOption[] = [{ value: FOLLOW, label: t('autoMode.settings.follow') }, ...chatModelOptions(providers, models)];
+
+  const pick = (v: string) => {
+    const parsed = v === FOLLOW ? null : parseModelKey(v);
+    void update({ reviewProviderId: parsed?.providerId, reviewModel: parsed?.modelId });
+  };
+
+  return (
+    <SettingsGroup title={t('autoMode.settings.title')}>
+      <p className={cn(groupRowClass, 'px-3.5 py-3 text-sm text-secondary')}>{t('autoMode.settings.desc')}</p>
+      <SettingsRow label={t('autoMode.settings.model')} description={t('autoMode.settings.model.desc')}>
+        <Select
+          aria-label={t('autoMode.settings.model')}
+          size="sm"
+          className="w-56"
+          align="end"
+          options={options}
+          value={providerId && model ? modelKey(providerId, model) : FOLLOW}
+          // 选过的服务后来被删掉或停用时，列表里没有对应的一项
+          placeholder={t('autoMode.settings.missing')}
+          onValueChange={pick}
+        />
+      </SettingsRow>
     </SettingsGroup>
   );
 }

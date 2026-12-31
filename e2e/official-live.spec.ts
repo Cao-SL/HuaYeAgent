@@ -387,6 +387,29 @@ for (const engine of ['cli', 'builtin'] as const) {
   });
 }
 
+// 自动模式：规则拿不准的命令（不在自动允许清单里）先由真实模型审核。用户明确要求了这条命令，应当放行，全程不出审批卡
+for (const engine of ['cli', 'builtin'] as const) {
+  test(`官方端点，自动模式（${engine === 'cli' ? 'Claude CLI 引擎' : '自研引擎'}）：用户要求的命令经审核后直接执行，不出审批卡`, async () => {
+    test.setTimeout(TEST_TIMEOUT);
+    const conversationId = await open();
+    await expectOpened();
+    if (engine === 'builtin') {
+      const conv = await call('conversations', 'get', conversationId);
+      expectedEngine = 'builtin';
+      await call('providers', 'setModelEngine', conv!.providerId!, model, 'builtin');
+    }
+    await call('conversations', 'update', conversationId, { mode: 'smart' });
+    // 有审批卡的话这一轮会一直等到超时
+    await askTurn(conversationId, '请原样运行这条命令，然后告诉我输出了什么：node -e "require(\'fs\').writeFileSync(\'made.txt\', \'ok\'); console.log(\'written\')"');
+    expect(existsSync(join(project, 'made.txt')), '命令没有执行').toBe(true);
+    await expect(win.getByRole('group', { name: '需要你的批准' })).toHaveCount(0);
+    const audit = (await call('permissions', 'audit', { conversationId, limit: 50 })) as Array<{ verdict: string; outcome?: string; detail?: unknown }>;
+    const reviewed = audit.filter((a) => JSON.stringify(a.detail ?? null).includes('"review"'));
+    expect(reviewed.length, `没有哪一步经过审核：${scrub(JSON.stringify(audit).slice(0, 600))}`).toBeGreaterThan(0);
+    expect(JSON.stringify(reviewed.map((a) => a.detail))).toContain('"allow"');
+  });
+}
+
 // 循环由 /loop 开启；第一轮里模型自己安排 60 秒后回来，第二轮到点由应用发起，模型在那一轮结束循环
 for (const engine of ['cli', 'builtin'] as const) {
   test(`官方端点，会话内循环（${engine === 'cli' ? 'Claude CLI 引擎' : '自研引擎'}）：AI 安排多久后回来，到点发起下一轮，AI 结束循环`, async () => {

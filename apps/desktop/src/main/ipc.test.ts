@@ -115,6 +115,14 @@ describe('通知别的窗口', () => {
   });
 });
 
+it('自动模式和审核用的模型能存进设置；不认识的模式拒绝', async () => {
+  await call('settings.update', { defaultMode: 'smart', reviewProviderId: 'p', reviewModel: 'small' });
+  expect(store.getSettings()).toMatchObject({ defaultMode: 'smart', reviewProviderId: 'p', reviewModel: 'small' });
+  await call('settings.update', { reviewProviderId: undefined, reviewModel: undefined });
+  expect(store.getSettings().reviewModel).toBeUndefined();
+  await expect(call('settings.update', { defaultMode: 'other' })).rejects.toThrow();
+});
+
 it('窗口带着删除的撤销提示关掉时，通知别的窗口收尾，之后不能再撤销', async () => {
   const make = (title: string): string => store.createConversation({ title, mode: 'ask' }).id;
   const token = await call('conversations.delete', make('甲'));
