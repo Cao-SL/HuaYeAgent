@@ -11,6 +11,9 @@ on:
       cases:
         description: 'live-pr 任务要跑的用例：all，或 squash、rebase、merge、auto 里的几个（逗号分开）'
         default: all
+      shots:
+        description: 'shots 任务：填 1 才跑（会在仓库里留下临时分支 ci-shots/*，看完要删）'
+        default: '0'
 
 jobs:
   verify:
@@ -172,3 +175,66 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HUAYE_LIVE_GH_WRITE: ${{ steps.gate.outputs.cases }}
         run: pnpm exec vitest run --config vitest.live.config.ts apps/desktop/src/main/gh.live.test.ts
+
+  # 在三个平台上各截一组亮色和暗色的界面图，推到临时分支 ci-shots/<系统>-<运行号>，供人取回来看。
+  # 自动测试只能确认功能，看不出字体、原生窗口按钮和界面有没有叠在一起这类问题；这三个平台又没有人手动用过。
+  # 会在仓库里留下临时分支，所以平时跳过：只有最新提交的说明里带 [shots]，或者手动触发并把 shots 填成 1 时才跑。看完图要把临时分支删掉。
+  shots:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    # 只为了推临时分支
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+      - id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_SHOTS: ${{ inputs.shots }}
+        run: |
+          run=0
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ "$INPUT_SHOTS" = "1" ]; then run=1; fi
+          elif git log -1 --format=%B | grep -qF '[shots]'; then
+            run=1
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - if: steps.gate.outputs.run == '1'
+        uses: pnpm/action-setup@v4
+      - if: steps.gate.outputs.run == '1'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - if: steps.gate.outputs.run == '1'
+        run: pnpm install --frozen-lockfile
+      - if: steps.gate.outputs.run == '1'
+        run: pnpm -F @huaye/desktop build
+      # 机器上没有中文字体，不装的话中文全是方块，截图没法看（中文的 Linux 桌面自带）。
+      # xvfb 默认的屏幕放不下 1280x800 的窗口，整屏截图会被裁掉
+      - if: steps.gate.outputs.run == '1' && runner.os == 'Linux'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+          xvfb-run --auto-servernum --server-args='-screen 0 1600x1000x24' node scripts/platform-shots.mjs shots-out
+      - if: steps.gate.outputs.run == '1' && runner.os != 'Linux'
+        run: node scripts/platform-shots.mjs shots-out
+      # 脚本中途失败时已经截到的图也要拿回来
+      - name: Push the screenshots to a temporary branch
+        if: always() && steps.gate.outputs.run == '1'
+        run: |
+          branch="ci-shots/${{ matrix.os }}-${{ github.run_id }}"
+          git checkout -q --orphan shots-tmp
+          git rm -rfq --cached .
+          git add -f shots-out
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "screenshots from ${{ matrix.os }}"
+          git push -q origin "HEAD:refs/heads/$branch"
+          echo "pushed $branch"
