@@ -1,5 +1,6 @@
-import { Film, Image as ImageIcon } from 'lucide-react';
+import { Film, Image as ImageIcon, Mic } from 'lucide-react';
 import { useEffect, useState, type ReactElement } from 'react';
+import type { SpeechModelOption } from '@huaye/shared';
 import { Button, Select, Spinner, type SelectOption } from '@huaye/ui';
 import type { MediaModelOption } from '../../../../shared/api';
 import { api } from '../../lib/api';
@@ -22,6 +23,72 @@ function toSelect(list: MediaModelOption[]): SelectOption[] {
       description: o.supportsReference ? translate('media.withReference', { provider: o.providerName }) : o.providerName,
     })),
   ];
+}
+
+/** 单独读取：转写模型读不到时，图片和视频照常能选 */
+function SpeechGroup(): ReactElement {
+  const providerId = useApp((s) => s.settings.speechProviderId);
+  const model = useApp((s) => s.settings.speechModel);
+  const update = useApp((s) => s.updateSettings);
+  const providers = useApp((s) => s.providers);
+  const models = useApp((s) => s.models);
+  const [options, setOptions] = useState<SpeechModelOption[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const t = useT();
+
+  useEffect(() => {
+    let alive = true;
+    api.speech
+      .options()
+      .then((list) => {
+        if (!alive) return;
+        setOptions(list);
+        setError(null);
+      })
+      .catch((e: unknown) => alive && setError(errorMessage(e)));
+    return () => {
+      alive = false;
+    };
+  }, [providers, models]);
+
+  const pick = (v: string) => {
+    const parsed = v === NONE ? null : parseModelKey(v);
+    void update({ speechProviderId: parsed?.providerId, speechModel: parsed?.modelId });
+  };
+
+  const none = options?.length === 0;
+  return (
+    <>
+      {error ? <InlineStatus tone="danger">{t('media.loadFailed', { error })}</InlineStatus> : null}
+      <SettingsGroup title={t('speech.settings.title')} footer={t('speech.settings.privacy')}>
+        <SettingsRow icon={<Mic />} label={t('speech.settings.model')} description={none ? t('speech.settings.none') : undefined}>
+          {none ? (
+            <Button size="sm" onClick={() => useApp.getState().openSettings('models')}>
+              {t('media.goAdd')}
+            </Button>
+          ) : options ? (
+            <Select
+              aria-label={t('speech.settings.model')}
+              size="sm"
+              className="w-60"
+              align="end"
+              contentClassName="w-72"
+              // 选过的服务后来被删掉或停用时，列表里没有对应的一项
+              placeholder={t('speech.settings.missing')}
+              options={[
+                { value: NONE, label: t('speech.settings.auto'), description: t('speech.settings.auto.desc') },
+                ...options.map((o) => ({ value: modelKey(o.providerId, o.id), label: o.displayName || o.id, description: o.providerName })),
+              ]}
+              value={providerId && model ? modelKey(providerId, model) : NONE}
+              onValueChange={pick}
+            />
+          ) : error ? null : (
+            <Spinner size="sm" />
+          )}
+        </SettingsRow>
+      </SettingsGroup>
+    </>
+  );
 }
 
 export function MediaPane(): ReactElement {
@@ -108,6 +175,7 @@ export function MediaPane(): ReactElement {
           </Button>
         </div>
       ) : null}
+      <SpeechGroup />
     </SettingsPage>
   );
 }

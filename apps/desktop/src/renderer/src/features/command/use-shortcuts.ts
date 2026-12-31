@@ -38,6 +38,7 @@ export const SHORTCUTS: ShortcutDef[] = [
   { keys: 'Mod+Enter', label: 'shortcuts.steer', group: 'chat' },
   { keys: 'Esc', label: 'composer.stop', group: 'chat' },
   { keys: 'Up', label: 'shortcuts.editLast', group: 'chat' },
+  { keys: 'Mod+Shift+S', label: 'speech.command', group: 'chat' },
   { keys: 'Mod+Shift+M', label: 'shortcuts.modeMenu', group: 'chat' },
   { keys: 'Mod+Shift+I', label: 'shortcuts.modelMenu', group: 'chat' },
   { keys: 'Mod+Shift+E', label: 'shortcuts.effortMenu', group: 'chat' },
@@ -76,6 +77,9 @@ export const OPEN_COMPOSER_MENU_EVENT = 'huaye:open-composer-menu';
 function openComposerMenu(menu: ComposerMenu): void {
   window.dispatchEvent(new CustomEvent<ComposerMenu>(OPEN_COMPOSER_MENU_EVENT, { detail: menu }));
 }
+
+/** 开始 / 结束语音输入：由看得见的输入框自己处理，正在录的那个优先 */
+export const VOICE_INPUT_EVENT = 'huaye:voice-input';
 
 /** 在侧栏当前显示的顺序里前后切换；到头后绕回另一端 */
 function stepSession(delta: 1 | -1): void {
@@ -137,6 +141,9 @@ export function runCommand(command: string): void {
       return;
     case 'close-split':
       return app.closeSplit();
+    case 'voice-input':
+      window.dispatchEvent(new Event(VOICE_INPUT_EVENT));
+      return;
     case 'mode-menu':
       return openComposerMenu('mode');
     case 'model-menu':
@@ -171,6 +178,7 @@ const SHIFT_KEYMAP: Record<string, string> = {
   o: 'open-folder',
   d: 'changes',
   b: 'browser',
+  s: 'voice-input',
   m: 'mode-menu',
   i: 'model-menu',
   e: 'effort-menu',
@@ -227,6 +235,8 @@ export function useGlobalShortcuts(): void {
       const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
       if (command) {
         e.preventDefault();
+        // 一开一关的录音不能跟着按键连发来回切
+        if (e.repeat && command === 'voice-input') return;
         runCommand(command);
         return;
       }

@@ -67,6 +67,7 @@ mac:
     NSDocumentsFolderUsageDescription: HuaYe Agent 需要访问你打开的项目文件夹
     NSDesktopFolderUsageDescription: HuaYe Agent 需要访问你打开的项目文件夹
     NSDownloadsFolderUsageDescription: HuaYe Agent 需要访问你打开的项目文件夹
+    NSMicrophoneUsageDescription: HuaYe Agent 需要使用麦克风进行语音输入
 dmg:
   artifactName: HuaYe-Agent-${version}-${arch}.${ext}
   title: ${productName} ${version}

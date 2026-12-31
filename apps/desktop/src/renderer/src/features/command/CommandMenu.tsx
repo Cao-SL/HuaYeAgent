@@ -21,6 +21,7 @@ import {
   MessageCircleQuestion,
   MessageSquare,
   MessageSquarePlus,
+  Mic,
   Moon,
   NotebookPen,
   PanelLeft,
@@ -118,6 +119,20 @@ export function CommandMenu(): ReactElement {
               setTimeout(() => window.dispatchEvent(new CustomEvent('huaye:compose', { detail: t('composer.cmd.image.template') })), 50);
             },
           },
+          // 只有对话页有输入框。等命令面板关闭、焦点归还后再开始
+          ...(inChat
+            ? [
+                {
+                  id: 'voice-input',
+                  label: t('speech.command'),
+                  description: t('speech.command.desc'),
+                  icon: <Mic {...ICON} />,
+                  shortcut: 'Mod+Shift+S',
+                  keywords: ['voice', 'speech', 'dictation', 'microphone', 'yuyin', 'luyin', '语音', '录音', '听写', '麦克风'],
+                  onSelect: () => setTimeout(() => runCommand('voice-input'), 50),
+                },
+              ]
+            : []),
         ],
       },
       {
@@ -284,7 +299,7 @@ export function CommandMenu(): ReactElement {
       });
     }
     return result;
-  }, [conv, inSplit, hasChapters, conversations, projects, language, goal, looping, canSteer, sendOnEnter, t]);
+  }, [conv, inSplit, inChat, hasChapters, conversations, projects, language, goal, looping, canSteer, sendOnEnter, t]);
 
   return (
     <CommandPalette

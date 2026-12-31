@@ -14,6 +14,10 @@ import type {
   LoopChange,
   LoopStartInput,
   LoopState,
+  SpeechModelOption,
+  SpeechTarget,
+  TranscribeRequest,
+  TranscribeResult,
   Asset,
   AuditEntry,
   CanonicalMessage,
@@ -586,6 +590,16 @@ export interface HuayeApi {
     /** 已配置服务中可用的图片 / 视频模型 */
     options(kind: 'image' | 'video'): Promise<MediaModelOption[]>;
   };
+  speech: {
+    /** 现在会用哪个服务转写；没有可用的（只有 Anthropic 协议的服务商等）返回 null */
+    target(): Promise<SpeechTarget | null>;
+    /** 已配置服务中可用的转写模型，供设置页选择 */
+    options(): Promise<SpeechModelOption[]>;
+    /** 把一段录音转成文字。被 cancel 时以错误结束 */
+    transcribe(req: TranscribeRequest): Promise<TranscribeResult>;
+    /** 取消还没返回的那一次；已经结束或不存在时什么也不做 */
+    cancel(id: string): Promise<void>;
+  };
   mcp: {
     list(): Promise<McpServerRecord[]>;
     upsert(s: Omit<McpServerRecord, 'id' | 'createdAt'> & { id?: string }): Promise<McpServerRecord>;
@@ -819,6 +833,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   worktrees: ['create', 'status', 'remove'],
   scheduled: ['list', 'upsert', 'delete', 'setEnabled', 'runNow', 'runs'],
   loops: ['list', 'start', 'stop', 'runNow'],
+  speech: ['target', 'options', 'transcribe', 'cancel'],
   tasks: ['list', 'output', 'kill'],
   window: ['openConversation'],
   browser: ['state', 'navigate', 'back', 'forward', 'reload', 'stop', 'setBounds', 'openExternal'],

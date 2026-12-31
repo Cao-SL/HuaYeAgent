@@ -10,5 +10,8 @@
   <!-- 加载 node-pty 等原生模块；它们由 electron-builder 用同一身份重签，但保留此项以兼容 ad-hoc 签名的内测包 -->
   <key>com.apple.security.cs.disable-library-validation</key>
   <true/>
+  <!-- 语音输入：启用 hardened runtime 后，缺这一项会直接拿不到麦克风，系统也不会询问用户 -->
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
 </dict>
 </plist>

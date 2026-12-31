@@ -137,6 +137,7 @@ const COMMAND_OF: Record<string, string | null> = {
   'Mod+Enter shortcuts.steer': null,
   'Esc composer.stop': null,
   'Up shortcuts.editLast': null,
+  'Mod+Shift+S speech.command': 'voice-input',
   'Mod+Shift+M shortcuts.modeMenu': 'mode-menu',
   'Mod+Shift+I shortcuts.modelMenu': 'model-menu',
   'Mod+Shift+E shortcuts.effortMenu': 'effort-menu',

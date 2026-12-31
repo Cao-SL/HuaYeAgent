@@ -146,6 +146,9 @@ export interface AppSettings {
   imageModel?: string;
   videoProviderId?: string;
   videoModel?: string;
+  /** 语音输入用哪个服务商和模型转写；没选时自动用第一个可用的 */
+  speechProviderId?: string;
+  speechModel?: string;
   sendOnEnter: boolean;
   onboarded: boolean;
   thinkingEnabled: boolean;

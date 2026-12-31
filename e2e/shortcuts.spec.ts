@@ -100,7 +100,8 @@ test.beforeAll(async () => {
   mkdirSync(project);
   app = await electron.launch({
     executablePath: electronPath,
-    args: [APP_DIR],
+    // 语音输入要有麦克风：CI 的机器上没有，用 Chromium 自带的假设备。不加「假授权」那个参数，权限仍由应用自己判断
+    args: ['--use-fake-device-for-media-stream', APP_DIR],
     env: { ...process.env, HUAYE_MOCK: '1', HUAYE_DATA_DIR: join(dir, 'data') } as Record<string, string>,
   });
   win = await app.firstWindow();
@@ -580,6 +581,23 @@ test('改动面板：评论当前行，提交全部评论', async () => {
     .toBe(true);
   await expect(changes.getByText('1 条评论')).toHaveCount(0);
   await waitIdle();
+});
+
+test('语音输入：开始录音，再按一次结束并把文字填进输入框', async () => {
+  await openSession('甲会话');
+  await composer().focus();
+  const bar = win.getByRole('group', { name: '语音输入状态' });
+
+  let hit = await press('Mod+Shift+S', 'speech.command');
+  await expect(bar.getByText('正在录音'), `${hit}：应开始录音`).toBeVisible();
+  // 太短的录音会被当成误触丢掉，等时长走起来再结束
+  await expect(bar.getByRole('timer')).toHaveText(/0:0[1-9]/);
+
+  hit = await press('Mod+Shift+S', 'speech.command');
+  await expect(composer(), `${hit}：应结束录音，把转写的文字填进输入框`).toHaveValue(/这是一段语音转写的演示文字/);
+  await expect(bar, '填入后录音条应收起').toHaveCount(0);
+  expect((await userTexts('甲会话')).some((t) => t.includes('语音转写')), '转写的文字不应自动发送').toBe(false);
+  await composer().fill('');
 });
 
 test('快捷键表里的每一项都测到了', () => {

@@ -1,6 +1,6 @@
 import type { BrowserWindow, WebContents } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MEMORY_MAX_PER_SCOPE, type MemoryRecord } from '@huaye/shared';
+import { MEMORY_MAX_PER_SCOPE, SPEECH_MAX_BYTES, type MemoryRecord } from '@huaye/shared';
 import { Store } from '@huaye/storage';
 import type { EventName } from '../shared/api';
 
@@ -35,6 +35,7 @@ let sent: Array<{ event: EventName; payload: unknown; from: unknown }>;
 let agent: { stop(): void; activeRuns(): never[]; setGoal: ReturnType<typeof vi.fn>; setContextStart: ReturnType<typeof vi.fn>; switchBranch: ReturnType<typeof vi.fn> };
 let answerQuestion: ReturnType<typeof vi.fn>;
 let loops: Record<'list' | 'start' | 'stop' | 'runNow' | 'remove', ReturnType<typeof vi.fn>>;
+let speech: Record<'target' | 'options' | 'transcribe' | 'cancel', ReturnType<typeof vi.fn>>;
 let cli: { info: ReturnType<typeof vi.fn>; checkLatest: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
 let providers: { invalidate(): void; test: ReturnType<typeof vi.fn>; addModels(): string[] };
 const call = (channel: string, ...args: unknown[]): Promise<unknown> => (electron.invoke as Invoke)({ sender }, channel, ...args);
@@ -46,6 +47,7 @@ beforeEach(() => {
   agent = { stop: () => undefined, activeRuns: () => [], setGoal: vi.fn(() => '目标'), setContextStart: vi.fn(() => true), switchBranch: vi.fn(() => []) };
   answerQuestion = vi.fn(() => true);
   loops = { list: vi.fn(() => ['l']), start: vi.fn(() => 'started'), stop: vi.fn(), runNow: vi.fn(() => null), remove: vi.fn() };
+  speech = { target: vi.fn(() => null), options: vi.fn(() => []), transcribe: vi.fn(async () => ({ text: '你好' })), cancel: vi.fn() };
   providers = { invalidate: () => undefined, test: vi.fn(async () => ({ ok: true, models: 1 })), addModels: () => ['m'] };
   cli = { info: vi.fn(async () => 'info'), checkLatest: vi.fn(async () => 'latest'), update: vi.fn(async () => 'updated') };
   // 只给这些处理函数用得到的依赖；别的处理函数在这里不会被调用
@@ -55,8 +57,10 @@ beforeEach(() => {
     providers,
     cli,
     loops,
+    speech,
     backgroundTasks: { forget: async () => undefined },
     conversationDeleted: () => undefined,
+    settingsChanged: () => undefined,
     conversationUpdated: () => undefined,
     prWatch: { setEnabled: (_id: string, on: boolean) => on },
     getWindow: () => null,
@@ -203,6 +207,45 @@ describe('会话内循环', () => {
     agent.stop = () => order.push('run');
     await call('conversations.delete', c.id);
     expect(order).toEqual(['loop', 'run']);
+  });
+});
+
+describe('语音转写', () => {
+  const wav = (size: number, riff = 'RIFF', wave = 'WAVE'): Uint8Array => {
+    const b = new Uint8Array(size);
+    b.set(new TextEncoder().encode(riff), 0);
+    b.set(new TextEncoder().encode(wave), 8);
+    return b;
+  };
+
+  it('四个调用都转给转写服务', async () => {
+    expect(await call('speech.target')).toBeNull();
+    expect(await call('speech.options')).toEqual([]);
+    const audio = wav(45);
+    expect(await call('speech.transcribe', { id: 'r1', audio })).toEqual({ text: '你好' });
+    expect(speech.transcribe).toHaveBeenCalledWith('r1', audio);
+    await call('speech.transcribe', { id: 'r2', audio: wav(SPEECH_MAX_BYTES) });
+    await call('speech.cancel', 'r1');
+    expect(speech.cancel).toHaveBeenCalledWith('r1');
+  });
+
+  it.each([
+    ['只有文件头', { id: 'r', audio: wav(44) }],
+    ['太长', { id: 'r', audio: wav(SPEECH_MAX_BYTES + 1) }],
+    ['不是 RIFF', { id: 'r', audio: wav(100, 'OggS') }],
+    ['RIFF 但不是 WAVE', { id: 'r', audio: wav(100, 'RIFF', 'WEBP') }],
+    ['不是字节', { id: 'r', audio: 'RIFF' }],
+    ['没有 id', { audio: wav(100) }],
+    ['id 为空', { id: '', audio: wav(100) }],
+    ['id 太长', { id: 'x'.repeat(201), audio: wav(100) }],
+  ])('拒绝不合规的录音：%s', async (_name, req) => {
+    await expect(call('speech.transcribe', req)).rejects.toThrow('参数无效');
+    expect(speech.transcribe).not.toHaveBeenCalled();
+  });
+
+  it('可以保存和清除选定的转写模型', async () => {
+    expect(await call('settings.update', { speechProviderId: 'p', speechModel: 'whisper-1' })).toMatchObject({ speechProviderId: 'p', speechModel: 'whisper-1' });
+    expect(await call('settings.update', { speechProviderId: undefined, speechModel: undefined })).not.toHaveProperty('speechModel');
   });
 });
 

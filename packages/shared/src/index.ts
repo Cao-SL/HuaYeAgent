@@ -16,3 +16,4 @@ export * from './memory';
 export * from './visuals';
 export * from './chapters';
 export * from './loops';
+export * from './speech';
