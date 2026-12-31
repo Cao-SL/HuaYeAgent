@@ -90,6 +90,7 @@ export function placeholderText(block: DisplayBlock): string {
   if (block.type === 'question_result') return '[用户已回答提问]';
   if (block.type === 'memory_note') return `[记忆：${block.title}]`;
   if (block.type === 'chart') return `[已显示图表${block.spec.title ? `：${block.spec.title}` : ''}]`;
+  if (block.type === 'chapter') return `[章节：${block.title}]`;
   if (block.type === 'widget') return `[已显示可视化内容：${block.title}]`;
   const what = block.kind === 'image' ? '图片' : '视频';
   return block.prompt ? `[已生成${what}：${block.prompt}]` : `[已生成${what}]`;

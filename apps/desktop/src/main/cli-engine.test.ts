@@ -17,6 +17,7 @@ import { hostTools, startHostTools } from './cli-host-tools';
 import { PendingQuestions } from './pending-questions';
 import { askTools } from './tools/ask-tools';
 import { memoryTools } from './tools/memory-tools';
+import { chapterTools } from './tools/chapter-tools';
 import { visualTools } from './tools/visual-tools';
 
 const FAKE = fileURLToPath(new URL('../../../../packages/claude-cli/src/testing/fake-cli.mjs', import.meta.url));
@@ -102,6 +103,7 @@ async function turn(steps: object[], o: { mode?: PermissionMode; answer?: Approv
   tools.register(report);
   if (o.questions) for (const t of askTools(o.questions)({ conversationId: 'c1', projectRoot: project })) tools.register(t);
   for (const t of visualTools()({ conversationId: 'c1', projectRoot: project })) tools.register(t);
+  for (const t of chapterTools()({ conversationId: 'c1', projectRoot: project })) tools.register(t);
   if (o.memory) for (const t of memoryTools({ store: o.memory, enabled: () => true, changed: () => undefined })({ conversationId: 'c1', projectRoot: project })) tools.register(t);
   const interrupter = o.interrupter ?? new StepInterrupter();
   const events: AgentEvent[] = [];
@@ -321,6 +323,26 @@ describe('回复内可视化', () => {
     expect(r.toolResults[0]).toMatchObject({ name: 'show_chart', isError: true });
     expect(r.toolResults[0]?.display).toBeUndefined();
     expect(JSON.stringify(r.toolResults[0]?.content)).toContain('values 个数必须与 labels 相同');
+  });
+});
+
+describe('章节', () => {
+  it.each<PermissionMode>(['ask', 'plan'])('%s 模式：标记章节不出审批，展示块交给界面', async (mode) => {
+    const r = await turn([...call('t1', 'mcp__huaye__mark_chapter', { title: '排查登录失败', summary: '先复现' }), ...done], { mode });
+    expect(r.events.some((e) => e.type === 'approval_request')).toBe(false);
+    expect(r.verdicts).toEqual(['allow']);
+    expect(r.toolResults).toMatchObject([{ name: 'mark_chapter', display: [{ type: 'chapter', title: '排查登录失败', summary: '先复现' }] }]);
+  });
+
+  it('标题不合法时模型收到报错，不出分隔线；子代理标不了', async () => {
+    const bad = await turn([...call('t1', 'mcp__huaye__mark_chapter', { title: '' }), ...done]);
+    expect(bad.toolResults[0]).toMatchObject({ name: 'mark_chapter', isError: true });
+    expect(bad.toolResults[0]?.display).toBeUndefined();
+    expect(JSON.stringify(bad.toolResults[0]?.content)).toContain('章节标题不能为空');
+    const steps = call('t1', 'mcp__huaye__mark_chapter', { title: '子代理的章节' });
+    const sub = await turn([...steps.map((s) => ('gate' in s ? { gate: { ...s.gate, agent_id: 'a1' } } : s)), ...done]);
+    expect(sub.toolResults[0]).toMatchObject({ isError: true });
+    expect(sub.toolResults[0]?.display).toBeUndefined();
   });
 });
 

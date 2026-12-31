@@ -1,4 +1,4 @@
-import { useState, type ReactElement, type ReactNode } from 'react';
+import { useMemo, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { Archive, ArchiveRestore, ArrowLeftRight, ChevronDown, Rows3, Download, PanelLeft, PanelRight, Pencil, Pin, PinOff, SquarePen, Trash2, X } from 'lucide-react';
 import {
   DropdownMenu,
@@ -22,10 +22,13 @@ import { displayTitle } from '../../lib/format';
 import { TRANSCRIPT_MODES, useApp, useIsFocusedSide, useScopedConversationId, type PaneId, type TranscriptMode } from '../../stores/app';
 import { TRANSCRIPT_LABELS } from '../command/use-shortcuts';
 import { useChanges } from '../../stores/changes';
+import { useChat } from '../../stores/chat';
 import { exportToFile, useExporting } from '../../stores/exports';
 import { useRunningTaskCount } from '../../stores/tasks';
 import { PANES, PANE_TOGGLES } from '../panel/registry';
 import { archiveConversation, deleteConversation, unarchiveConversation } from '../sidebar/actions';
+import { ChapterMenu } from './ChapterMenu';
+import { chaptersOf } from './chapters';
 import { SPLIT_CLOSE_ATTR } from './split-close';
 import { useT } from '../../i18n';
 
@@ -186,12 +189,19 @@ function TitleMenu({ conv, onRename }: { conv: ConversationRecord; onRename(): v
   );
 }
 
+/** 这一侧的消息列表，目录用它找到分隔线并滚动过去 */
+export interface TranscriptHandle {
+  list: RefObject<HTMLElement | null>;
+  jumpTo(target: HTMLElement): void;
+}
+
 /**
  * 对话区顶栏：左边是会话标题（点开是会话菜单），右边是各面板的开关。
  * 整条是窗口拖拽区，里面的控件单独标 no-drag。
  * 分屏时面板开关只出现在有焦点的一侧：面板显示的就是这一侧的会话，点开关不会把焦点切走。
+ * 目录是这一侧会话自己的导航，两侧都显示。它排在面板开关右边：点没有焦点的一侧时开关会冒出来，排在左边的话按钮会从鼠标下面移走。
  */
-export function Header({ conv, title }: { conv?: ConversationRecord; title?: string }): ReactElement {
+export function Header({ conv, title, transcript }: { conv?: ConversationRecord; title?: string; transcript?: TranscriptHandle }): ReactElement {
   const collapsed = useApp((s) => s.sidebarCollapsed);
   const panelOpen = useApp((s) => s.panel.open);
   const id = useScopedConversationId();
@@ -204,6 +214,9 @@ export function Header({ conv, title }: { conv?: ConversationRecord; title?: str
   const leftmost = alone || !isRight;
   const rightmost = alone || isRight;
   const toggles = PANE_TOGGLES.filter((p) => PANES[p].ready && !PANES[p].noToggle);
+  const messages = useChat((s) => (conv ? s.messages[conv.id] : undefined));
+  const chapters = useMemo(() => (messages ? chaptersOf(messages) : []), [messages]);
+  const hasChapters = chapters.length > 0;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const t = useT();
@@ -259,7 +272,8 @@ export function Header({ conv, title }: { conv?: ConversationRecord; title?: str
       <div className="no-drag flex shrink-0 items-center gap-0.5">
         {focused && (
           <>
-            <div className="flex items-center gap-0.5 @max-[22rem]/header:hidden">
+            {/* 多了目录按钮，要早一点收成菜单，否则标题被挤没 */}
+            <div className={cn('flex items-center gap-0.5', hasChapters ? '@max-[24rem]/header:hidden' : '@max-[22rem]/header:hidden')}>
               {toggles.map((p) => (
                 <PaneToggle key={p} id={p} label={t(PANES[p].label)} shortcut={PANES[p].shortcut} icon={PANES[p].icon}>
                   {p === 'changes' && conv && <ChangeCount conversationId={conv.id} />}
@@ -267,11 +281,13 @@ export function Header({ conv, title }: { conv?: ConversationRecord; title?: str
                 </PaneToggle>
               ))}
             </div>
-            <div className="hidden @max-[22rem]/header:block">
+            <div className={cn('hidden', hasChapters ? '@max-[24rem]/header:block' : '@max-[22rem]/header:block')}>
               <PaneMenu ids={toggles} />
             </div>
           </>
         )}
+        {/* key：用快捷键切换会话时，上一个会话打开着的目录要关掉 */}
+        {conv && transcript && hasChapters && <ChapterMenu key={conv.id} chapters={chapters} list={transcript.list} onJump={transcript.jumpTo} />}
         {inSplit && <SplitControls isRight={isRight} single={single} focused={focused} />}
       </div>
     </header>

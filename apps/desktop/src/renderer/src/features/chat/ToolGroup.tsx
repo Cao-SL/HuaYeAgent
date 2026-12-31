@@ -5,6 +5,8 @@ import type { ToolCallBlock } from '@huaye/shared';
 import { asInput, type ToolCategory } from '../../lib/tool-call';
 import { displayBlocks, splitSteps, summarizeSteps, type ToolStep } from '../../lib/tool-summary';
 import { useT, type MessageKey } from '../../i18n';
+import { ChapterDivider } from './ChapterDivider';
+import { chapterPhase, splitChapters, type ChapterSegment } from './chapters';
 import { DisplayBlocks } from './DisplayBlocks';
 import { useExpanded } from './expanded';
 import { LineCount } from './LineCount';
@@ -146,13 +148,25 @@ function VisualStep({ call, tools }: { call: ToolCallBlock; tools: ToolContextIn
   }
 }
 
-/** 相邻的工具调用。提问、存删记忆和画图始终单独显示，它们前后的调用各自成组 */
+function ChapterStep({ call, tools }: { call: ToolCallBlock; tools: ToolContextInfo }): ReactElement {
+  const step = toStep(call, tools);
+  const phase = chapterPhase(step.status, call, step.result);
+  switch (phase.kind) {
+    case 'chapter':
+      return <ChapterDivider callId={call.id} title={phase.title} summary={phase.summary} />;
+    case 'plain':
+      return <Step step={step} tools={tools} />;
+  }
+}
+
+/** 相邻的工具调用。提问、存删记忆、画图和章节标记始终单独显示，它们前后的调用各自成组 */
 export function ToolGroup({ calls, tools }: { calls: ToolCallBlock[]; tools: ToolContextInfo }): ReactElement {
   return (
     <>
       {splitQuestions(calls)
         .flatMap<CallSegment | MemorySegment>((s) => (s.kind === 'calls' ? splitMemoryNotes(s.calls) : [s]))
         .flatMap<CallSegment | MemorySegment | VisualSegment>((s) => (s.kind === 'calls' ? splitVisuals(s.calls) : [s]))
+        .flatMap<CallSegment | MemorySegment | VisualSegment | ChapterSegment>((s) => (s.kind === 'calls' ? splitChapters(s.calls) : [s]))
         .map((s) => {
           switch (s.kind) {
             case 'question':
@@ -161,6 +175,8 @@ export function ToolGroup({ calls, tools }: { calls: ToolCallBlock[]; tools: Too
               return <MemoryStep key={s.call.id} call={s.call} tools={tools} />;
             case 'visual':
               return <VisualStep key={s.call.id} call={s.call} tools={tools} />;
+            case 'chapter':
+              return <ChapterStep key={s.call.id} call={s.call} tools={tools} />;
             case 'calls':
               return <CallGroup key={s.calls[0]!.id} calls={s.calls} tools={tools} />;
           }

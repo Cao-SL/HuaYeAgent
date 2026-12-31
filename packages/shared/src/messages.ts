@@ -6,6 +6,7 @@ import type { EngineFallback, EngineKind } from './engine';
 import type { PermissionMode } from './permissions';
 import type { MemoryNoteBlock } from './memory';
 import type { QuestionResultBlock } from './questions';
+import type { ChapterBlock } from './chapters';
 import type { ChartBlock, WidgetBlock } from './visuals';
 
 /** 媒体来源。发给 provider 前，agent-core 会把 asset 解析成 base64。 */
@@ -94,7 +95,7 @@ export interface TaskSuggestionBlock {
   reason?: string;
 }
 /** 只给界面展示的工具产物 */
-export type DisplayBlock = MediaOutputBlock | DeckBlock | ReviewBlock | TaskSuggestionBlock | QuestionResultBlock | MemoryNoteBlock | ChartBlock | WidgetBlock;
+export type DisplayBlock = MediaOutputBlock | DeckBlock | ReviewBlock | TaskSuggestionBlock | QuestionResultBlock | MemoryNoteBlock | ChartBlock | WidgetBlock | ChapterBlock;
 
 export type ContentBlock =
   | TextBlock

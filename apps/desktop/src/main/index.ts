@@ -15,6 +15,7 @@ import { reviewTools } from './tools/review-tools';
 import { taskTools } from './tools/task-tools';
 import { askTools } from './tools/ask-tools';
 import { memoryTools } from './tools/memory-tools';
+import { chapterTools } from './tools/chapter-tools';
 import { visualTools } from './tools/visual-tools';
 import { browserTools } from './tools/browser-tools';
 import { BrowserService } from './browser-service';
@@ -230,6 +231,7 @@ async function bootstrap(): Promise<void> {
   registerHostTools(askTools(questions));
   registerHostTools(memoryTools({ store, enabled: () => store.getSettings().memoryEnabled, changed: () => send('memory:changed', null) }));
   registerHostTools(visualTools());
+  registerHostTools(chapterTools());
   registerHostTools(reviewTools);
 
   const language = () => {
