@@ -20,6 +20,7 @@ import {
   MEMORY_TITLE_MAX,
   MEMORY_TYPES,
   MemoryInputSchema,
+  LoopStartSchema,
   type AppSettings,
   type ApprovalRequest,
   type CanonicalMessage,
@@ -46,6 +47,7 @@ import type { ProviderService } from './provider-service';
 import type { TerminalService } from './terminal-service';
 import type { UpdateService } from './updater';
 import type { SchedulerService } from './scheduler';
+import type { LoopService } from './loops';
 import type { BackgroundTasks } from './background-tasks';
 import { applyThemeSource, setTitleBarTheme } from './window';
 import { mt } from './i18n';
@@ -71,6 +73,7 @@ export interface IpcDeps {
   skills: SkillsService;
   updates: UpdateService;
   scheduler: SchedulerService;
+  loops: LoopService;
   backgroundTasks: BackgroundTasks;
   prWatch: PrWatcher;
   quickAsk: QuickAskService;
@@ -464,6 +467,12 @@ const SCHEMAS: Schemas = {
     runNow: t(id),
     runs: t(id),
   },
+  loops: {
+    list: none,
+    start: t(LoopStartSchema),
+    stop: t(id),
+    runNow: t(id),
+  },
   tasks: {
     list: t(id),
     output: t(id, id),
@@ -726,6 +735,7 @@ export function registerIpc(d: IpcDeps): void {
       },
       setArchived: async (cid, archived) => {
         const conv = store.setConversationArchived(cid, archived);
+        if (archived) d.loops.remove(cid);
         d.conversationUpdated(conv);
         return conv;
       },
@@ -766,6 +776,8 @@ export function registerIpc(d: IpcDeps): void {
       delete: async (cid) => {
         const conv = store.getConversation(cid);
         if (!conv) return '';
+        // 要在停止运行之前：否则循环会先因为「停止生成」结束，提示的原因就不对了
+        d.loops.remove(cid);
         d.agent.stop(cid);
         void d.backgroundTasks.forget(cid);
         const w = callerWindow();
@@ -1114,6 +1126,15 @@ export function registerIpc(d: IpcDeps): void {
       setEnabled: async (sid, enabled) => d.scheduler.setEnabled(sid, enabled),
       runNow: (sid) => d.scheduler.runNow(sid),
       runs: async (sid) => d.scheduler.runs(sid),
+    },
+    loops: {
+      list: async () => d.loops.list(),
+      start: async (input) => {
+        if (!store.getConversation(input.conversationId)) throw new Error(mt('error.conversationMissing'));
+        return d.loops.start(input);
+      },
+      stop: async (cid) => d.loops.stop(cid),
+      runNow: async (cid) => d.loops.runNow(cid),
     },
     tasks: {
       list: async (cid) => d.backgroundTasks.list(cid),

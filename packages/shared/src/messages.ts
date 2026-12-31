@@ -151,6 +151,8 @@ export interface CanonicalMessage {
     interrupted?: boolean;
     /** 编辑重发产生的分支：同一 parent 下的兄弟版本 */
     parentId?: string | null;
+    /** 这条用户消息是会话内循环替用户发的，round 是第几轮 */
+    loop?: { round: number };
     /** 用户消息发出时的环境快照；请求时与上一条用户消息对比，变化部分渲染为 system-reminder（ADR 0002 §4） */
     context?: TurnContext;
   };
@@ -179,6 +181,8 @@ export interface TurnContext {
    * 提醒要能从历史逐字节重现，记忆后来改了也不能影响已经发出去的前缀
    */
   memory?: string;
+  /** 本会话有循环在运行时给模型的说明（成文的一段，循环不变时文本不变） */
+  loop?: string;
 }
 
 /** 取出消息中的纯文本（用于标题、搜索、导出）。 */

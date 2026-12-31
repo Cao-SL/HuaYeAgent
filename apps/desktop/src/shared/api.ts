@@ -11,6 +11,9 @@ import type {
   QuestionResponse,
   MemoryInput,
   MemoryRecord,
+  LoopChange,
+  LoopStartInput,
+  LoopState,
   Asset,
   AuditEntry,
   CanonicalMessage,
@@ -605,6 +608,16 @@ export interface HuayeApi {
     /** 撤销删除：把刚删掉的那条原样放回去 */
     restore(record: MemoryRecord): Promise<void>;
   };
+  loops: {
+    /** 所有会话里正在进行的循环 */
+    list(): Promise<LoopState[]>;
+    /** 开启循环并立刻发起第一轮（会话正忙时等它空闲）。这个会话已有循环时替换它 */
+    start(input: LoopStartInput): Promise<LoopState>;
+    /** 用户停止；没有循环时什么也不做 */
+    stop(conversationId: string): Promise<void>;
+    /** 不等到点，现在就发起下一轮；会话正忙或没有循环时返回 null */
+    runNow(conversationId: string): Promise<LoopState | null>;
+  };
   cli: {
     /** refresh 为 true 时重新检测本机的 CLI（不联网） */
     info(refresh?: boolean): Promise<CliInfo>;
@@ -744,6 +757,8 @@ export interface HuayeEvents {
   'app:command': { command: string };
   'updates:status': UpdateStatus;
   'scheduled:changed': null;
+  /** 某个会话的循环开始、进入下一轮、改了下次时间或结束 */
+  'loops:changed': LoopChange;
   /** 记忆增删改了（AI 存的，或任何窗口里改的）；列表要重新拉取 */
   'memory:changed': null;
   'browser:state': BrowserState;
@@ -803,6 +818,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   pr: ['status', 'create', 'merge', 'failedLogs', 'autoFix', 'setAutoFix'],
   worktrees: ['create', 'status', 'remove'],
   scheduled: ['list', 'upsert', 'delete', 'setEnabled', 'runNow', 'runs'],
+  loops: ['list', 'start', 'stop', 'runNow'],
   tasks: ['list', 'output', 'kill'],
   window: ['openConversation'],
   browser: ['state', 'navigate', 'back', 'forward', 'reload', 'stop', 'setBounds', 'openExternal'],

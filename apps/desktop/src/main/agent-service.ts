@@ -39,6 +39,7 @@ import {
   newId,
   resolveCompactionTrigger,
   routeEngine,
+  SCHEDULE_WAKEUP_TOOL,
   type AgentEvent,
   type ApprovalRequest,
   type ApprovalResponse,
@@ -136,6 +137,8 @@ export interface AgentServiceDeps {
   hostTools?(scope: { conversationId: string; projectId?: string; projectRoot: string | null }): import('@huaye/agent-core').Tool<unknown, ToolServices>[];
   /** 这个会话的后台命令有需要让模型知道的情况时，返回一段提醒 */
   backgroundReminder?(conversationId: string): string | null;
+  /** 这个会话有循环在进行时，返回给模型的说明；toolName 是模型看到的 schedule_wakeup 的名字 */
+  loopReminder?(conversationId: string, toolName: string): string | null;
   /** 项目的开发服务器状态与自动验证开关 */
   autoVerify?(projectId: string): VerifyState;
 }
@@ -199,8 +202,8 @@ export class AgentService {
 
   // ───────────────────────── 入口 ─────────────────────────
 
-  /** from：由另一个会话送来时给出，排队期间界面据此显示来源 */
-  async send(input: SendInput, from?: MessageSource): Promise<SendResult> {
+  /** from：由另一个会话送来时给出，排队期间界面据此显示来源。loopRound：由会话内循环发起时给出，是第几轮 */
+  async send(input: SendInput, from?: MessageSource, opts?: { loopRound?: number }): Promise<SendResult> {
     const { store } = this.d;
     let conv = store.getConversation(input.conversationId);
     if (!conv) throw new Error(mt('error.conversationMissing'));
@@ -219,7 +222,16 @@ export class AgentService {
     }
 
     const content = await this.buildUserContent(input.text, input.attachments ?? [], conv.id);
-    const userMsg: CanonicalMessage = { id: newId('msg'), role: 'user', content, createdAt: Date.now() };
+    // 处理附件期间别处可能已经开了一轮（循环到点、另一个会话送来消息）：再看一次，否则同一个会话会同时跑两轮
+    const started = this.runs.get(conv.id);
+    if (started) return this.enqueue(conv.id, started.runId, input, from);
+    const userMsg: CanonicalMessage = {
+      id: newId('msg'),
+      role: 'user',
+      content,
+      createdAt: Date.now(),
+      ...(opts?.loopRound === undefined ? {} : { meta: { loop: { round: opts.loopRound } } }),
+    };
     store.appendMessage(conv.id, userMsg);
     this.d.conversationUpdated(store.getConversation(conv.id)!);
     return this.start(conv, { thinking: input.thinking, thinkingEffort: input.thinkingEffort });
@@ -717,7 +729,10 @@ export class AgentService {
       const goal = this.goal(conv.id);
       const git = isFirst && projectRoot ? (turnUser.meta?.context?.git ?? (await gitSnapshot(projectRoot))) : undefined;
       const background = this.d.backgroundReminder?.(conv.id);
-      const readTool = info.capabilities.tools ? (route.engine === 'cli' ? hostToolName(MEMORY_READ_TOOL) : externalName(profile, MEMORY_READ_TOOL)) : undefined;
+      const shownName = (name: string): string => (route.engine === 'cli' ? hostToolName(name) : externalName(profile, name));
+      const readTool = info.capabilities.tools ? shownName(MEMORY_READ_TOOL) : undefined;
+      // 模型不能调用工具时不给：说明里教的做法它都做不到
+      const loop = info.capabilities.tools ? this.d.loopReminder?.(conv.id, shownName(SCHEDULE_WAKEUP_TOOL)) : undefined;
       const memories = settings.memoryEnabled ? renderMemories(store.listMemoriesFor(memoryOwnerId(store, project?.id)), readTool) : undefined;
       const context: TurnContext = {
         date: localDate(),
@@ -728,6 +743,7 @@ export class AgentService {
         ...(goal ? { goal } : {}),
         ...(background ? { background } : {}),
         ...(memories ? { memory: memories } : {}),
+        ...(loop ? { loop } : {}),
       };
       if (JSON.stringify(turnUser.meta?.context) !== JSON.stringify(context)) {
         turnUser.meta = { ...turnUser.meta, context };

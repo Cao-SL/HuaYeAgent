@@ -11,7 +11,7 @@ import { indexToolResults, isToolResultMessage, useChat } from '../../stores/cha
 import { Header } from './Header';
 import { useChanges } from '../../stores/changes';
 import { ApprovalCard } from './ApprovalCard';
-import { Composer, type ComposerHandle, type ComposerValue } from './Composer';
+import { Composer, type ComposerHandle, type ComposerValue, type LoopRequest } from './Composer';
 import { APPEND_TO_COMPOSER_EVENT, type ComposerAppend } from './composer/append-text';
 import { ContextMeter } from './ContextMeter';
 import { AssistantMessage, LiveAssistant, UserMessage, WorkingIndicator, type BranchControl } from './Messages';
@@ -25,6 +25,7 @@ import { useModelOptions, type ModelChoice } from './pickers';
 import { thinkingLevelOf, thinkingLevelPatch } from '../../lib/thinking';
 import { Welcome } from './Welcome';
 import { ContextDivider, GoalBar } from './SessionBars';
+import { LoopBar } from './LoopBar';
 import { useSession } from '../../stores/session';
 import { resolveDraftProject, useWorktreeDraft } from '../../stores/worktree-draft';
 import { clearDraftExtraDirs, draftExtraDirs } from '../../stores/extra-dirs';
@@ -240,7 +241,8 @@ function MessageList({
               key={m.id}
               message={m}
               conversationId={conversationId}
-              editable={!busy}
+              // 循环发的消息不是用户写的；要改那句话就重新开一个循环
+              editable={!busy && !m.meta?.loop}
               editing={editingId === m.id}
               onEdit={setEditingId}
               branch={branchControls.get(m.id)}
@@ -349,32 +351,38 @@ export function ChatView(): ReactElement {
     else setDraftMode(m);
   };
 
+  const hasModel = (): boolean => {
+    if (model.providerId && model.model) return true;
+    toast.error(t('chat.noModel'));
+    useApp.getState().openSettings('models');
+    return false;
+  };
+
+  /** 草稿到发出第一句话时才创建会话 */
+  const ensureConversation = async (text: string): Promise<string> => {
+    if (conv) return conv.id;
+    const app = useApp.getState();
+    const draftProject = app.draftProjectId;
+    const created = await api.conversations.create({
+      projectId: await resolveDraftProject(draftProject, text),
+      providerId: model.providerId,
+      model: model.model,
+      mode,
+      extraDirs: draftExtraDirs(draftProject),
+    });
+    clearDraftExtraDirs(draftProject);
+    if (draftProject) useWorktreeDraft.getState().setEnabled(draftProject, false);
+    app.upsertConversation(created);
+    useChat.getState().setMessages(created.id, []);
+    app.selectConversation(created.id);
+    await useSession.getState().adoptDraftGoal(created.id);
+    return created.id;
+  };
+
   const send = async ({ text, attachments, steer }: ComposerValue): Promise<boolean> => {
-    if (!model.providerId || !model.model) {
-      toast.error(t('chat.noModel'));
-      useApp.getState().openSettings('models');
-      return false;
-    }
+    if (!hasModel()) return false;
     try {
-      let cid = conv?.id;
-      if (!cid) {
-        const app = useApp.getState();
-        const draftProject = app.draftProjectId;
-        const created = await api.conversations.create({
-          projectId: await resolveDraftProject(draftProject, text),
-          providerId: model.providerId,
-          model: model.model,
-          mode,
-          extraDirs: draftExtraDirs(draftProject),
-        });
-        clearDraftExtraDirs(draftProject);
-        if (draftProject) useWorktreeDraft.getState().setEnabled(draftProject, false);
-        app.upsertConversation(created);
-        useChat.getState().setMessages(created.id, []);
-        app.selectConversation(created.id);
-        cid = created.id;
-        await useSession.getState().adoptDraftGoal(cid);
-      }
+      const cid = await ensureConversation(text);
       scroll.pin();
       const r = await api.chat.send({ conversationId: cid, text, attachments, providerId: model.providerId, model: model.model, mode, thinking: settings.thinkingEnabled, thinkingEffort: settings.thinkingEffort, ...(steer ? { steer } : {}) });
       if (r.steerDeferred) noticeSteerDeferred();
@@ -386,9 +394,23 @@ export function ChatView(): ReactElement {
     }
   };
 
+  /** 第一轮由主进程发起，那条消息经事件到达，这里不发送 */
+  const startLoop = async ({ intervalMs, prompt }: LoopRequest): Promise<boolean> => {
+    if (!hasModel()) return false;
+    try {
+      const conversationId = await ensureConversation(prompt);
+      scroll.pin();
+      await api.loops.start({ conversationId, prompt, intervalMs, thinking: settings.thinkingEnabled, thinkingEffort: settings.thinkingEffort });
+      return true;
+    } catch (e) {
+      toast.error((e as Error).message);
+      return false;
+    }
+  };
+
   const editLast = () => {
     const last = [...messages].reverse().find((m) => m.role === 'user' && !isToolResultMessage(m));
-    if (last && !run) setEditingId(last.id);
+    if (last && !last.meta?.loop && !run) setEditingId(last.id);
   };
 
   const composerEl = (
@@ -404,6 +426,7 @@ export function ChatView(): ReactElement {
       thinking={thinkingLevelOf(settings)}
       onThinkingChange={(level) => void useApp.getState().updateSettings(thinkingLevelPatch(level))}
       onSend={send}
+      onStartLoop={startLoop}
       onStop={() => activeId && void api.chat.stop(activeId)}
       onEditLast={editLast}
       queued={queued}
@@ -461,6 +484,7 @@ export function ChatView(): ReactElement {
     <>
       <Header conv={conv} transcript={{ list: scroll.ref, jumpTo: scroll.jumpTo }} />
       <GoalBar conversationId={conv.id} />
+      <LoopBar conversationId={conv.id} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <MessageList conversationId={conv.id} messages={messages} editingId={editingId} setEditingId={setEditingId} scroll={scroll}
           onContinue={() => void send({ text: t('runEnd.continueText'), attachments: [] })}

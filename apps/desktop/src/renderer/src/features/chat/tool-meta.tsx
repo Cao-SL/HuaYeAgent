@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import {
+  AlarmClock,
   AppWindow,
   BookOpen,
   Bot,
@@ -129,6 +130,11 @@ const META: Record<string, ToolDef> = {
   },
   show_widget: { icon: <AppWindow {...I} />, verb: ['tool.show_widget.active', 'tool.show_widget'], target: (i) => str(i.title) },
   mark_chapter: { icon: <TableOfContents {...I} />, verb: ['tool.mark_chapter.active', 'tool.mark_chapter'], target: (i) => str(i.title) },
+  schedule_wakeup: {
+    icon: <AlarmClock {...I} />,
+    verb: ['tool.schedule_wakeup.active', 'tool.schedule_wakeup'],
+    target: (i) => (i.stop === true ? t('tool.schedule_wakeup.stop', { reason: str(i.reason) }) : str(i.reason)),
+  },
   tool_search: { icon: <PackagePlus {...I} />, verb: ['tool.tool_search.active', 'tool.tool_search'], target: (i) => str(i.query).replace(/^select:/, '') },
   skill: { icon: <BookOpen {...I} />, verb: ['tool.skill.active', 'tool.skill'], target: (i) => str(i.skill) },
   update_slide: {

@@ -14,10 +14,12 @@ import { createBuiltinTools, type ToolServices } from '@huaye/tools';
 import { buildCliSystemPrompt, hasUnsupportedAttachments, runCliTurn, withTurnContext } from './cli-engine';
 import { wire } from '../../../../packages/claude-cli/src/testing/wire';
 import { hostTools, startHostTools } from './cli-host-tools';
+import { LoopService } from './loops';
 import { PendingQuestions } from './pending-questions';
 import { askTools } from './tools/ask-tools';
 import { memoryTools } from './tools/memory-tools';
 import { chapterTools } from './tools/chapter-tools';
+import { loopTools } from './tools/loop-tools';
 import { visualTools } from './tools/visual-tools';
 
 const FAKE = fileURLToPath(new URL('../../../../packages/claude-cli/src/testing/fake-cli.mjs', import.meta.url));
@@ -92,7 +94,7 @@ const slowPicture = defineTool<{ prompt: string }, ToolServices>({
   },
 });
 
-async function turn(steps: object[], o: { mode?: PermissionMode; answer?: ApprovalResponse['choice']; stopOnApproval?: AbortController; steerOnApproval?: boolean; steerOnProgress?: boolean; projectRoot?: string | null; questions?: PendingQuestions; memory?: Store; interrupter?: StepInterrupter; env?: NodeJS.ProcessEnv } = {}) {
+async function turn(steps: object[], o: { mode?: PermissionMode; answer?: ApprovalResponse['choice']; stopOnApproval?: AbortController; steerOnApproval?: boolean; steerOnProgress?: boolean; projectRoot?: string | null; questions?: PendingQuestions; memory?: Store; loops?: LoopService; interrupter?: StepInterrupter; env?: NodeJS.ProcessEnv } = {}) {
   pictureRuns.mockClear();
   const scenario = join(dir, 'scenario.json');
   const dump = join(dir, 'dump.jsonl');
@@ -104,6 +106,7 @@ async function turn(steps: object[], o: { mode?: PermissionMode; answer?: Approv
   if (o.questions) for (const t of askTools(o.questions)({ conversationId: 'c1', projectRoot: project })) tools.register(t);
   for (const t of visualTools()({ conversationId: 'c1', projectRoot: project })) tools.register(t);
   for (const t of chapterTools()({ conversationId: 'c1', projectRoot: project })) tools.register(t);
+  if (o.loops) for (const t of loopTools(o.loops)({ conversationId: 'c1', projectRoot: project })) tools.register(t);
   if (o.memory) for (const t of memoryTools({ store: o.memory, enabled: () => true, changed: () => undefined })({ conversationId: 'c1', projectRoot: project })) tools.register(t);
   const interrupter = o.interrupter ?? new StepInterrupter();
   const events: AgentEvent[] = [];
@@ -343,6 +346,35 @@ describe('章节', () => {
     const sub = await turn([...steps.map((s) => ('gate' in s ? { gate: { ...s.gate, agent_id: 'a1' } } : s)), ...done]);
     expect(sub.toolResults[0]).toMatchObject({ isError: true });
     expect(sub.toolResults[0]?.display).toBeUndefined();
+  });
+});
+
+describe('循环', () => {
+  const wakeup = (input: object) => [...call('t1', 'mcp__huaye__schedule_wakeup', input), ...done];
+  let loops: LoopService;
+  beforeEach(() => {
+    loops = new LoopService({ now: () => Date.now(), send: async () => undefined, isBusy: () => false, exists: () => true, onChanged: () => undefined });
+  });
+  afterEach(() => loops.dispose());
+
+  it.each<PermissionMode>(['ask', 'plan'])('%s 模式：安排稍后回来、结束循环都不出审批', async (mode) => {
+    loops.start({ conversationId: 'c1', prompt: '检查部署', intervalMs: null });
+    const r = await turn(wakeup({ delaySeconds: 300, reason: '等部署' }), { mode, loops });
+    expect(r.events.some((e) => e.type === 'approval_request')).toBe(false);
+    expect(r.verdicts).toEqual(['allow']);
+    expect(r.toolResults).toMatchObject([{ name: 'schedule_wakeup', content: [{ text: expect.stringContaining('已安排 300 秒后') as string }] }]);
+    expect(loops.get('c1')).toMatchObject({ reason: '等部署' });
+
+    const stopped = await turn(wakeup({ stop: true, reason: '部署好了' }), { mode, loops });
+    expect(stopped.verdicts).toEqual(['allow']);
+    expect(stopped.toolResults[0]?.isError).toBeFalsy();
+    expect(loops.get('c1')).toBeNull();
+  });
+
+  it('没有循环时模型收到报错', async () => {
+    const r = await turn(wakeup({ delaySeconds: 300, reason: '等部署' }), { loops });
+    expect(r.toolResults[0]).toMatchObject({ name: 'schedule_wakeup', isError: true });
+    expect(JSON.stringify(r.toolResults[0]?.content)).toContain('只能由用户用 /loop 开启');
   });
 });
 

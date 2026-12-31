@@ -1,5 +1,5 @@
 import { memo, useRef, useState, type ComponentType, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode } from 'react';
-import { AppWindow, Archive, ArchiveRestore, Columns2, Download, GitFork, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
+import { AppWindow, Archive, ArchiveRestore, Columns2, Download, GitFork, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Repeat, Trash2 } from 'lucide-react';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -26,6 +26,7 @@ import { runStatus, sessionStatus, type SessionStatus } from '../../lib/sidebar-
 import { useApp } from '../../stores/app';
 import { useChanges } from '../../stores/changes';
 import { useChat } from '../../stores/chat';
+import { useLoops } from '../../stores/loops';
 import { archiveConversation, deleteConversation, unarchiveConversation } from './actions';
 
 function save(update: Promise<ConversationRecord>): void {
@@ -163,6 +164,20 @@ function WorktreeMark({ projectId }: { projectId: string }): ReactElement | null
   );
 }
 
+/** 会话里有循环。和左侧的状态圆点各说各的（等下一轮时并没有在运行），所以并存；不放进行尾信息的理由同上 */
+function LoopMark({ conversationId }: { conversationId: string }): ReactElement | null {
+  const active = useLoops((s) => !!s.loops[conversationId]);
+  const t = useT();
+  if (!active) return null;
+  return (
+    <Tooltip content={t('loop.active')}>
+      <span role="img" aria-label={t('loop.active')} className="flex shrink-0 text-tertiary">
+        <Repeat className="size-3" strokeWidth={1.75} />
+      </span>
+    </Tooltip>
+  );
+}
+
 /** 行高（下面的 h-7），给 LazyRows 占位用 */
 export const ROW_HEIGHT = 'calc(var(--spacing) * 7)';
 
@@ -282,6 +297,7 @@ export const ConversationRow = memo(function ConversationRow({
                 >
                   {title}
                 </span>
+                <LoopMark conversationId={c.id} />
                 {c.projectId && <WorktreeMark projectId={c.projectId} />}
                 <span
                   className={cn(

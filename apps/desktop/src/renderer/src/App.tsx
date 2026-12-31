@@ -14,6 +14,7 @@ import { ScheduledView } from './features/scheduled/ScheduledView';
 import { ArchivedView } from './features/sidebar/ArchivedView';
 import { useChanges } from './stores/changes';
 import { usePr } from './stores/pr';
+import { useLoops } from './stores/loops';
 import { useSession } from './stores/session';
 import { useSideChat } from './stores/side-chat';
 import { handleSuggestionEvent } from './stores/suggestions';
@@ -133,10 +134,12 @@ function useEventBridge(): void {
     offs.push(
       onEvent('side:event', (e) => useSideChat.getState().handle(e)),
       onEvent('agent:event', handleSuggestionEvent),
+      onEvent('loops:changed', (change) => useLoops.getState().handle(change)),
       onEvent('pr:autofix-stopped', ({ conversationIds }) => usePr.getState().autoFixStopped(conversationIds)),
       onEvent('pr:autofix-changed', ({ conversationId, enabled }) => usePr.getState().autoFixChanged(conversationId, enabled)),
     );
     void useChat.getState().syncActiveRuns().then(restoreApprovals);
+    void useLoops.getState().load();
     return () => offs.forEach((off) => off());
   }, []);
 }
