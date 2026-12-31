@@ -16,8 +16,10 @@ interface Bounds {
 const TITLEBAR_HEIGHT = 44;
 
 function overlayColors(dark: boolean) {
-  // 背景透明以透出 Mica；按钮颜色跟随主题
-  return { color: '#00000000', symbolColor: dark ? '#ECECEF' : '#1A1A1E', height: TITLEBAR_HEIGHT };
+  // Windows 上背景透明以透出 Mica。Linux 不支持透明的 overlay，会画成一块系统默认的浅灰底（暗色下白色的按钮几乎看不见），
+  // 所以用应用的底色（与 theme.css 的 --bg-app 一致）；按钮颜色跟随主题
+  const color = process.platform === 'win32' ? '#00000000' : dark ? '#141416' : '#F7F7F8';
+  return { color, symbolColor: dark ? '#ECECEF' : '#1A1A1E', height: TITLEBAR_HEIGHT };
 }
 
 function visibleOnSomeDisplay(b: Bounds): boolean {
@@ -63,7 +65,7 @@ function createWindow({ bounds, minWidth, minHeight, hash }: WindowOptions): Bro
     backgroundColor: material ? '#00000000' : dark ? '#141416' : '#F7F7F8',
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
     ...(isWin ? { titleBarOverlay: overlayColors(dark), ...(material ? { backgroundMaterial: 'mica' as const } : {}) } : {}),
-    ...(isMac ? { vibrancy: 'sidebar' as const, trafficLightPosition: { x: 16, y: 15 } } : {}),
+    ...(isMac ? { vibrancy: 'sidebar' as const, trafficLightPosition: { x: 16, y: 20 } } : {}),
     ...(!isWin && !isMac ? { titleBarOverlay: overlayColors(dark) } : {}),
     icon: app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(__dirname, '../../resources/icon.png'),
     webPreferences: {

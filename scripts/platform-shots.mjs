@@ -7,6 +7,7 @@
 //
 // 输出：<主题>-NN-名字.png          页面截图（不含原生窗口按钮、系统材质和内置浏览器里的网页）
 //       <主题>-NN-名字.screen.png   整屏截图，上面那几样只有这里看得到；不在 CI 上运行时只留应用窗口那一块
+//       <主题>-NN-名字.window.png   只截应用窗口（Windows 上才有）：CI 的 Windows 机器停在系统的首次设置界面，整屏只能拍到它
 //       FAIL-<主题>-名字.png        某个场景失败时的画面
 //       report.json                 平台信息、每个场景的结果、页面报错
 // 场景失败只写进报告，不影响退出码；应用起不来或一张图都没截到时才以非 0 退出。
@@ -179,13 +180,39 @@ async function captureScreen(file, area) {
   }
 }
 
+/** 按窗口截：被别的东西挡住时也能拍到窗口自己的内容，包括原生的窗口按钮。截不到只返回原因 */
+async function captureWindow(file, handle) {
+  try {
+    // 窗口对象上取不到 electron 模块，先问出窗口的来源 id 和大小，再到主进程里按 id 找
+    const target = await handle.evaluate((b) => ({ id: b.getMediaSourceId(), width: b.getSize()[0], height: b.getSize()[1] }));
+    const png = await within(
+      20_000,
+      'desktopCapturer(window)',
+      app.evaluate(async ({ desktopCapturer }, w) => {
+        const sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: w.width, height: w.height } });
+        const source = sources.find((x) => x.id === w.id);
+        return source && !source.thumbnail.isEmpty() ? source.thumbnail.toPNG().toString('base64') : null;
+      }, target),
+    );
+    if (!png) return '没有取到窗口画面';
+    writeFileSync(file, Buffer.from(png, 'base64'));
+    shots++;
+    return 'ok';
+  } catch (e) {
+    return firstLine(e);
+  }
+}
+
 /** 整屏截图是额外的一张：截不到只记原因，不算场景失败 */
 async function saveScreen(name, page = win) {
+  const before = { ...FULL };
   try {
     const handle = await app.browserWindow(page);
     // CI 的屏幕可能只有 1024x768，窗口超出屏幕的部分（右上角的窗口按钮正好在那里）就截不到了
     const { x, y, width, height } = report.workArea;
-    const bounds = { x, y, width: Math.min(FULL.width, width), height: Math.min(FULL.height, height) };
+    // 副窗口比主窗口小，保持它自己的大小：放大了就看不出拍到的是哪个窗口
+    [before.width, before.height] = await handle.evaluate((b) => b.getSize());
+    const bounds = { x, y, width: Math.min(before.width, width), height: Math.min(before.height, height) };
     await handle.evaluate((b, r) => {
       b.setBounds(r);
       b.show();
@@ -196,12 +223,13 @@ async function saveScreen(name, page = win) {
     await page.waitForTimeout(1_000);
     report.screens[name] = await captureScreen(join(OUT, `${name}.screen.png`), bounds);
     shots++;
+    if (process.platform === 'win32') report.screens[name].window = await captureWindow(join(OUT, `${name}.window.png`), handle);
     console.log('screen', name, report.screens[name].method);
   } catch (e) {
     report.screens[name] = { error: firstLine(e) };
     console.log('整屏截图失败', name, firstLine(e));
   }
-  await setSize(FULL, page).catch(() => {});
+  await setSize(before, page).catch(() => {});
 }
 
 // ---------- 界面操作 ----------
@@ -258,8 +286,8 @@ async function openChanges() {
 async function openTerminal() {
   await win.keyboard.press('Control+`');
   await visible(pane('终端').locator('.xterm'), 15_000);
-  // shell 由 node-pty 启动，各平台快慢差别很大，早了只能截到一块空白
-  await win.waitForTimeout(2_500);
+  // shell 由 node-pty 启动，各平台快慢差别很大，早了只能截到一块空白（CI 的 Windows arm64 上 PowerShell 第一次启动要好几秒）
+  await win.waitForTimeout(process.env.CI ? 6_000 : 2_500);
 }
 
 /** 跑一个场景；失败时留下当时的画面，回到干净状态后接着跑下一个 */

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { formatShortcut } from '@huaye/ui';
 // 只读源码文本：主进程入口依赖 electron，测试里不能真的加载它
-import mainSource from '../../../../main/index.ts?raw';
+import mainSource from '../../../../main/app-menu.ts?raw';
 
 /** 平台在模块加载时就定下来了，所以两个平台各加载一份 */
 async function load(mac: boolean) {

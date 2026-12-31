@@ -32,6 +32,7 @@ import { UpdateService } from './updater';
 import { SchedulerService } from './scheduler';
 import { WebService } from './web-service';
 import { applyThemeSource, createConversationWindow, createMainWindow } from './window';
+import { appMenuTemplate } from './app-menu';
 import { initMainI18n, mt } from './i18n';
 import { mergeLoginEnv, readLoginShellEnv } from './login-env';
 import { createPrWatcher } from './pr-watch';
@@ -83,7 +84,7 @@ function sendToFocused<E extends EventName>(event: E, payload: HuayeEvents[E]): 
 
 /**
  * macOS 原生菜单：菜单项加速键会先于页面捕获按键，因此通过 app:command 转发给渲染进程。
- * 切换界面语言时重新调用以刷新菜单文案（role 菜单项的文案由系统按系统语言提供，不受影响）。
+ * 切换界面语言时重新调用以刷新菜单文案。
  */
 function buildAppMenu(): void {
   if (process.platform !== 'darwin') {
@@ -91,55 +92,7 @@ function buildAppMenu(): void {
     return;
   }
   const cmd = (command: string) => () => sendToFocused('app:command', { command });
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      {
-        label: app.name,
-        submenu: [
-          { role: 'about', label: mt('menu.about') },
-          { type: 'separator' },
-          { label: mt('menu.settings'), accelerator: 'Cmd+,', click: cmd('settings') },
-          { type: 'separator' },
-          { role: 'services' },
-          { type: 'separator' },
-          { role: 'hide' },
-          { role: 'hideOthers' },
-          { role: 'unhide' },
-          { type: 'separator' },
-          { role: 'quit' },
-        ],
-      },
-      {
-        label: mt('menu.file'),
-        submenu: [
-          { label: mt('menu.newChat'), accelerator: 'Cmd+N', click: cmd('new') },
-          { label: mt('menu.openFolder'), accelerator: 'Cmd+Shift+O', click: cmd('open-folder') },
-          { type: 'separator' },
-          // close 角色自带 ⌘W，会抢在页面前面把窗口关掉；⌘W 在这里是「关闭会话」
-          { label: mt('menu.closeSession'), accelerator: 'Cmd+W', click: cmd('close-session') },
-          { role: 'close', accelerator: 'Cmd+Shift+W' },
-        ],
-      },
-      { role: 'editMenu' },
-      {
-        label: mt('menu.view'),
-        submenu: [
-          { label: mt('menu.palette'), accelerator: 'Cmd+K', click: cmd('palette') },
-          { label: mt('menu.sidebar'), accelerator: 'Cmd+B', click: cmd('toggle-sidebar') },
-          { label: mt('menu.panel'), accelerator: 'Cmd+J', click: cmd('toggle-panel') },
-          { type: 'separator' },
-          { role: 'resetZoom' },
-          { role: 'zoomIn' },
-          { role: 'zoomOut' },
-          { type: 'separator' },
-          { role: 'togglefullscreen' },
-          ...(!app.isPackaged ? [{ type: 'separator' as const }, { role: 'reload' as const }, { role: 'toggleDevTools' as const }] : []),
-        ],
-      },
-      { role: 'windowMenu' },
-      { role: 'help', submenu: [{ label: mt('menu.shortcuts'), accelerator: 'Cmd+/', click: cmd('shortcuts') }] },
-    ]),
-  );
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ mt, appName: app.name, isPackaged: app.isPackaged, cmd })));
 }
 
 /** always：界面上没有别的地方会显示这件事，窗口在前台时也要通知 */

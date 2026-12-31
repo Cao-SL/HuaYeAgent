@@ -17,7 +17,7 @@ import {
   cn,
 } from '@huaye/ui';
 import type { ConversationRecord } from '@huaye/shared';
-import { api, isMac, isWin, modKey } from '../../lib/api';
+import { api, isMac, modKey } from '../../lib/api';
 import { displayTitle } from '../../lib/format';
 import { TRANSCRIPT_MODES, useApp, useIsFocusedSide, useScopedConversationId, type PaneId, type TranscriptMode } from '../../stores/app';
 import { TRANSCRIPT_LABELS } from '../command/use-shortcuts';
@@ -224,9 +224,9 @@ export function Header({ conv, title }: { conv?: ConversationRecord; title?: str
     <header
       className={cn(
         'drag @container/header flex h-[52px] shrink-0 items-center gap-1 px-3',
-        // macOS 红绿灯 / Windows 标题栏按钮的避让区
-        collapsed && leftmost && isMac && 'pl-[78px]',
-        isWin && rightmost && !panelOpen && 'pr-[140px]',
+        // macOS 红绿灯 / Windows 和 Linux 标题栏按钮的避让区。Linux 上按钮同样叠在右上角，不让位的话最右边三个按钮会被盖住
+        collapsed && leftmost && isMac && 'pl-[84px]',
+        !isMac && rightmost && !panelOpen && 'pr-[140px]',
       )}
     >
       {collapsed && leftmost && (

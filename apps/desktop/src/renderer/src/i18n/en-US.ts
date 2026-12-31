@@ -402,7 +402,7 @@ export const enUS: Messages = {
   'general.language': 'Language',
   'general.language.desc': 'The language used throughout the app',
   'general.theme': 'Theme',
-  'general.theme.desc': '“Auto” follows your macOS / Windows light or dark setting',
+  'general.theme.desc': '“Auto” follows your system’s light or dark setting',
   'general.theme.system': 'Auto',
   'general.theme.light': 'Light',
   'general.theme.dark': 'Dark',

@@ -402,7 +402,7 @@ export const zhCN = {
   'general.language': '语言',
   'general.language.desc': '界面显示的语言',
   'general.theme': '主题',
-  'general.theme.desc': '跟随系统时会随 macOS / Windows 的深浅色自动切换',
+  'general.theme.desc': '跟随系统时会随系统的深浅色自动切换',
   'general.theme.system': '自动',
   'general.theme.light': '浅色',
   'general.theme.dark': '深色',

@@ -1,7 +1,8 @@
-import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execSync } from 'node:child_process';
+import { existsSync, realpathSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GuardedFs } from '@huaye/shared';
 import { Store } from '@huaye/storage';
@@ -147,3 +148,63 @@ describe('CheckpointManager.summary', () => {
     expect((await ck.summary(C)).files).toEqual([]);
   });
 });
+
+describe('相对路径：项目根与文件路径写法不同，但指向同一位置', () => {
+  /** 与真实运行一致：根是用户添加时的写法，文件是解析后的真实路径 */
+  async function touch(projectRoot: string, file: string): Promise<void> {
+    await ck.snapshot({ conversationId: C, runId: 'r1', projectRoot }, file);
+    await writeFile(file, 'x\n');
+  }
+  const rels = async (): Promise<{ list: string[]; summary: string[] }> => ({
+    list: (await ck.list(C)).flatMap((c) => c.relFiles),
+    summary: (await ck.summary(C)).files.map((f) => f.relPath),
+  });
+  const real = (p: string) => join(realpathSync.native(root), p);
+  const inSrc = { list: ['src/a.ts'], summary: ['src/a.ts'] };
+
+  it('根在目录联接（符号链接）之下；文件后来被删掉也算得出', async () => {
+    const link = join(dir, 'link');
+    await symlink(root, link, 'junction');
+    await touch(link, real('src/a.ts'));
+    await writeFile(real('src/gone.ts'), 'x\n');
+    await ck.snapshot({ conversationId: C, runId: 'r1', projectRoot: link }, real('src/gone.ts'));
+    await rm(real('src/gone.ts'));
+    expect(await rels()).toEqual({ list: ['src/a.ts', 'src/gone.ts'], summary: ['src/a.ts', 'src/gone.ts'] });
+  });
+
+  it('根与文件在同一个链接下写法相反：文件是链接写法、根是真实路径', async () => {
+    const link = join(dir, 'link');
+    await symlink(root, link, 'junction');
+    await touch(realpathSync.native(root), join(link, 'src', 'a.ts'));
+    expect(await rels()).toEqual(inSrc);
+  });
+
+  it.runIf(process.platform === 'win32')('Windows：大小写、斜杠方向、结尾分隔符不同', async () => {
+    await touch(`${realpathSync.native(root).toUpperCase().replace(/\\/g, '/')}/`, real('src/a.ts'));
+    expect(await rels()).toEqual(inSrc);
+  });
+
+  it.runIf(process.platform === 'win32')('Windows：根是 8.3 短路径', async (t) => {
+    const long = join(dir, 'a long project name');
+    await mkdir(join(long, 'src'), { recursive: true });
+    const short = shortPath(long);
+    // 盘上可以关掉短名生成，此时拿到的仍是长路径
+    if (!/~\d/.test(basename(short))) return t.skip();
+    await touch(short, join(realpathSync.native(long), 'src', 'a.ts'));
+    expect(await rels()).toEqual(inSrc);
+  });
+
+  it('链接之下的根，项目外的文件仍给完整路径；名字以 .. 开头的文件算项目内', async () => {
+    const link = join(dir, 'link');
+    await symlink(root, link, 'junction');
+    const outside = join(realpathSync.native(dir), 'outside.txt');
+    await touch(link, outside);
+    await touch(link, real('..notes.txt'));
+    expect(await rels()).toEqual({ list: [outside.replace(/\\/g, '/'), '..notes.txt'], summary: [outside, '..notes.txt'] });
+  });
+});
+
+/** cmd 的 %~s 给出短路径；经环境变量传入，免得和命令本身的引号混在一起 */
+function shortPath(p: string): string {
+  return execSync('for %I in ("%HUAYE_P%") do @echo %~sI', { encoding: 'utf8', env: { ...process.env, HUAYE_P: p } }).trim();
+}

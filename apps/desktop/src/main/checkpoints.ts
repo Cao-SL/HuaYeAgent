@@ -3,9 +3,10 @@ import { createReadStream, existsSync, mkdirSync } from 'node:fs';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { realpathNearest } from '@huaye/sandbox';
 import { newId, type CheckpointRecord, type GuardedFs } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
-import type { ChangeSummary, ChangeSummaryFile } from '../shared/api';
+import type { ChangeSummary, ChangeSummaryFile, CheckpointInfo } from '../shared/api';
 import { mt } from './i18n';
 import { countLineChanges } from './line-diff';
 
@@ -17,9 +18,23 @@ type Side = { file: string; size: number; hash?: string } | null;
 
 const pathKey = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p);
 
-function relPathOf(root: string, p: string): string {
+function relInside(root: string, p: string): string | null {
   const rel = relative(root, p).replace(/\\/g, '/');
-  return !rel || rel === '..' || rel.startsWith('../') || isAbsolute(rel) ? p : rel;
+  return !rel || rel === '..' || rel.startsWith('../') || isAbsolute(rel) ? null : rel;
+}
+
+/** 相对项目根，/ 分隔；不在项目内时原样返回：`../../lib/a.ts` 这种写法看不出是哪个文件夹 */
+async function relPathOf(root: string, p: string): Promise<string> {
+  const literal = relInside(root, p);
+  if (literal !== null) return literal;
+  // 文件路径在快照前解析成了真实路径，项目根却是用户添加时的写法：
+  // 根是 Windows 短路径（RUNNER~1）、映射的盘符或在链接之下时，字面上对不上，都解析成真实路径再比
+  try {
+    return relInside(await realpathNearest(root), await realpathNearest(p)) ?? p;
+  } catch {
+    // 目录没权限、盘已断开时解析不了；只是显示用，不该让整个列表失败
+    return p;
+  }
 }
 
 async function diskSide(file: string): Promise<Side> {
@@ -138,6 +153,17 @@ export class CheckpointManager {
     return { before, after };
   }
 
+  /** 会话里有文件改动的检查点；relFiles 与 files 按下标对应 */
+  async list(conversationId: string): Promise<CheckpointInfo[]> {
+    const all = this.store.listCheckpoints(conversationId).filter((c) => c.files.length > 0);
+    return Promise.all(
+      all.map(async (c) => ({
+        ...c,
+        relFiles: await Promise.all(c.files.map(async (f) => (await relPathOf(c.projectRoot, f.path)).replace(/\\/g, '/'))),
+      })),
+    );
+  }
+
   /** 会话（或其中一轮）的改动合计，口径见 HuayeApi.checkpoints.summary */
   async summary(conversationId: string, runId?: string): Promise<ChangeSummary> {
     // 按列表顺序而不是 createdAt 判断先后：同一毫秒内可能有两个检查点
@@ -168,7 +194,7 @@ export class CheckpointManager {
       const next = nexts.get(key);
       const change = await this.compare(f.blob, next === undefined ? () => diskSide(f.path) : () => this.blobSide(next));
       if (!change) continue;
-      out.files.push({ path: f.path, relPath: relPathOf(f.root, f.path), ...change });
+      out.files.push({ path: f.path, relPath: await relPathOf(f.root, f.path), ...change });
       out.added += change.added;
       out.removed += change.removed;
     }

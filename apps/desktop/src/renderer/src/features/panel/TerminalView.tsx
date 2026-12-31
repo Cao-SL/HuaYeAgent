@@ -78,6 +78,9 @@ function getSession(projectId: string): Session {
     allowProposedApi: false,
     scrollback: 5000,
     theme: themeFromTokens(),
+    // 没有给 16 个 ANSI 色各配一套亮色 / 暗色的值：默认色是按深色背景调的，亮色主题下彩色提示符（亮绿、浅蓝）在白底上几乎看不清。
+    // 让 xterm 自己把对比度不够的前景色压暗或提亮，256 色和真彩色的输出也一并受益
+    minimumContrastRatio: 4.5,
   });
   const fit = new FitAddon();
   term.loadAddon(fit);

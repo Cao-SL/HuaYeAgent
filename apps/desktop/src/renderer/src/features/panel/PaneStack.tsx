@@ -10,7 +10,7 @@ import {
   SegmentedControl,
   cn,
 } from '@huaye/ui';
-import { isMac, modKey } from '../../lib/api';
+import { isMac, isWin, modKey } from '../../lib/api';
 import { PANE_ORDER, useApp, useCurrentProject, type PaneId } from '../../stores/app';
 import { ResizeHandle } from '../../components/ResizeHandle';
 import { ChangesTab } from './ChangesTab';
@@ -234,7 +234,8 @@ export function PaneStack(): ReactElement {
       {/* Windows / Linux 的系统窗口按钮叠在窗口右上角。面板列窄的时候在标题条里让不出 140px，
           所以整列顶上留一条和系统按钮等高的空条，同时也是拖动窗口的地方。
           macOS 的按钮在左边，不用留位，但标题条不能拖动窗口，仍要留一条窄的 */}
-      <div className={cn('drag shrink-0', isMac ? 'h-3' : 'h-8')} />
+      {/* Windows 的标题栏按钮底色透明，面板标题行可以稍微伸进按钮区；Linux 上是不透明的一块，要整个让开（44px），否则会切掉标题行的上沿 */}
+      <div className={cn('drag shrink-0', isMac ? 'h-3' : isWin ? 'h-8' : 'h-11')} />
       {PANE_ORDER.filter((id) => visited.has(id)).map((id) => {
         const index = panes.indexOf(id);
         const open = index >= 0;

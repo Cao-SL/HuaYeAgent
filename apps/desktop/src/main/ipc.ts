@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdirSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { relative, isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 import { BrowserWindow, dialog, ipcMain, Notification, shell, type WebContents } from 'electron';
 import { z } from 'zod';
 import { exportPptx, validateDeck, type ImageRef } from '@huaye/pptx';
@@ -20,7 +20,7 @@ import {
   type ThinkingEffort,
 } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
-import { API_SHAPE, EXTRA_DIRS_MAX, SIDE_HISTORY_LIMIT, SIDE_HISTORY_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type CheckpointInfo, type EventName, type HuayeApi, type HuayeEvents } from '../shared/api';
+import { API_SHAPE, EXTRA_DIRS_MAX, SIDE_HISTORY_LIMIT, SIDE_HISTORY_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type EventName, type HuayeApi, type HuayeEvents } from '../shared/api';
 import type { AgentService } from './agent-service';
 import type { AssetStore } from './assets';
 import type { CheckpointManager } from './checkpoints';
@@ -917,12 +917,7 @@ export function registerIpc(d: IpcDeps): void {
       audit: async (opts) => store.listAudit(opts ?? {}),
     },
     checkpoints: {
-      list: async (cid): Promise<CheckpointInfo[]> =>
-        store
-          .listCheckpoints(cid)
-          .filter((c) => c.files.length > 0)
-          // 额外文件夹里的文件给完整路径：`../../lib/a.ts` 这种写法看不出是哪个文件夹
-          .map((c) => ({ ...c, relFiles: c.files.map((f) => (isInside(c.projectRoot, f.path) ? relative(c.projectRoot, f.path) : f.path).replace(/\\/g, '/')) })),
+      list: (cid) => d.checkpoints.list(cid),
       revert: (cpid) => d.checkpoints.revert(cpid),
       diff: (cpid, p) => d.checkpoints.diff(cpid, p),
       summary: (cid, runId) => d.checkpoints.summary(cid, runId),
@@ -1108,9 +1103,4 @@ export function registerIpc(d: IpcDeps): void {
     }
     return caller.run(from, () => h.fn(...parsed.data));
   });
-}
-
-export function isInside(root: string, p: string): boolean {
-  const rel = relative(root, p);
-  return !!rel && !rel.startsWith('..') && !isAbsolute(rel);
 }
