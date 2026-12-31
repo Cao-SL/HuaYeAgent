@@ -120,6 +120,30 @@ describe('reminders', () => {
     expect(diffContext(ctx('d', 'ask'), g1).join()).toContain('已清除会话目标');
     expect(diffContext(ctx('d', 'ask'), ctx('d', 'ask')).join()).not.toContain('目标');
   });
+
+  it('记忆：首次给出全部、变化时重给、没有了说一声，不变时不重复', () => {
+    const none = ctx('d', 'ask');
+    const m1 = ctx('d', 'ask', { memory: '- [a] 甲' });
+    const m2 = ctx('d', 'ask', { memory: '- [b] 乙' });
+    expect(diffContext(none, undefined).join()).not.toContain('记忆');
+    for (const prev of [undefined, none]) {
+      const first = diffContext(m1, prev).join();
+      expect(first).toContain('- [a] 甲');
+      expect(first).toContain('先核对');
+      expect(first).toContain('以用户当前的话为准');
+      expect(first).not.toContain('不再有效');
+    }
+    expect(diffContext(m1, m1)).toEqual([]);
+    expect(diffContext(m2, m1).join()).toMatch(/之前给出的不再有效[\s\S]*- \[b\] 乙/);
+    expect(diffContext(none, m1)).toEqual([expect.stringContaining('不要再依据')]);
+  });
+
+  it('较早的消息被裁掉后，留下的第一条重新给出记忆', () => {
+    const c = ctx('d', 'ask', { memory: '- [a] 甲' });
+    const hist = [userMsg('a', c), userMsg('b', c)];
+    expect(renderReminders(hist)[1]!.content).toHaveLength(1);
+    expect(JSON.stringify(renderReminders(hist.slice(1))[0]!.content[1])).toContain('- [a] 甲');
+  });
 });
 
 describe('tool_search', () => {

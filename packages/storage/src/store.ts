@@ -16,6 +16,9 @@ import {
   type EngineKind,
   type LocalizedText,
   type McpServerRecord,
+  MEMORY_MAX_PER_SCOPE,
+  type MemoryRecord,
+  type MemoryScope,
   type ModelCapabilities,
   type ModelCapabilityOverrides,
   type ModelInfo,
@@ -47,6 +50,20 @@ export interface SecretCodec {
 }
 
 export const plainCodec: SecretCodec = { encrypt: (s) => s, decrypt: (s) => s };
+
+/** missing：要改的那条已经不在了；full：这个范围已经存满。文案由调用方给：给用户看的要跟随界面语言，给模型看的要说明下一步怎么做 */
+export class MemoryStoreError extends Error {
+  constructor(readonly code: 'missing' | 'full') {
+    super(`memory: ${code}`);
+    this.name = 'MemoryStoreError';
+  }
+}
+
+/** 带 id 是修改，不带是新建 */
+export type MemoryWrite = Omit<MemoryRecord, 'id' | 'createdAt' | 'updatedAt'> & { id?: string };
+
+/** 模型要照抄这个 id，所以比其他记录的短。以字母开头：全是数字的话，模型会把它当成数值来写 */
+const memoryId = (): string => `m${newId().slice(0, 7)}`;
 
 type Row = Record<string, unknown>;
 
@@ -1018,6 +1035,100 @@ export class Store {
 
   deleteRule(id: string): void {
     this.db.prepare('DELETE FROM permission_rules WHERE id = ?').run(id);
+  }
+
+  // ───────────── memories ─────────────
+
+  private toMemory(r: Row): MemoryRecord {
+    return {
+      id: String(r.id),
+      scope: r.scope as MemoryScope,
+      ...(r.project_id == null ? {} : { projectId: String(r.project_id) }),
+      type: r.type as MemoryRecord['type'],
+      title: String(r.title),
+      description: String(r.description),
+      content: String(r.content),
+      source: r.source as MemoryRecord['source'],
+      ...(r.conversation_id == null ? {} : { conversationId: String(r.conversation_id) }),
+      createdAt: num(r.created_at),
+      updatedAt: num(r.updated_at),
+    };
+  }
+
+  /** 全部记忆，最近修改的在前 */
+  listMemories(): MemoryRecord[] {
+    return (this.db.prepare('SELECT * FROM memories ORDER BY updated_at DESC, id').all() as Row[]).map((r) => this.toMemory(r));
+  }
+
+  /** 全局的，加上某个项目的；最近修改的在前。独立副本由调用方换成父项目 */
+  listMemoriesFor(projectId?: string): MemoryRecord[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM memories WHERE scope = 'global' OR (scope = 'project' AND project_id = ?) ORDER BY updated_at DESC, id`)
+      .all(projectId ?? null) as Row[];
+    return rows.map((r) => this.toMemory(r));
+  }
+
+  getMemory(id: string): MemoryRecord | undefined {
+    const r = this.db.prepare('SELECT * FROM memories WHERE id = ?').get(id) as Row | undefined;
+    return r ? this.toMemory(r) : undefined;
+  }
+
+  private assertMemoryRoom(scope: MemoryScope, projectId: string | undefined): void {
+    const r = this.db.prepare('SELECT COUNT(*) AS n FROM memories WHERE scope = ? AND project_id IS ?').get(scope, projectId ?? null) as Row;
+    if (num(r.n) >= MEMORY_MAX_PER_SCOPE) throw new MemoryStoreError('full');
+  }
+
+  private writeMemory(m: MemoryRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO memories(id, scope, project_id, type, title, description, content, source, conversation_id, created_at, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET scope=excluded.scope, project_id=excluded.project_id, type=excluded.type,
+           title=excluded.title, description=excluded.description, content=excluded.content, source=excluded.source,
+           conversation_id=excluded.conversation_id, updated_at=excluded.updated_at`,
+      )
+      .run(
+        m.id,
+        m.scope,
+        m.projectId ?? null,
+        m.type,
+        m.title,
+        m.description,
+        m.content,
+        m.source,
+        m.conversationId ?? null,
+        m.createdAt,
+        m.updatedAt,
+      );
+  }
+
+  /** 修改时整条覆盖，来源也换成这次的：source 说的是现在这份内容出自谁 */
+  saveMemory({ id: target, ...fields }: MemoryWrite): MemoryRecord {
+    const before = target === undefined ? undefined : this.getMemory(target);
+    if (target !== undefined && !before) throw new MemoryStoreError('missing');
+    const projectId = fields.scope === 'project' ? fields.projectId : undefined;
+    // 原地修改不占新的名额；换了范围就等于在那边新建
+    if (!before || before.scope !== fields.scope || before.projectId !== projectId) this.assertMemoryRoom(fields.scope, projectId);
+    let id = before?.id ?? memoryId();
+    // id 只有 8 位，撞上已有的就换一个，不能盖掉别的记忆
+    while (!before && this.getMemory(id)) id = memoryId();
+    const now = Date.now();
+    this.writeMemory({ ...fields, id, projectId, createdAt: before?.createdAt ?? now, updatedAt: now });
+    return this.getMemory(id)!;
+  }
+
+  /** 返回删掉的那条；本来就没有时返回 undefined */
+  deleteMemory(id: string): MemoryRecord | undefined {
+    const before = this.getMemory(id);
+    if (before) this.db.prepare('DELETE FROM memories WHERE id = ?').run(id);
+    return before;
+  }
+
+  /** 撤销删除：连同时间和来源原样放回。已经在了就不动，免得重复撤销盖掉之后的修改 */
+  restoreMemory(m: MemoryRecord): void {
+    if (this.getMemory(m.id)) return;
+    this.assertMemoryRoom(m.scope, m.projectId);
+    this.writeMemory(m);
   }
 
   // ───────────── audit ─────────────

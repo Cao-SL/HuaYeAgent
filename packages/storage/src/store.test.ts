@@ -1,6 +1,6 @@
-import { describe, expect, it, beforeEach } from 'vitest';
-import { newId, type CanonicalMessage, type Usage } from '@huaye/shared';
-import { Store, type SecretCodec } from './store';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MEMORY_MAX_PER_SCOPE, newId, type CanonicalMessage, type Usage } from '@huaye/shared';
+import { MemoryStoreError, Store, type MemoryWrite, type SecretCodec } from './store';
 import { migrate, schemaVersion } from './db';
 
 const rot: SecretCodec = {
@@ -186,9 +186,9 @@ describe('Store', () => {
 
     // 回退到 M6-13 那条之前再迁移；之后加的列先删掉，重放时才不会重复添加（之后的索引迁移带 IF NOT EXISTS，可重放）
     s.db.exec('ALTER TABLE models DROP COLUMN limit_overrides; ALTER TABLE models DROP COLUMN limits_source; ALTER TABLE models DROP COLUMN engine;');
-    s.db.exec('DROP TABLE scheduled_runs; DROP TABLE scheduled_tasks; ALTER TABLE conversations DROP COLUMN extra_dirs; ALTER TABLE projects DROP COLUMN branch; ALTER TABLE projects DROP COLUMN parent_id;');
+    s.db.exec('DROP TABLE memories; DROP TABLE scheduled_runs; DROP TABLE scheduled_tasks; ALTER TABLE conversations DROP COLUMN extra_dirs; ALTER TABLE projects DROP COLUMN branch; ALTER TABLE projects DROP COLUMN parent_id;');
     s.db.exec('ALTER TABLE conversations DROP COLUMN archived_at; ALTER TABLE conversations DROP COLUMN unread;');
-    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 7}`);
+    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 8}`);
     migrate(s.db);
 
     expect(s.listModels(p.id).map((m) => m.id).sort()).toEqual(
@@ -374,9 +374,9 @@ describe('Store', () => {
 
   it('migration treats existing conversations as read and not archived', () => {
     const c = s.createConversation({ title: 'old' });
-    s.db.exec('DROP TABLE scheduled_runs; DROP TABLE scheduled_tasks; ALTER TABLE conversations DROP COLUMN extra_dirs; ALTER TABLE projects DROP COLUMN branch; ALTER TABLE projects DROP COLUMN parent_id;');
+    s.db.exec('DROP TABLE memories; DROP TABLE scheduled_runs; DROP TABLE scheduled_tasks; ALTER TABLE conversations DROP COLUMN extra_dirs; ALTER TABLE projects DROP COLUMN branch; ALTER TABLE projects DROP COLUMN parent_id;');
     s.db.exec('ALTER TABLE conversations DROP COLUMN archived_at; ALTER TABLE conversations DROP COLUMN unread;');
-    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 3}`);
+    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 4}`);
     migrate(s.db);
     expect(s.getConversation(c.id)).toEqual(c);
   });
@@ -579,5 +579,85 @@ describe('Store', () => {
     const task = s.upsertScheduledTask({ name: 'a', prompt: 'b', mode: 'ask', schedule: { kind: 'hourly', minute: 1 }, enabled: true });
     s.db.prepare(`UPDATE scheduled_tasks SET schedule = '{"kind":"hourly","minute":99}' WHERE id = ?`).run(task.id);
     expect(s.getScheduledTask(task.id)!.schedule).toEqual({ kind: 'manual' });
+  });
+
+  describe('memories', () => {
+    const note = (o: Partial<MemoryWrite> = {}): MemoryWrite => ({ scope: 'global', type: 'user', title: '称呼', description: '', content: '叫我小林', source: 'user', ...o });
+    const touch = (id: string, ts: number) => s.db.prepare('UPDATE memories SET updated_at = ? WHERE id = ?').run(ts, id);
+    afterEach(() => vi.useRealTimers());
+
+    it('旧数据库升级后有这张表，原有数据不动', () => {
+      const c = s.createConversation({ title: 'old' });
+      s.db.exec(`DROP TABLE memories; PRAGMA user_version = ${schemaVersion() - 1}`);
+      migrate(s.db);
+      expect(s.listMemories()).toEqual([]);
+      expect(s.saveMemory(note()).title).toBe('称呼');
+      expect(s.getConversation(c.id)).toEqual(c);
+    });
+
+    it('新建：id 短，没有的字段不出现；全局的不记项目', () => {
+      const m = s.saveMemory(note({ projectId: 'ignored' }));
+      expect(m.id).toMatch(/^m[a-z0-9]{7}$/);
+      expect(m).toEqual({ id: m.id, ...note(), createdAt: m.createdAt, updatedAt: m.createdAt });
+      expect(m).not.toHaveProperty('projectId');
+      expect(m).not.toHaveProperty('conversationId');
+      const p = s.saveMemory(note({ scope: 'project', projectId: 'p1', source: 'ai', conversationId: 'c1' }));
+      expect(s.getMemory(p.id)).toMatchObject({ scope: 'project', projectId: 'p1', source: 'ai', conversationId: 'c1' });
+    });
+
+    it('修改：整条覆盖，创建时间不变；要改的那条不在时报错', () => {
+      vi.useFakeTimers({ now: 1000 });
+      const m = s.saveMemory(note({ source: 'ai', conversationId: 'c1' }));
+      vi.setSystemTime(2000);
+      const next = s.saveMemory(note({ id: m.id, title: '新标题', content: '新内容' }));
+      expect(next).toEqual({ ...note({ title: '新标题', content: '新内容' }), id: m.id, createdAt: 1000, updatedAt: 2000 });
+      expect(s.listMemories()).toEqual([next]);
+      expect(() => s.saveMemory(note({ id: 'nope' }))).toThrow(new MemoryStoreError('missing'));
+    });
+
+    it('按范围取：全局的加指定项目的，最近修改的在前', () => {
+      const g = s.saveMemory(note());
+      const a = s.saveMemory(note({ scope: 'project', projectId: 'a' }));
+      const b = s.saveMemory(note({ scope: 'project', projectId: 'b' }));
+      touch(g.id, 1);
+      touch(a.id, 3);
+      touch(b.id, 2);
+      expect(s.listMemories().map((m) => m.id)).toEqual([a.id, b.id, g.id]);
+      expect(s.listMemoriesFor('a').map((m) => m.id)).toEqual([a.id, g.id]);
+      expect(s.listMemoriesFor().map((m) => m.id)).toEqual([g.id]);
+    });
+
+    it('删除后能原样放回；重复放回不会盖掉之后的修改', () => {
+      const m = s.saveMemory(note({ scope: 'project', projectId: 'a', source: 'ai', conversationId: 'c1' }));
+      expect(s.deleteMemory(m.id)).toEqual(m);
+      expect(s.deleteMemory(m.id)).toBeUndefined();
+      s.restoreMemory(m);
+      expect(s.listMemories()).toEqual([m]);
+      const edited = s.saveMemory(note({ id: m.id, content: '改过' }));
+      s.restoreMemory(m);
+      expect(s.listMemories()).toEqual([edited]);
+    });
+
+    it('每个范围各自有上限：满了不能新建、挪入或放回，但能修改', () => {
+      const full = new MemoryStoreError('full');
+      const all = Array.from({ length: MEMORY_MAX_PER_SCOPE }, (_, i) => s.saveMemory(note({ title: `${i}` })));
+      expect(() => s.saveMemory(note())).toThrow(full);
+      const p = s.saveMemory(note({ scope: 'project', projectId: 'a' }));
+      expect(() => s.saveMemory(note({ id: p.id }))).toThrow(full);
+      expect(s.getMemory(p.id)).toEqual(p);
+      expect(s.saveMemory(note({ id: all[0]!.id, title: '改' })).title).toBe('改');
+
+      const gone = s.deleteMemory(all[1]!.id)!;
+      s.saveMemory(note({ title: '补位' }));
+      expect(() => s.restoreMemory(gone)).toThrow(full);
+      expect(s.listMemoriesFor()).toHaveLength(MEMORY_MAX_PER_SCOPE);
+    });
+
+    it('项目从列表移除后记忆还在', () => {
+      const p = s.addProject({ name: 'x', path: 'D:/tmp/x' });
+      s.saveMemory(note({ scope: 'project', projectId: p.id }));
+      s.removeProject(p.id);
+      expect(s.listMemories()).toHaveLength(1);
+    });
   });
 });

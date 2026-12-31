@@ -23,6 +23,7 @@ import {
   type AgentDeps,
   type CompactionState,
   type SubagentRunner,
+  type SystemPromptInput,
   type Tool,
   type ToolContext,
   type ToolDescribeContext,
@@ -33,6 +34,7 @@ import { createBuiltinTools, type ToolServices } from '@huaye/tools';
 import type { CliCommand, CliSessionState } from '@huaye/claude-cli';
 import {
   MAX_STEPS_DEFAULT,
+  MEMORY_READ_TOOL,
   messageText,
   newId,
   resolveCompactionTrigger,
@@ -70,6 +72,7 @@ import type { SkillsService } from './skills-service';
 import { gitSnapshot } from './git';
 import { usableExtraDirs } from './extra-dirs';
 import { ruleOwnerId, rulesForProject } from './project-rules';
+import { memoryOwnerId, renderMemories } from './memory-context';
 import type { ClaudeCliService } from './claude-cli-service';
 import { appendTurnNote, autoVerifyTurnNote, createAutoVerify, type VerifyState } from './auto-verify';
 import { hostToolName } from './cli-host-tools';
@@ -651,7 +654,7 @@ export class AgentService {
     if (!readState) this.readStates.set(conv.id, (readState = new FileReadState()));
 
     const memory = projectRoot ? await this.loadProjectMemory(projectRoot) : '';
-    const system = buildSystemPrompt({
+    const systemInput: SystemPromptInput = {
       platform: process.platform,
       projectRoot,
       projectName: project?.name,
@@ -662,7 +665,9 @@ export class AgentService {
       globalInstructions: settings.globalInstructions,
       custom: conv.systemPrompt,
       profile,
-    });
+    };
+    // 模型不能调用工具时只带记忆的内容，不教它存：说了也做不到
+    const system = buildSystemPrompt({ ...systemInput, memory: settings.memoryEnabled && info.capabilities.tools });
 
     const permissionContext = () => ({
       mode: conv.mode,
@@ -712,6 +717,8 @@ export class AgentService {
       const goal = this.goal(conv.id);
       const git = isFirst && projectRoot ? (turnUser.meta?.context?.git ?? (await gitSnapshot(projectRoot))) : undefined;
       const background = this.d.backgroundReminder?.(conv.id);
+      const readTool = info.capabilities.tools ? (route.engine === 'cli' ? hostToolName(MEMORY_READ_TOOL) : externalName(profile, MEMORY_READ_TOOL)) : undefined;
+      const memories = settings.memoryEnabled ? renderMemories(store.listMemoriesFor(memoryOwnerId(store, project?.id)), readTool) : undefined;
       const context: TurnContext = {
         date: localDate(),
         mode: conv.mode,
@@ -720,6 +727,7 @@ export class AgentService {
         ...(skills.length ? { skills: skills.map((s): [string, string] => [s.name, s.description]) } : {}),
         ...(goal ? { goal } : {}),
         ...(background ? { background } : {}),
+        ...(memories ? { memory: memories } : {}),
       };
       if (JSON.stringify(turnUser.meta?.context) !== JSON.stringify(context)) {
         turnUser.meta = { ...turnUser.meta, context };
@@ -784,23 +792,25 @@ export class AgentService {
       emit: emitEvent,
     });
 
+    const turnMemory = turnUser?.meta?.context?.memory;
     // 子代理：独立上下文、独立读取状态，只把最终结论交回主代理（ADR 0002 §7）
     const runSubagent: SubagentRunner<ToolServices> = async (input, tctx) => {
       const general = input.subagent_type === 'general';
       const sub = new ToolRegistry<ToolServices>();
       for (const t of tools.list()) {
         // 等用户操作的工具也不给：子代理的调用不在界面上显示，用户看不到，会一直等下去
-        if (t.name === 'task' || t.name === 'todo_write' || t.awaitsUser) continue;
+        if (t.name === 'task' || t.name === 'todo_write' || t.awaitsUser || t.mainAgentOnly) continue;
         if (!general && !t.readOnly) continue;
         sub.register(t);
       }
-      const subSystem = `${system}\n\n## 子代理\n你是主代理派出的子代理，${general ? '可以读写文件和执行命令' : '只能读取和搜索，不能修改任何东西'}。独立完成下面的任务，不要向用户提问。完成后用简洁的文字汇报结论（相关文件路径与行号、关键发现、未解决的问题），这段汇报是你唯一会被看到的输出。`;
+      // 不带记忆的用法：存和删的工具子代理没有。已有的记忆照样给它看
+      const subSystem = `${buildSystemPrompt(systemInput)}\n\n## 子代理\n你是主代理派出的子代理，${general ? '可以读写文件和执行命令' : '只能读取和搜索，不能修改任何东西'}。独立完成下面的任务，不要向用户提问。完成后用简洁的文字汇报结论（相关文件路径与行号、关键发现、未解决的问题），这段汇报是你唯一会被看到的输出。`;
       const subUser: CanonicalMessage = {
         id: newId('msg'),
         role: 'user',
         content: [{ type: 'text', text: input.prompt }],
         createdAt: Date.now(),
-        meta: { context: { date: localDate(), mode: conv.mode } },
+        meta: { context: { date: localDate(), mode: conv.mode, ...(turnMemory ? { memory: turnMemory } : {}) } },
       };
       let steps = 0;
       const r = await runAgent<ToolServices>(
@@ -860,8 +870,9 @@ export class AgentService {
 
     const runCli = async (command: CliCommand) => {
       const visible = await visibleHistory();
-      const previous = visible.filter((m) => m.role === 'user').at(-2)?.meta?.context;
       const context = turnUser?.meta?.context;
+      // 中途插话的消息没有环境信息，跳过它们才找得到上一轮的
+      const previous = visible.findLast((m) => m.id !== turnUser?.id && !!m.meta?.context)?.meta?.context;
       const start = () => runCliTurn(makeDeps(readState, onEvent, tools), {
         runId,
         conversationId: conv.id,
@@ -874,13 +885,15 @@ export class AgentService {
         extraDirs,
         configDir: join(this.d.dataDir, 'claude-cli'),
         systemPrompt: buildCliSystemPrompt({
+          memory: settings.memoryEnabled,
+          memories: context?.memory,
           globalInstructions: settings.globalInstructions,
           custom: conv.systemPrompt,
           extraDirs: extraDirsSection(extraDirInfo),
           projectMemory: memory,
         }),
         history: appendTurnNote(
-          context ? withTurnContext(visible, context, previous?.goal) : visible,
+          context ? withTurnContext(visible, context, previous) : visible,
           project && this.d.autoVerify ? autoVerifyTurnNote(this.d.autoVerify(project.id), hostToolName) : null,
         ),
         contextStart: this.contextStart(conv.id),

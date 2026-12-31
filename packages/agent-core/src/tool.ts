@@ -58,6 +58,8 @@ export interface Tool<I = unknown, S = unknown> {
    * MCP 调用挂几分钟就会被 CLI 中断，闸门不会。子代理不提供这类工具。
    */
   awaitsUser?: boolean;
+  /** 只给主代理用。子代理看不到完整的对话，不该由它做影响以后会话的决定（如存、删记忆） */
+  mainAgentOnly?: boolean;
   /**
    * deferred：不常驻 tools 列表，只在提醒里列出名字，模型用 tool_search 加载后才可调用（ADR 0002 §5）。
    * 用于不常用、schema 又大的工具（媒体、PPT、MCP），避免挤占上下文和干扰工具选择。

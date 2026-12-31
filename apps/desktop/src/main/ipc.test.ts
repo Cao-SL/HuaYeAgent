@@ -1,5 +1,6 @@
 import type { BrowserWindow, WebContents } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MEMORY_MAX_PER_SCOPE, type MemoryRecord } from '@huaye/shared';
 import { Store } from '@huaye/storage';
 import type { EventName } from '../shared/api';
 
@@ -163,6 +164,52 @@ it('回答提问：校验后交给等待中的提问，结果原样返回', asyn
     await expect(call('chat.answerQuestion', bad)).rejects.toThrow('参数无效');
   }
   expect(answerQuestion).toHaveBeenCalledTimes(2);
+});
+
+describe('记忆', () => {
+  const note = { scope: 'global', type: 'user', title: ' 称呼 ', content: '叫我小林' };
+  const changed = { event: 'memory:changed', payload: null, from: null };
+
+  it('增删改和撤销都通知所有窗口，发起的也在内；用户存的记为 user', async () => {
+    const m = (await call('memory.save', note)) as MemoryRecord;
+    expect(m).toMatchObject({ title: '称呼', description: '', source: 'user' });
+    const edited = (await call('memory.save', { ...note, id: m.id, description: '摘要' })) as MemoryRecord;
+    expect(edited).toMatchObject({ id: m.id, description: '摘要' });
+    expect(await call('memory.list')).toEqual([edited]);
+    await call('memory.delete', m.id);
+    expect(await call('memory.list')).toEqual([]);
+    await call('memory.restore', edited);
+    expect(await call('memory.list')).toEqual([edited]);
+    expect(sent).toEqual([changed, changed, changed, changed]);
+  });
+
+  it('项目记忆归父项目；项目不存在时不能新建，但它留下的记忆还能改', async () => {
+    const p = store.addProject({ name: 'app', path: 'D:/app' });
+    const copy = store.addWorktreeProject(p.id, { name: 'x', path: 'D:/app/x', branch: 'x' });
+    const input = { ...note, scope: 'project', projectId: copy.id };
+    const m = (await call('memory.save', input)) as MemoryRecord;
+    expect(m.projectId).toBe(p.id);
+    store.removeProject(p.id);
+    await expect(call('memory.save', { ...input, projectId: p.id })).rejects.toThrow('项目不存在');
+    expect(await call('memory.save', { ...input, projectId: p.id, id: m.id, content: '改' })).toMatchObject({ id: m.id, projectId: p.id, content: '改' });
+  });
+
+  it('失败时给出看得懂的原因，不通知', async () => {
+    await expect(call('memory.save', { ...note, id: 'gone' })).rejects.toThrow('已经不在了');
+    for (let i = 0; i < MEMORY_MAX_PER_SCOPE; i++) store.saveMemory({ scope: 'global', type: 'user', title: `${i}`, description: '', content: 'x', source: 'user' });
+    await expect(call('memory.save', note)).rejects.toThrow(`${MEMORY_MAX_PER_SCOPE} 条`);
+    expect(sent).toEqual([]);
+  });
+
+  it('拒绝不合规的参数', async () => {
+    const m = (await call('memory.save', note)) as MemoryRecord;
+    for (const bad of [{ ...note, title: '' }, { ...note, title: 'x'.repeat(81) }, { ...note, scope: 'project' }, { ...note, type: 'x' }]) {
+      await expect(call('memory.save', bad)).rejects.toThrow('参数无效');
+    }
+    for (const bad of [{ ...m, id: '../x' }, { ...m, source: 'x' }, { ...m, projectId: 'p' }, { ...m, scope: 'project' }, { ...m, extra: 1 }, { ...m, content: 'x'.repeat(4001) }]) {
+      await expect(call('memory.restore', bad)).rejects.toThrow('参数无效');
+    }
+  });
 });
 
 it('要导出的内容已经不在时报错，不能和用户取消一样悄悄结束', async () => {

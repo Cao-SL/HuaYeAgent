@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { messageText, type AgentEvent, type ConversationRecord, type InboundMessage, type MessageSource } from '@huaye/shared';
+import { MockProvider } from '@huaye/providers';
 import { Store } from '@huaye/storage';
 import { AgentService } from './agent-service';
 import { AssetStore } from './assets';
@@ -15,6 +16,7 @@ import { ProviderService } from './provider-service';
 import { SkillsService } from './skills-service';
 import type { HostToolFactory } from './tools';
 import { askTools } from './tools/ask-tools';
+import { memoryTools } from './tools/memory-tools';
 import type { WebService } from './web-service';
 import { wire } from '../../../../packages/claude-cli/src/testing/wire';
 
@@ -61,6 +63,7 @@ beforeEach(async () => {
   });
 });
 afterEach(() => vi.unstubAllEnvs());
+afterEach(() => vi.restoreAllMocks());
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
 
 /** 标题已定，免得运行结束后还有一次生成标题的请求在后台跑 */
@@ -185,7 +188,7 @@ describe('Claude CLI 引擎', () => {
     return store.createConversation({ title: 't', providerId: p.id, model: 'claude-test' });
   }
   const calls = async () =>
-    (await readFile(join(dir, 'dump.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { args: string[]; prompt: string; content: Array<{ type: string; source?: { data: string } }>; env: Record<string, string> });
+    (await readFile(join(dir, 'dump.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { args: string[]; prompt: string; system?: string; content: Array<{ type: string; source?: { data: string } }>; env: Record<string, string> });
   const png = { name: 'a.png', mimeType: 'image/png', data: Buffer.from('img').toString('base64') };
 
   it('带图片的消息交给 CLI，之后的轮次继续用 CLI 并续接会话', async () => {
@@ -203,6 +206,28 @@ describe('Claude CLI 引擎', () => {
     expect(replies.map((m) => [m.meta?.engine, m.meta?.engineFallback])).toEqual([['cli', undefined], ['cli', undefined]]);
     // 每一轮运行期间登记为忙、结束后恢复：运行中更新 CLI 会撞上被锁住的文件。第一个 false 是首次检测完成时发的
     expect(cliBusy.filter((b, i) => b !== cliBusy[i - 1])).toEqual([false, true, false, true, false]);
+  });
+
+  it('记忆：内容和用法都随提示词交给 CLI，不附在每轮的消息里；工具用 CLI 里的名字；关掉后都没有', async () => {
+    store.saveMemory({ scope: 'global', type: 'user', title: '称呼', description: '', content: '叫我小林', source: 'user' });
+    // 超过额度的一条只带标题，并告诉模型用哪个工具取正文
+    for (const title of ['长一', '长二']) store.saveMemory({ scope: 'global', type: 'project', title, description: '', content: '长'.repeat(4000), source: 'user' });
+    const c = await claude(say('a', '好的'));
+    const ask = async () => {
+      await agent.send({ conversationId: c.id, text: '你好' });
+      await idle();
+      return (await calls()).at(-1)!;
+    };
+    const first = await ask();
+    expect(first.system).toContain('mcp__huaye__memory_save');
+    expect(first.system).toContain('叫我小林');
+    expect(first.system).toContain('mcp__huaye__memory_read');
+    // 续接的会话里每轮都附一遍会越积越多
+    expect(JSON.stringify(first.content)).not.toContain('叫我小林');
+    store.updateSettings({ memoryEnabled: false });
+    const second = await ask();
+    expect(second.system ?? '').not.toContain('记忆');
+    expect(JSON.stringify(second.content)).not.toContain('叫我小林');
   });
 
   it('额外的文件夹：交给 CLI、写进提示词，修改自动放行并记入检查点', async () => {
@@ -312,6 +337,90 @@ describe('提问', () => {
     useQuestions(onWaiting);
     await callTool(open(project.id).id, 'task', { description: '调研', prompt: `/tool ask_user ${JSON.stringify(ask)}` });
     expect(onWaiting).not.toHaveBeenCalled();
+  });
+});
+
+describe('记忆', () => {
+  vi.setConfig({ testTimeout: 30_000 });
+  const note = { scope: 'project', type: 'project', title: '包管理器', content: '只用 pnpm' };
+  const useMemory = () => (hostTools = memoryTools({ store, enabled: () => store.getSettings().memoryEnabled, changed: () => undefined }));
+  const contextOf = (id: string) => store.listMessages(id).findLast((m) => m.role === 'user' && m.meta?.context)?.meta?.context?.memory;
+  /** 发给模型的每次请求 */
+  const requests = () => vi.spyOn(MockProvider.prototype, 'stream');
+
+  it('计划模式下也能存，不出审批；下一个会话带上，独立副本里也看得到，别的项目和没有项目的看不到', async () => {
+    useMemory();
+    const { project, open, callTool } = projectChat(dir, { mode: 'plan' });
+    const approvals = vi.fn();
+    onEvent = (e) => {
+      if (e.type === 'approval_request') approvals();
+    };
+    const first = open(project.id);
+    expect(await callTool(first.id, 'memory_save', note)).toMatchObject({ isError: false, text: expect.stringContaining('已存为新的记忆') as string });
+    expect(approvals).not.toHaveBeenCalled();
+    expect(contextOf(first.id)).toBeUndefined();
+    const result = store.listMessages(first.id).flatMap((m) => m.content).find((b) => b.type === 'tool_result');
+    expect(result).toMatchObject({ display: [{ type: 'memory_note', action: 'created', title: '包管理器' }] });
+
+    const copyPath = join(dir, 'copy');
+    const otherPath = join(dir, 'other');
+    await mkdir(copyPath);
+    await mkdir(otherPath);
+    const copy = store.addWorktreeProject(project.id, { name: 'x', path: copyPath, branch: 'x' });
+    const other = store.addProject({ name: 'other', path: otherPath });
+    const seen = async (projectId?: string) => {
+      const c = projectId ? open(projectId) : conversation('mock://fast');
+      await agent.send({ conversationId: c.id, text: '你好' });
+      await idle();
+      return contextOf(c.id);
+    };
+    expect(await seen(project.id)).toContain('只用 pnpm');
+    expect(await seen(copy.id)).toContain('只用 pnpm');
+    expect(await seen(other.id)).toBeUndefined();
+    expect(await seen()).toBeUndefined();
+  });
+
+  it('发给模型的请求里有工具、用法和内容；关掉总开关后三样都没有，并说明之前的不算数', async () => {
+    useMemory();
+    const { project, open } = projectChat(dir);
+    store.saveMemory({ scope: 'global', type: 'user', title: '称呼', description: '', content: '叫我小林', source: 'user' });
+    const spy = requests();
+    const c = open(project.id);
+    const ask = async () => {
+      spy.mockClear();
+      await agent.send({ conversationId: c.id, text: '你好' });
+      await idle();
+      const req = spy.mock.calls[0]![0];
+      return { system: req.system ?? '', tools: (req.tools ?? []).map((t) => t.name).filter((n) => n.startsWith('memory_')), last: JSON.stringify(req.messages.at(-1)?.content) };
+    };
+    const on = await ask();
+    expect(on.tools).toEqual(['memory_delete', 'memory_read', 'memory_save']);
+    expect(on.system).toContain('## 记忆');
+    expect(on.system).not.toContain('叫我小林');
+    expect(on.last).toContain('叫我小林');
+    // 没有变化就不重复给
+    const again = await ask();
+    expect(again.system).toBe(on.system);
+    expect(again.last).not.toContain('叫我小林');
+
+    store.updateSettings({ memoryEnabled: false });
+    const off = await ask();
+    expect(off.tools).toEqual([]);
+    expect(off.system).not.toContain('## 记忆');
+    expect(off.last).toContain('记忆已关闭或已清空');
+    expect(store.listMemories()).toHaveLength(1);
+  });
+
+  it('子代理看得到记忆、能读，拿不到存和删', async () => {
+    useMemory();
+    const { project, open, callTool } = projectChat(dir);
+    store.saveMemory({ scope: 'global', type: 'user', title: '称呼', description: '', content: '叫我小林', source: 'user' });
+    const spy = requests();
+    await callTool(open(project.id).id, 'task', { description: '调研', prompt: '看看代码', subagent_type: 'general' });
+    const sub = spy.mock.calls.map(([r]) => r).find((r) => r.system?.includes('## 子代理'))!;
+    expect(sub.tools?.map((t) => t.name).filter((n) => n.startsWith('memory_'))).toEqual(['memory_read']);
+    expect(sub.system).not.toContain('## 记忆');
+    expect(JSON.stringify(sub.messages[0]?.content)).toContain('叫我小林');
   });
 });
 

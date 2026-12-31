@@ -34,6 +34,8 @@ let app: ElectronApplication | undefined;
 let win: Page;
 let dir: string;
 let project: string;
+/** 这条用例预期由哪个引擎运行；每条用例开始时重置为 cli */
+let expectedEngine: 'cli' | 'builtin' = 'cli';
 
 test.skip(!ready, '需要 HUAYE_LIVE_ENV_FILE 指向含 ANTHROPIC_API_KEY 的文件，并且本机能运行 claude');
 
@@ -104,7 +106,8 @@ async function finishedTurn(conversationId: string, before: ReadonlySet<string>)
   const end = turn.findLast((m) => m.role === 'assistant' && m.meta?.runEnd)?.meta;
   if (!end?.runEnd) return undefined;
   // 先看引擎：退回内置引擎时也可能正常回复，那不算验证了 CLI
-  expect(end.engine, `应由 CLI 运行，退回原因：${end.engineFallback ?? '无'}；错误：${scrub(end.runEnd.error ?? '无')}`).toBe('cli');
+  // 自研引擎运行的消息不记引擎
+  expect(end.engine ?? 'builtin', `应由 ${expectedEngine} 运行，退回原因：${end.engineFallback ?? '无'}；错误：${scrub(end.runEnd.error ?? '无')}`).toBe(expectedEngine);
   expect(end.runEnd.reason, `这一轮没有正常结束：${scrub(end.runEnd.error ?? '没有错误信息')}`).toBe('done');
   return turn;
 }
@@ -175,6 +178,7 @@ async function pickEffort(level: '关' | '低'): Promise<void> {
 }
 
 test.afterEach(async () => {
+  expectedEngine = 'cli';
   if (!app) return;
   await closeApp(app);
   app = undefined;
@@ -306,3 +310,31 @@ test('官方端点，提问卡：Claude 经 CLI 向用户提问，等一段时�
   await expect(win.locator('main').getByText('喜欢哪种颜色？').first()).toBeVisible();
   await expect(win.locator('main').getByRole('radio')).toHaveCount(0);
 });
+
+// 记忆要跨会话才算数：第一个会话里存，第二个会话里只靠带上的记忆回答，分支名不出现在第二个会话的提问里。
+// 要记的不能是口令、密钥这类东西：按提示词里的说明，模型会拒绝存（实测如此）
+for (const engine of ['cli', 'builtin'] as const) {
+  test(`官方端点，记忆（${engine === 'cli' ? 'Claude CLI 引擎' : '自研引擎'}）：一个会话里记住，另一个会话里答得出`, async () => {
+    test.setTimeout(LONG_TEST_TIMEOUT);
+    const first = await open();
+    await expectOpened();
+    const conv = await call('conversations', 'get', first);
+    if (engine === 'builtin') {
+      expectedEngine = 'builtin';
+      await call('providers', 'setModelEngine', conv!.providerId!, model, 'builtin');
+    }
+    await askTurn(first, '记住：我们团队的发布分支固定叫 release/kiwi-5823，不叫 main。', SHORT_REPLY_TIMEOUT);
+    const saved = await call('memory', 'list');
+    expect(saved.map((m) => m.content + m.title + m.description).join('\n'), '没有存下记忆').toContain('kiwi-5823');
+    expect(saved.every((m) => m.source === 'ai')).toBe(true);
+    await expect(win.locator('main').getByRole('button', { name: /^(记住了|更新了记忆)：/ }).first()).toBeVisible();
+
+    const second = await call('conversations', 'create', { projectId: conv!.projectId, providerId: conv!.providerId, model, mode: 'ask' });
+    await call('conversations', 'update', second.id, { title: '第二个会话' });
+    await win.reload();
+    await win.locator('aside').getByText('第二个会话').first().click();
+    await expect(win.locator('aside [data-row-main][aria-current="page"]')).toContainText('第二个会话');
+    const reply = await ask(second.id, '我们团队的发布分支叫什么？只回复分支名。');
+    expect(reply).toContain('kiwi-5823');
+  });
+}

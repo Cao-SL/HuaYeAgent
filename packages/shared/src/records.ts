@@ -167,6 +167,8 @@ export interface AppSettings {
   worktreeBranchPrefix: string;
   /** 每轮结束后在空输入框里给出建议的下一步；会额外发起一次很小的请求 */
   inputSuggestions: boolean;
+  /** 记忆：跨会话带上已存的笔记，并允许 AI 存新的。关掉后两样都停，已存的不删 */
+  memoryEnabled: boolean;
 }
 
 /** 单轮最大步数：默认值与设置里可选的档位。编程任务一次只调一个工具很常见，50 步不够用 */
@@ -187,6 +189,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   compactRatio: COMPACT_RATIO_DEFAULT,
   worktreeBranchPrefix: 'huaye/',
   inputSuggestions: true,
+  memoryEnabled: true,
 };
 
 /**

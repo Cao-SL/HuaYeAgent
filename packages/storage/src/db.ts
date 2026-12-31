@@ -214,6 +214,23 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_sched_runs_task ON scheduled_runs(task_id, started_at DESC);
   `,
+  // M7-02：跨会话的记忆。不给 project_id / conversation_id 加外键：项目从列表里移除、会话删掉之后，记下的内容还要留着
+  `
+  CREATE TABLE memories (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    project_id TEXT,
+    type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL,
+    source TEXT NOT NULL,
+    conversation_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_memories_scope ON memories(scope, project_id);
+  `,
 ];
 
 export type Db = DatabaseSync;

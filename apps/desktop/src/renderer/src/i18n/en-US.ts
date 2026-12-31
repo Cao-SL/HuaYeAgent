@@ -16,6 +16,7 @@ import { splitEn } from './parts/split';
 import { sideEn } from './parts/side';
 import { cliEn } from './parts/cli';
 import { questionsEn } from './parts/questions';
+import { memoryEn } from './parts/memory';
 import type { Messages } from './types';
 
 /** 英文文案：类型为 Messages，缺少或多出 key 都会编译报错。菜单项用 Title Case，其余用 sentence case。 */
@@ -889,4 +890,5 @@ export const enUS: Messages = {
   ...sideEn,
   ...cliEn,
   ...questionsEn,
+  ...memoryEn,
 };

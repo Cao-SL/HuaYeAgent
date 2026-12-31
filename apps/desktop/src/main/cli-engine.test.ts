@@ -9,12 +9,14 @@ import { defineTool, FileReadState, StepInterrupter, ToolRegistry, type AgentDep
 import { createPermissionChecker } from '@huaye/permissions';
 import { createGuardedFs } from '@huaye/sandbox';
 import type { AgentEvent, ApprovalResponse, CanonicalMessage, PermissionMode, ToolResultBlock } from '@huaye/shared';
+import { Store } from '@huaye/storage';
 import { createBuiltinTools, type ToolServices } from '@huaye/tools';
 import { buildCliSystemPrompt, hasUnsupportedAttachments, runCliTurn, withTurnContext } from './cli-engine';
 import { wire } from '../../../../packages/claude-cli/src/testing/wire';
 import { hostTools, startHostTools } from './cli-host-tools';
 import { PendingQuestions } from './pending-questions';
 import { askTools } from './tools/ask-tools';
+import { memoryTools } from './tools/memory-tools';
 
 const FAKE = fileURLToPath(new URL('../../../../packages/claude-cli/src/testing/fake-cli.mjs', import.meta.url));
 const user = (id: string, text: string): CanonicalMessage => ({ id, role: 'user', content: [{ type: 'text', text }], createdAt: 0 });
@@ -88,7 +90,7 @@ const slowPicture = defineTool<{ prompt: string }, ToolServices>({
   },
 });
 
-async function turn(steps: object[], o: { mode?: PermissionMode; answer?: ApprovalResponse['choice']; stopOnApproval?: AbortController; steerOnApproval?: boolean; steerOnProgress?: boolean; projectRoot?: string | null; questions?: PendingQuestions; interrupter?: StepInterrupter; env?: NodeJS.ProcessEnv } = {}) {
+async function turn(steps: object[], o: { mode?: PermissionMode; answer?: ApprovalResponse['choice']; stopOnApproval?: AbortController; steerOnApproval?: boolean; steerOnProgress?: boolean; projectRoot?: string | null; questions?: PendingQuestions; memory?: Store; interrupter?: StepInterrupter; env?: NodeJS.ProcessEnv } = {}) {
   pictureRuns.mockClear();
   const scenario = join(dir, 'scenario.json');
   const dump = join(dir, 'dump.jsonl');
@@ -98,6 +100,7 @@ async function turn(steps: object[], o: { mode?: PermissionMode; answer?: Approv
   tools.register(slowPicture);
   tools.register(report);
   if (o.questions) for (const t of askTools(o.questions)({ conversationId: 'c1', projectRoot: project })) tools.register(t);
+  if (o.memory) for (const t of memoryTools({ store: o.memory, enabled: () => true, changed: () => undefined })({ conversationId: 'c1', projectRoot: project })) tools.register(t);
   const interrupter = o.interrupter ?? new StepInterrupter();
   const events: AgentEvent[] = [];
   const outcomes: string[] = [];
@@ -298,6 +301,40 @@ describe('提问', () => {
   });
 });
 
+describe('记忆', () => {
+  const save = { scope: 'global', type: 'user', title: '称呼', content: '叫我小林' };
+  let store: Store;
+  beforeEach(() => {
+    store = new Store(':memory:');
+  });
+  afterEach(() => store.close());
+
+  it.each<PermissionMode>(['ask', 'plan'])('%s 模式：存、读、删都不出审批，展示块交给界面', async (mode) => {
+    const old = store.saveMemory({ scope: 'global', type: 'project', title: '旧约定', description: '', content: '旧约定的正文', source: 'user' });
+    const r = await turn(
+      [...call('t1', 'mcp__huaye__memory_save', save), ...call('t2', 'mcp__huaye__memory_read', { ids: [old.id] }), ...call('t3', 'mcp__huaye__memory_delete', { id: old.id }), ...done],
+      { mode, memory: store },
+    );
+    expect(r.events.some((e) => e.type === 'approval_request')).toBe(false);
+    expect(r.verdicts).toEqual(['allow', 'allow', 'allow']);
+    expect(r.outcomes).toEqual(['ok', 'ok', 'ok']);
+    expect(store.listMemories()).toMatchObject([{ ...save, source: 'ai', conversationId: 'c1' }]);
+    expect(r.toolResults).toMatchObject([
+      { name: 'memory_save', display: [{ type: 'memory_note', action: 'created', title: '称呼' }] },
+      { name: 'memory_read', content: [{ text: expect.stringContaining('旧约定的正文') as string }] },
+      { name: 'memory_delete', display: [{ type: 'memory_note', action: 'deleted', title: '旧约定' }] },
+    ]);
+  });
+
+  it('子代理不能存和删，可以读', async () => {
+    const m = store.saveMemory({ scope: 'global', type: 'user', title: 'x', description: '', content: '正文', source: 'user' });
+    const steps = [...call('t1', 'mcp__huaye__memory_save', save), ...call('t2', 'mcp__huaye__memory_delete', { id: m.id }), ...call('t3', 'mcp__huaye__memory_read', { ids: [m.id] })];
+    const r = await turn([...steps.map((s) => ('gate' in s ? { gate: { ...s.gate, agent_id: 'a1' } } : s)), ...done], { memory: store });
+    expect(r.toolResults.map((x) => !!x.isError)).toEqual([true, true, false]);
+    expect(store.listMemories()).toEqual([m]);
+  });
+});
+
 describe('startHostTools', () => {
   const registry = new ToolRegistry<ToolServices>().register(picture);
   const post = (url: string, token: string, body: object) =>
@@ -350,8 +387,20 @@ describe('上下文', () => {
   });
 
   it('目标被清除时告诉模型', () => {
-    expect(JSON.stringify(withTurnContext([user('u', 'x')], ctx, '旧目标'))).toContain('已清除会话目标');
-    expect(JSON.stringify(withTurnContext([user('u', 'x')], { ...ctx, goal: '新' }, '旧'))).not.toContain('已清除');
+    expect(JSON.stringify(withTurnContext([user('u', 'x')], ctx, { goal: '旧目标' }))).toContain('已清除会话目标');
+    expect(JSON.stringify(withTurnContext([user('u', 'x')], { ...ctx, goal: '新' }, { goal: '旧' }))).not.toContain('已清除');
+  });
+
+  it('记忆不随每轮的消息附带：它在系统提示词里，否则续接的会话里会越积越多', () => {
+    const memory = '- [m1]（用户）称呼';
+    expect(JSON.stringify(withTurnContext([user('u', 'x')], { ...ctx, memory }))).not.toContain('称呼');
+    expect(JSON.stringify(withTurnContext([user('u', 'x')], ctx, { goal: undefined }))).not.toContain('记忆');
+    const prompt = buildCliSystemPrompt({ memory: true, memories: memory });
+    expect(prompt).toContain('列在下面');
+    expect(prompt).toContain(`### 已有的记忆`);
+    expect(prompt).toContain(memory);
+    // 开关关着时，即使传了内容也不带
+    expect(buildCliSystemPrompt({ memory: false, memories: memory })).toBe('');
   });
 
   it('只有本轮消息里 CLI 传不了的附件才需要退回', () => {
@@ -368,6 +417,8 @@ describe('上下文', () => {
 
   it('系统提示词只含有内容的部分', () => {
     expect(buildCliSystemPrompt({ globalInstructions: ' ', custom: '角色' })).toBe('## 本会话的额外指示\n角色');
+    expect(buildCliSystemPrompt({ memory: false })).toBe('');
+    expect(buildCliSystemPrompt({ memory: true })).toMatch(/^## 记忆[\s\S]*mcp__huaye__memory_save[\s\S]*mcp__huaye__memory_delete/);
     expect(buildCliSystemPrompt({ extraDirs: '## 额外的文件夹\n- /lib', projectMemory: '用 pnpm' })).toMatch(/^## 额外的文件夹\n- \/lib\n\n## 项目说明/);
   });
 });
