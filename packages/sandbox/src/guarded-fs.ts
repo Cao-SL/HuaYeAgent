@@ -2,7 +2,7 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { glob as tinyglob } from 'tinyglobby';
 import { PathViolationError, type DirEntry, type FileStat, type GuardedFs } from '@huaye/shared';
-import { defaultSensitivePaths, isWithin, realpathNearest, realRoots, samePath, toSlash } from './path-guard';
+import { defaultSensitivePaths, isWithin, realpathNearest, realRoots, samePath, toSlash, touchesForeignHost } from './path-guard';
 
 export const DEFAULT_GLOB_IGNORES = ['node_modules', '.git', 'dist', 'out', 'build', '.next', 'coverage'];
 
@@ -45,6 +45,10 @@ class GuardedFsImpl implements GuardedFs {
     if (typeof p !== 'string' || p.length === 0) throw new PathViolationError(String(p), '路径不能为空');
     if (p.includes('\0')) throw new PathViolationError(p, '路径包含非法字符');
     const abs = path.resolve(this.cwd, p);
+    // 读取不限制范围时也拦：路径来自模型，Windows 一碰 \\主机\共享 就会把登录凭据发给那台主机
+    if (await touchesForeignHost(abs, [this.cwd, ...this.opts.readRoots, ...this.opts.writeRoots])) {
+      throw new PathViolationError(p, `不能访问其他主机上的网络路径：${p}`);
+    }
     const real = await realpathNearest(abs);
 
     const realSensitive = await realRoots(this.sensitive);

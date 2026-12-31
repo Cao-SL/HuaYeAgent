@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { PathViolationError, type ExecEvent, type ExecOptions, type SandboxExecutor } from '@huaye/shared';
 import { FIXED_ENV } from './env';
-import { isWithin, realpathNearest, toSlash } from './path-guard';
+import { isWithin, realpathNearest, toSlash, touchesForeignHost } from './path-guard';
 import { DEFAULT_MAX_OUTPUT_BYTES, killProcessTree, runProcess, type SpawnFn } from './process-runner';
 import { resolveProgram } from './win-program';
 
@@ -79,6 +79,9 @@ export class DockerExecutor implements SandboxExecutor {
 
   /** 宿主机 cwd → 容器内路径；cwd 必须位于工作区或额外挂载的目录内。 */
   async containerCwd(hostCwd: string): Promise<string> {
+    if (await touchesForeignHost(hostCwd, [this.opts.workspaceRoot, ...(this.opts.extraRoots ?? [])])) {
+      throw new PathViolationError(hostCwd, `命令工作目录不在工作区内：${hostCwd}`);
+    }
     const cwd = await realpathNearest(hostCwd);
     const mount = (await this.mounts()).find((m) => isWithin(cwd, m.host));
     if (!mount) throw new PathViolationError(hostCwd, `命令工作目录不在工作区内：${hostCwd}`);

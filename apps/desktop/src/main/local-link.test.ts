@@ -59,6 +59,15 @@ describe('planLocalLink', () => {
 
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+  it.runIf(process.platform === 'win32')('ignores links to another host without touching it', async () => {
+    const started = Date.now();
+    // .invalid 永远解析不出来：真去连的话每个都要等几秒才失败
+    for (const href of ['\\\\huaye-test.invalid\\share\\a.txt', '//huaye-test.invalid/share/a.txt', 'file://huaye-test.invalid/share/a.txt']) {
+      expect(await planLocalLink(href, { projectRoot: project, workspace })).toEqual({ kind: 'ignored' });
+    }
+    expect(Date.now() - started).toBeLessThan(1500);
+  });
+
   it('opens project text files in the panel, scripts included', async () => {
     expect(await planLocalLink('src/a.ts', { projectRoot: project, workspace })).toMatchObject({ kind: 'panel', rel: 'src/a.ts' });
     expect(await planLocalLink(join(project, 'run.bat'), { projectRoot: project, workspace })).toMatchObject({ kind: 'panel', rel: 'run.bat' });

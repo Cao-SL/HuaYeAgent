@@ -94,6 +94,20 @@ describe('GuardedFs 越界检查', () => {
     await expect(fs.writeText(path.join(outside, 'new.txt'), 'x')).rejects.toBeInstanceOf(PathViolationError);
   });
 
+  it.runIf(process.platform === 'win32')('Windows：别的主机上的网络路径不解析、不访问，读取不限制范围时也一样', async () => {
+    const unc = '\\\\huaye-test.invalid\\share\\a.txt';
+    const started = Date.now();
+    for (const fs of [make(), make({ readRoots: [] })]) {
+      // 报的是这一条而不是「不在范围内」，说明是在解析真实路径之前拦下的
+      await expect(fs.resolve(unc, 'read')).rejects.toThrow('不能访问其他主机上的网络路径');
+      await expect(fs.readText(unc)).rejects.toBeInstanceOf(PathViolationError);
+      await expect(fs.writeText(unc, 'x')).rejects.toBeInstanceOf(PathViolationError);
+      await expect(fs.readText('//huaye-test.invalid/share/a.txt')).rejects.toBeInstanceOf(PathViolationError);
+    }
+    // 真去连那台主机的话，每次都要等几秒才失败
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
   it('writeRoots 为空时禁止写入', async () => {
     const fs = make({ writeRoots: [] });
     await expect(fs.writeText('x.txt', 'x')).rejects.toBeInstanceOf(PathViolationError);
