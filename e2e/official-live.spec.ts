@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
+import { crc32, deflateSync } from 'node:zlib';
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import type { HuayeApi, HuayeBridge } from '../apps/desktop/src/shared/api';
 import { closeApp } from './close-app';
@@ -23,6 +24,10 @@ const electronPath = createRequire(import.meta.url)('electron') as string;
 const TEST_TIMEOUT = 180_000;
 /** 比单条用例的上限短，超时时还来得及报出原因 */
 const REPLY_TIMEOUT = 130_000;
+/** 一条用例里要等两段时用：两段加上启动应用仍在上限之内 */
+const LONG_TEST_TIMEOUT = 240_000;
+const SHORT_REPLY_TIMEOUT = 90_000;
+const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
 
 let app: ElectronApplication | undefined;
 let win: Page;
@@ -32,6 +37,7 @@ let project: string;
 test.skip(!ready, '需要 HUAYE_LIVE_ENV_FILE 指向含 ANTHROPIC_API_KEY 的文件，并且本机能运行 claude');
 
 type Api = { [N in keyof HuayeApi]: HuayeApi[N] };
+type Message = Awaited<ReturnType<HuayeApi['conversations']['messages']>>[number];
 
 /** 错误信息会进测试报告，里面不能有 key */
 const scrub = (text: string): string => (apiKey ? text.replaceAll(apiKey, '***') : text);
@@ -80,36 +86,91 @@ async function open(baseURL?: string): Promise<string> {
   return conv.id;
 }
 
-/** 从输入框发一条消息，等这一轮结束，确认由 CLI 运行且正常完成，返回助手说的全部文字 */
-async function ask(conversationId: string, text: string): Promise<string> {
-  const box = win.locator('main textarea').last();
-  await box.fill(text);
-  await box.press('Enter');
+const composer = () => win.locator('main textarea').last();
+const plainText = (m: Message): string => m.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
+/** 只取助手说的话：提问里可能就有要找的词 */
+const replyText = (messages: Message[]): string => scrub(messages.filter((m) => m.role === 'assistant').map(plainText).join('\n'));
 
+/** 读项目内的文件多半直接放行，但模型可能换别的做法，那时会弹审批。点之前卡片可能刚好消失，下一轮再看 */
+async function allowIfAsked(): Promise<void> {
   const allow = win.getByRole('group', { name: '需要你的批准' }).getByRole('button', { name: /^允许/ }).first();
-  const deadline = Date.now() + REPLY_TIMEOUT;
-  while (Date.now() < deadline) {
-    const replies = (await call('conversations', 'messages', conversationId)).filter((m) => m.role === 'assistant');
-    const end = replies.findLast((m) => m.meta?.runEnd)?.meta;
-    if (end?.runEnd) {
-      // 先看引擎：退回内置引擎时也可能正常回复，那不算验证了 CLI
-      expect(end.engine, `应由 CLI 运行，退回原因：${end.engineFallback ?? '无'}；错误：${scrub(end.runEnd.error ?? '无')}`).toBe('cli');
-      expect(end.runEnd.reason, `这一轮没有正常结束：${scrub(end.runEnd.error ?? '没有错误信息')}`).toBe('done');
-      return scrub(replies.flatMap((m) => m.content.flatMap((b) => (b.type === 'text' ? [b.text] : []))).join('\n'));
-    }
-    // 读项目内的文件多半直接放行，但模型可能换别的做法，那时会弹审批。点之前卡片可能刚好消失，下一轮再看
-    if (await allow.isVisible()) await allow.click({ timeout: 3_000 }).catch(() => undefined);
-    await win.waitForTimeout(500);
-  }
-  throw new Error(`等了 ${REPLY_TIMEOUT / 1000} 秒，这一轮还没有结束`);
+  if (await allow.isVisible()) await allow.click({ timeout: 3_000 }).catch(() => undefined);
 }
 
+/** 这一轮已结束就确认由 CLI 运行且正常完成，返回本轮的全部消息；没结束返回 undefined。before 是发送之前已有的消息 */
+async function finishedTurn(conversationId: string, before: ReadonlySet<string>): Promise<Message[] | undefined> {
+  const turn = (await call('conversations', 'messages', conversationId)).filter((m) => !before.has(m.id));
+  const end = turn.findLast((m) => m.role === 'assistant' && m.meta?.runEnd)?.meta;
+  if (!end?.runEnd) return undefined;
+  // 先看引擎：退回内置引擎时也可能正常回复，那不算验证了 CLI
+  expect(end.engine, `应由 CLI 运行，退回原因：${end.engineFallback ?? '无'}；错误：${scrub(end.runEnd.error ?? '无')}`).toBe('cli');
+  expect(end.runEnd.reason, `这一轮没有正常结束：${scrub(end.runEnd.error ?? '没有错误信息')}`).toBe('done');
+  return turn;
+}
+
+async function waitTurn(conversationId: string, before: ReadonlySet<string>, timeout: number): Promise<Message[]> {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const turn = await finishedTurn(conversationId, before);
+    if (turn) return turn;
+    await allowIfAsked();
+    await win.waitForTimeout(500);
+  }
+  throw new Error(`等了 ${timeout / 1000} 秒，这一轮还没有结束`);
+}
+
+/** 从输入框发一条消息，等这一轮结束，返回本轮的全部消息 */
+async function askTurn(conversationId: string, text: string, timeout = REPLY_TIMEOUT): Promise<Message[]> {
+  const before = new Set((await call('conversations', 'messages', conversationId)).map((m) => m.id));
+  await composer().fill(text);
+  await composer().press('Enter');
+  return waitTurn(conversationId, before, timeout);
+}
+
+const ask = async (conversationId: string, text: string): Promise<string> => replyText(await askTurn(conversationId, text));
+
 /** 消息里有还不够，界面上也要看得到回复和引擎标记 */
-async function expectShown(marker: string): Promise<void> {
+async function expectShown(marker: string | RegExp): Promise<void> {
   const shown = win.locator('main').getByText(marker).last();
   await expect(shown).toBeVisible();
   await shown.hover();
   await expect(win.locator('main').getByText('CLI', { exact: true }).first()).toBeVisible();
+}
+
+/** 现场生成纯色 PNG，仓库里不必放二进制文件 */
+function solidPng(size: number, rgb: [number, number, number]): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header.set([8, 2], 8); // 每通道 8 位、RGB
+  // 每行开头的 0 表示该行不做滤波
+  const row = Buffer.from([0, ...Array.from({ length: size }, () => rgb).flat()]);
+  const pixels = deflateSync(Buffer.concat(Array.from({ length: size }, () => row)));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', pixels), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** 欢迎页也有输入框，切到会话时会换成另一个；没等它换好就附文件或开菜单，操作会落在旧的上面 */
+async function expectOpened(): Promise<void> {
+  await expect(win.locator('aside [data-row-main][aria-current="page"]')).toContainText('官方端点会话');
+  await expect(composer()).toBeVisible();
+}
+
+/** 用快捷键打开思考强度菜单并选一档，等模型按钮上的文字跟着变：发送时用的就是它显示的那份设置 */
+async function pickEffort(level: '关' | '低'): Promise<void> {
+  await win.keyboard.press(`${MOD}+Shift+e`);
+  const menu = win.getByRole('menu');
+  await menu.getByRole('menuitemradio', { name: new RegExp(`^${level}`) }).click();
+  await expect(menu).toHaveCount(0);
+  // 选「关」时按钮上只剩模型名
+  await expect(win.getByRole('button', { name: level === '关' ? /^模型：(?!.*思考强度)/ : new RegExp(`^模型：.*思考强度：${level}$`) })).toBeVisible();
 }
 
 test.afterEach(async () => {
@@ -143,4 +204,75 @@ test('官方端点，手动填官方地址：Claude 经 CLI 回复', async () =>
   const reply = await ask(conversationId, '把 PONG 和 4412 用一个英文短横线连起来，中间不留空格。只回复连好的结果，不要用工具。');
   expect(reply).toContain('PONG-4412');
   await expectShown('PONG-4412');
+});
+
+test('官方端点，附上图片：Claude 经 CLI 说出图片颜色', async () => {
+  test.setTimeout(TEST_TIMEOUT);
+  const conversationId = await open();
+  await expectOpened();
+  // 放在项目外、名字里不带颜色：答对只能是因为看到了附件
+  const file = join(dir, 'sample.png');
+  writeFileSync(file, solidPng(64, [255, 0, 0]));
+  // 「添加附件」点的就是这个隐藏的文件框，直接给它文件，不弹系统对话框
+  await win.locator('main input[type="file"]').setInputFiles(file);
+  // 附件是异步读入的，缩略图出来之前发送会漏掉图片
+  await expect(win.locator('main').getByAltText('sample.png')).toBeVisible();
+
+  const turn = await askTurn(conversationId, '这张图主要是什么颜色？只回答一个英文单词');
+  expect(turn.some((m) => m.role === 'user' && m.content.some((b) => b.type === 'image')), '发出的消息里应带着图片').toBe(true);
+  expect(replyText(turn)).toMatch(/\bred\b/i);
+  await expect(win.locator('main').getByAltText('附件图片')).toBeVisible();
+  await expectShown(/\bred\b/i);
+});
+
+test('官方端点，切换思考强度：开到「低」和「关」都能回答，关闭时不留思考内容', async () => {
+  test.setTimeout(LONG_TEST_TIMEOUT);
+  const conversationId = await open();
+  await expectOpened();
+  const question = '17 乘 23 等于多少，只回答数字';
+
+  // 默认是「关」，先选别的档才算切换过。模型可以不思考，所以不要求一定有思考内容
+  await pickEffort('低');
+  expect(replyText(await askTurn(conversationId, question, SHORT_REPLY_TIMEOUT))).toContain('391');
+
+  // 界面还在运行状态时发送会变成排队，不是新的一轮
+  await expect(win.getByRole('button', { name: '停止生成' })).toHaveCount(0);
+  await pickEffort('关');
+  const off = await askTurn(conversationId, question, SHORT_REPLY_TIMEOUT);
+  expect(replyText(off)).toContain('391');
+  expect(off.flatMap((m) => m.content).filter((b) => b.type === 'thinking').length, '选「关」后这一轮不应留下思考内容').toBe(0);
+  await expectShown('391');
+});
+
+test('官方端点，命令执行中立即插话：Claude 经 CLI 停下命令，按新消息回复', async () => {
+  test.setTimeout(LONG_TEST_TIMEOUT);
+  const conversationId = await open();
+  const started = join(project, 'start.txt');
+  await composer().fill('只用 Bash 工具在前台运行这条命令，不要做别的：echo start > start.txt; sleep 20; echo late > late.txt');
+  await composer().press('Enter');
+
+  // 等命令真的跑起来：停在审批上就插话，测到的是另一种情形
+  const none: ReadonlySet<string> = new Set();
+  const deadline = Date.now() + SHORT_REPLY_TIMEOUT;
+  while (!existsSync(started)) {
+    if (Date.now() > deadline) throw new Error(`等了 ${SHORT_REPLY_TIMEOUT / 1000} 秒，命令还没有开始执行`);
+    const ended = await finishedTurn(conversationId, none);
+    if (ended) throw new Error(`命令没有执行，这一轮就结束了：${replyText(ended)}`);
+    await allowIfAsked();
+    await win.waitForTimeout(300);
+  }
+
+  await composer().fill('改主意了：不要等，也不要再运行任何东西，只回复单词 KIWI');
+  // 只按 Enter 是排队，要等命令跑完才轮到；加上修饰键才是立即插话
+  await composer().press(`${MOD}+Enter`);
+  const isSteer = (m: Message): boolean => m.role === 'user' && plainText(m).includes('KIWI');
+  // 等待时间比命令里的 sleep 短：消息在命令跑完之前就接上了，才说明是打断而不是排队
+  await expect
+    .poll(async () => (await call('conversations', 'messages', conversationId)).some(isSteer), { message: '插话应马上接进对话', timeout: 15_000 })
+    .toBe(true);
+  expect(existsSync(join(project, 'late.txt')), '插话接上时命令不应已经跑完').toBe(false);
+
+  const turn = await waitTurn(conversationId, none, SHORT_REPLY_TIMEOUT);
+  expect(replyText(turn.slice(turn.findIndex(isSteer) + 1))).toContain('KIWI');
+  await expectShown('KIWI');
 });
