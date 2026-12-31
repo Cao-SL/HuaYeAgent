@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState, type ReactElement } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -29,11 +29,12 @@ import {
   Spinner,
   Textarea,
   cn,
+  formatShortcut,
   toast,
 } from '@huaye/ui';
 import type { GitStatus } from '../../../../shared/api';
-import { api, modKey, onEvent } from '../../lib/api';
-import { useApp } from '../../stores/app';
+import { api, onEvent } from '../../lib/api';
+import { useActiveConversation, useApp } from '../../stores/app';
 import {
   DetailHeader,
   FileIcon,
@@ -46,7 +47,13 @@ import {
   rowClass,
   useDebouncedCallback,
 } from './shared';
+import { gitLayout, type GitLayout } from './pane-layout';
+import { PrCard, PrRow, usePrEntry } from './PrCard';
+import { CommentCount, ReviewShell, useDiffReview } from './ReviewBar';
 import { useT, type MessageKey } from '../../i18n';
+
+/** 极矮布局里提交说明的高度，等于旁边按钮的高度（h-7） */
+const COMPACT_MESSAGE_HEIGHT = 28;
 
 /** 提交说明按项目暂存在模块级：切页签或关面板不会丢 */
 const messages = new Map<string, string>();
@@ -87,8 +94,35 @@ function split(status: GitStatus): { staged: Entry[]; changes: Entry[] } {
   return { staged, changes };
 }
 
-export function GitTab({ projectId, active }: { projectId: string; active: boolean }): ReactElement {
+function PrArea({ layout, projectId, conversationId }: { layout: GitLayout; projectId: string; conversationId?: string }): ReactElement {
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  // 在外层也登记一次：拖动面板高度时一行和卡片会互相替换，不能因此重新取数
+  usePrEntry(projectId, el);
+  return (
+    <div
+      ref={setEl}
+      className={cn('border-b border-border empty:hidden', layout === 'full' ? 'max-h-1/2 min-h-0 overflow-y-auto p-2' : 'h-9 shrink-0', layout === 'compact' && 'order-1')}
+    >
+      {layout === 'full' ? (
+        <PrCard projectId={projectId} conversationId={conversationId} />
+      ) : (
+        <PrRow projectId={projectId} conversationId={conversationId} />
+      )}
+    </div>
+  );
+}
+
+export function GitTab(props: { projectId: string; active: boolean }): ReactElement {
+  return (
+    <ReviewShell>
+      <GitChanges {...props} />
+    </ReviewShell>
+  );
+}
+
+function GitChanges({ projectId, active }: { projectId: string; active: boolean }): ReactElement {
   const t = useT();
+  const conversationId = useActiveConversation()?.id;
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessageState] = useState(() => messages.get(projectId) ?? '');
@@ -98,6 +132,22 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
   const [target, setTarget] = useState<{ path: string; staged: boolean } | null>(null);
   const [branches, setBranches] = useState<{ current: string; all: string[] } | null>(null);
   const [folded, setFolded] = useState<{ staged: boolean; changes: boolean }>({ staged: false, changes: false });
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+  const [layout, setLayout] = useState<GitLayout>('full');
+  const compact = layout === 'compact';
+
+  // 画之前先量一次，免得矮面板里先闪一下整张卡片
+  useLayoutEffect(() => {
+    if (!root) return;
+    const measure = (): void => {
+      // 隐藏时高度是 0，保持原样
+      if (root.clientHeight) setLayout(gitLayout(root.clientHeight));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [root]);
 
   const setMessage = (v: string): void => {
     setMessageState(v);
@@ -238,7 +288,9 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
   const commitLabel = staged.length > 0 ? t('git.commitFiles', { count: staged.length }) : t('git.commitAll');
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    // 极矮时整个视图一起滚动，提交行始终贴在视口里，PR 行和文件列表排在它下面。
+    // 只用 order 换位置、不动节点：挪动节点会重新读取 PR，输入框也会丢掉焦点。reading-flow 让 Tab 键按看到的顺序走
+    <div ref={setRoot} className={cn('flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto', compact && 'scroll-pt-9 [reading-flow:flex-visual]')}>
       <Toolbar>
         <DropdownMenu
           onOpenChange={(o) => {
@@ -283,15 +335,25 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
         <IconButton label={t('common.refresh')} size="sm" icon={<RefreshCw />} onClick={() => void reload()} />
       </Toolbar>
 
-      <div className="flex shrink-0 flex-col gap-2 border-b border-border p-2">
+      <PrArea layout={layout} projectId={projectId} conversationId={conversationId} />
+
+      {/* 提交说明很长时先压缩输入框（压缩后里面要能滚动），给文件列表留出位置 */}
+      <div
+        className={cn(
+          'flex gap-2 border-b border-border px-2',
+          // 上下都贴边：连工具栏加这一行都放不下时，它盖住工具栏也要露出来
+          compact ? 'sticky inset-y-0 z-10 h-9 shrink-0 items-center bg-surface' : 'min-h-28 flex-col py-2',
+        )}
+      >
         <Textarea
           autoResize
-          rows={2}
-          maxHeight={160}
+          rows={compact ? 1 : 2}
+          // 单行时与旁边的按钮同高；写了多行的说明不会丢，在里面滚动
+          maxHeight={compact ? COMPACT_MESSAGE_HEIGHT : 160}
           value={message}
-          placeholder={t('git.message.placeholder', { mod: modKey })}
+          placeholder={t('git.message.placeholder', { keys: formatShortcut('Mod+Enter') })}
           aria-label={t('git.message')}
-          className="selectable"
+          className={cn('selectable', compact ? 'flex-1 py-1! leading-snug! placeholder:truncate' : 'min-h-14 overflow-y-auto!')}
           onChange={(e) => setMessage(e.target.value)}
           onKeyDown={(e) => {
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -302,16 +364,17 @@ export function GitTab({ projectId, active }: { projectId: string; active: boole
         />
         <Button
           variant="primary"
+          className={cn('shrink-0', compact && 'max-w-1/2')}
           icon={<GitCommitHorizontal />}
           loading={committing}
           disabled={!canCommit}
           onClick={() => void commit()}
         >
-          {commitLabel}
+          <span className="truncate">{commitLabel}</span>
         </Button>
       </div>
 
-      <ScrollArea className="flex-1 px-1.5 py-1">
+      <ScrollArea className={cn('px-1.5 py-1', compact ? 'order-2 shrink-0 overflow-visible!' : 'min-h-16 flex-1')}>
         {staged.length === 0 && changes.length === 0 ? (
           <EmptyState icon={<Check />} title={t('git.clean')} description={t('git.clean.desc')} />
         ) : (
@@ -410,7 +473,7 @@ function Section({
         <button
           type="button"
           aria-expanded={!folded}
-          className="flex min-w-0 flex-1 items-center gap-1 rounded-sm text-left text-xs font-medium text-secondary outline-none focus-visible:outline-2 focus-visible:outline-accent"
+          className="flex min-w-0 flex-1 items-center gap-1 rounded-sm text-left text-xs font-medium text-secondary focus-visible:outline-2 focus-visible:outline-accent"
           onClick={onToggle}
         >
           <ChevronRight
@@ -450,6 +513,8 @@ function GitRow({
       title={`${entry.path} · ${statusLabel}`}
       onClick={onOpen}
       onKeyDown={(e) => {
+        // 行内按钮的回车和空格会冒泡到这里，不拦下就变成打开差异，按钮用键盘按不动
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onOpen();
@@ -457,8 +522,9 @@ function GitRow({
       }}
     >
       <FileIcon name={entry.path} className="text-secondary" />
-      <span className="git-name shrink-0 truncate">{baseName(entry.path)}</span>
+      <span className="git-name max-w-[70%] shrink-0 truncate">{baseName(entry.path)}</span>
       <span className="min-w-0 flex-1 truncate text-xs text-tertiary">{dirName(entry.path)}</span>
+      <CommentCount file={entry.path} />
       {busy ? (
         <Spinner size="sm" className="text-tertiary" />
       ) : (
@@ -482,6 +548,7 @@ function GitDiff({
   target: { path: string; staged: boolean };
   onBack: () => void;
 }): ReactElement {
+  const review = useDiffReview(target.path, { original: 'head', modified: target.staged ? 'index' : 'worktree' });
   const [diff, setDiff] = useState<{ before: string; after: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const t = useT();
@@ -512,7 +579,7 @@ function GitDiff({
       ) : (
         <div className="selectable relative min-h-0 flex-1">
           <div className="absolute inset-0">
-            <DiffView original={diff.before} modified={diff.after} language={baseName(target.path)} />
+            <DiffView original={diff.before} modified={diff.after} language={baseName(target.path)} {...review} />
           </div>
         </div>
       )}

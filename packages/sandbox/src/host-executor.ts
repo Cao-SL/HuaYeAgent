@@ -2,7 +2,7 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { promises as fsp } from 'node:fs';
 import { PathViolationError, type ExecEvent, type ExecOptions, type SandboxExecutor } from '@huaye/shared';
 import { sanitizeEnv } from './env';
-import { isWithin, realpathNearest, realRoots } from './path-guard';
+import { isWithin, realpathNearest, realRoots, touchesForeignHost } from './path-guard';
 import { DEFAULT_MAX_OUTPUT_BYTES, killProcessTree, runProcess, type SpawnFn } from './process-runner';
 import { detectShell, shellArgs, type ShellInfo } from './shell';
 
@@ -40,6 +40,10 @@ export class HostRestrictedExecutor implements SandboxExecutor {
   }
 
   private async *runImpl(command: string, opts: ExecOptions, signal: AbortSignal): AsyncGenerator<ExecEvent> {
+    // 工作目录可能是模型给的；别的主机上的网络路径连解析都不行（见 touchesForeignHost）
+    if (await touchesForeignHost(opts.cwd, this.opts.allowedRoots)) {
+      throw new PathViolationError(opts.cwd, `命令工作目录不在允许范围内：${opts.cwd}`);
+    }
     const cwd = await realpathNearest(opts.cwd);
     const roots = await realRoots(this.opts.allowedRoots);
     if (!roots.some((r) => isWithin(cwd, r))) {

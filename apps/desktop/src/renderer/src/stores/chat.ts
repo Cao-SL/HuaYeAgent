@@ -3,6 +3,8 @@ import type {
   AgentEvent,
   ApprovalRequest,
   CanonicalMessage,
+  InboundMessage,
+  MessageSource,
   ToolCallBlock,
   ToolResultBlock,
   Usage,
@@ -10,11 +12,24 @@ import type {
 import { api } from '../lib/api';
 import type { Attachment, BranchInfo } from '../../../shared/api';
 
-/** 运行中排队的输入。内容只存在发起发送的窗口里：主进程事件只带 ID，附件不必来回传 */
+/** 运行中排队的输入。用户自己发的内容只存在发起发送的窗口里：主进程事件只带 ID，附件不必来回传 */
 export interface QueuedItem {
   id: string;
   text: string;
   attachments: Attachment[];
+  /** 由另一个会话送来；内容随主进程事件到达，每个窗口都有 */
+  from?: MessageSource;
+}
+
+const fromInbound = (m: InboundMessage): QueuedItem => ({ ...m, attachments: [] });
+
+/** 每个会话记住多少个已取走的排队 id，见 ChatState.queueGone */
+const GONE_KEPT = 50;
+
+/** 补上还没见过的外来消息 */
+function withInbound(list: QueuedItem[], inbound: InboundMessage[] = []): QueuedItem[] {
+  const known = new Set(list.map((q) => q.id));
+  return [...list, ...inbound.filter((m) => !known.has(m.id)).map(fromInbound)];
 }
 
 /** 正在流式生成的助手消息 */
@@ -46,22 +61,35 @@ interface ChatState {
   runs: Record<string, LiveRun | undefined>;
   /** callId → 工具执行耗时（毫秒），仅本次会话期间 */
   durations: Record<string, number>;
+  /** 本次运行期间执行完并且失败的工具调用，见 tool-status.ts */
+  failedCalls: Record<string, true>;
   /** 最近一次运行的结束原因（用于错误提示） */
   lastEnd: Record<string, { reason: string; error?: string } | undefined>;
   /** 会话 → 排队中的输入（按发送顺序） */
   queued: Record<string, QueuedItem[] | undefined>;
   /** 会话 → 运行被停止 / 出错后退回的排队项，等输入框取走 */
   returned: Record<string, QueuedItem[] | undefined>;
+  /**
+   * 主进程最近一次通告的排队 id，以及通告过又被取走的 id。
+   * 排队的消息靠两路信息拼起来：发送请求的返回值带来内容，queue_updated 事件带来去留。两路走的不是同一条通道，
+   * 先后没有保证；「已取走」先到、返回值后到时，不记下来就会把一条已经发出去的消息当成还在排队。
+   */
+  queueLive: Record<string, string[]>;
+  queueGone: Record<string, string[]>;
   addQueued(conversationId: string, item: QueuedItem): void;
   /** 本地先移除，再让主进程撤回；已交给模型时返回 false，并保留对话流里的那条 */
   unqueue(conversationId: string, id: string): Promise<QueuedItem | null>;
   takeReturned(conversationId: string): QueuedItem[];
+  /** 别的会话送来的排队消息退回输入框；会话没打开时先留着 */
+  returnInbound(conversationId: string, items: InboundMessage[]): void;
   /** 会话 → 分叉点摘要 */
   branches: Record<string, Record<string, BranchInfo> | undefined>;
   refreshBranches(conversationId: string): void;
   switchBranch(conversationId: string, anchor: string, index: number): Promise<void>;
 
   load(conversationId: string, force?: boolean): Promise<void>;
+  /** 别的窗口换了回复分支：这个窗口读过的消息作废，重新拉取 */
+  reload(conversationId: string): Promise<void>;
   setMessages(conversationId: string, msgs: CanonicalMessage[]): void;
   handle(e: AgentEvent & { conversationId: string }): void;
   syncActiveRuns(): Promise<void>;
@@ -72,14 +100,18 @@ export const useChat = create<ChatState>((set, get) => ({
   loading: {},
   runs: {},
   durations: {},
+  failedCalls: {},
   lastEnd: {},
   branches: {},
   queued: {},
   returned: {},
+  queueLive: {},
+  queueGone: {},
 
   addQueued(conversationId, item) {
     const list = get().queued[conversationId] ?? [];
     if (list.some((q) => q.id === item.id)) return;
+    if (get().queueGone[conversationId]?.includes(item.id)) return;
     set({ queued: { ...get().queued, [conversationId]: [...list, item] } });
   },
 
@@ -95,6 +127,11 @@ export const useChat = create<ChatState>((set, get) => ({
     const items = get().returned[conversationId] ?? [];
     if (items.length) set({ returned: { ...get().returned, [conversationId]: undefined } });
     return items;
+  },
+
+  returnInbound(conversationId, items) {
+    const { returned } = get();
+    set({ returned: { ...returned, [conversationId]: [...(returned[conversationId] ?? []), ...items.map(fromInbound)] } });
   },
 
   refreshBranches(conversationId) {
@@ -120,6 +157,11 @@ export const useChat = create<ChatState>((set, get) => ({
     }
   },
 
+  async reload(conversationId) {
+    // 没读过的会话打开时自然是最新的；读过但不在屏幕上的也要更新，切回去时不会再拉取
+    if (get().messages[conversationId]) await get().load(conversationId, true);
+  },
+
   setMessages(conversationId, msgs) {
     set({ messages: { ...get().messages, [conversationId]: msgs } });
   },
@@ -127,10 +169,12 @@ export const useChat = create<ChatState>((set, get) => ({
   async syncActiveRuns() {
     const runs = await api.chat.activeRuns();
     const next = { ...get().runs };
+    const queued = { ...get().queued };
     for (const r of runs) {
       next[r.conversationId] ??= { runId: r.runId, startedAt: Date.now(), live: null, progress: {}, approvals: [], running: {} };
+      if (r.inbound) queued[r.conversationId] = withInbound(queued[r.conversationId] ?? [], r.inbound);
     }
-    set({ runs: next });
+    set({ runs: next, queued });
   },
 
   handle(e) {
@@ -203,7 +247,10 @@ export const useChat = create<ChatState>((set, get) => ({
         }
         break;
       case 'tool_result': {
-        set({ durations: { ...s.durations, [e.result.callId]: e.durationMs } });
+        set({
+          durations: { ...s.durations, [e.result.callId]: e.durationMs },
+          ...(e.result.isError ? { failedCalls: { ...s.failedCalls, [e.result.callId]: true as const } } : {}),
+        });
         if (run) {
           const running = { ...run.running };
           delete running[e.result.callId];
@@ -230,12 +277,16 @@ export const useChat = create<ChatState>((set, get) => ({
         if (run) patchRun({ compacted: e.summary });
         break;
       case 'queue_updated': {
-        const list = s.queued[cid] ?? [];
+        const list = withInbound(s.queued[cid] ?? [], e.inbound);
         const keep = new Set(e.ids);
+        // 只需要记住最近取走的：返回值最多晚到一两个事件
+        const gone = [...(s.queueGone[cid] ?? []), ...(s.queueLive[cid] ?? []).filter((id) => !keep.has(id))].slice(-GONE_KEPT);
         const back = new Set(e.returned ?? []);
         const returned = list.filter((q) => back.has(q.id));
         set({
           queued: { ...s.queued, [cid]: list.filter((q) => keep.has(q.id)) },
+          queueLive: { ...s.queueLive, [cid]: e.ids },
+          queueGone: { ...s.queueGone, [cid]: gone },
           ...(returned.length ? { returned: { ...s.returned, [cid]: [...(s.returned[cid] ?? []), ...returned] } } : {}),
         });
         break;

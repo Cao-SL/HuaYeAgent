@@ -2,19 +2,21 @@ import { newId, type RunEndReason } from '@huaye/shared';
 
 export type RunReason = RunEndReason;
 
+export type Queued<T> = T & { id: string };
+
 export type Settlement<T> =
   | { action: 'none' }
   /** 正常答完后才到的排队项：接着开一轮，用最后一条的运行选项 */
   | { action: 'restart'; last: T }
   /** 被停止 / 出错 / 步数用尽 / 回复不完整：退回输入框，不自动发送 */
-  | { action: 'return'; ids: string[] };
+  | { action: 'return'; items: Array<Queued<T>> };
 
 /**
  * 运行中用户补充的输入，按会话排队。只做簿记，不碰存储和事件，便于单测；
  * 何时取走、如何转成消息由 AgentService 决定。
  */
 export class InputQueue<T extends object> {
-  private readonly lists = new Map<string, Array<T & { id: string }>>();
+  private readonly lists = new Map<string, Array<Queued<T>>>();
 
   constructor(private readonly limit: number) {}
 
@@ -38,8 +40,8 @@ export class InputQueue<T extends object> {
     return true;
   }
 
-  ids(conversationId: string): string[] {
-    return (this.lists.get(conversationId) ?? []).map((q) => q.id);
+  items(conversationId: string): ReadonlyArray<Queued<T>> {
+    return this.lists.get(conversationId) ?? [];
   }
 
   size(conversationId: string): number {
@@ -47,7 +49,7 @@ export class InputQueue<T extends object> {
   }
 
   /** 一次取走全部，保持发送顺序 */
-  take(conversationId: string): Array<T & { id: string }> {
+  take(conversationId: string): Array<Queued<T>> {
     const list = this.lists.get(conversationId) ?? [];
     this.lists.delete(conversationId);
     return list;
@@ -62,6 +64,6 @@ export class InputQueue<T extends object> {
     if (!list?.length) return { action: 'none' };
     if (reason === 'done') return { action: 'restart', last: list[list.length - 1]! };
     this.lists.delete(conversationId);
-    return { action: 'return', ids: list.map((q) => q.id) };
+    return { action: 'return', items: list };
   }
 }

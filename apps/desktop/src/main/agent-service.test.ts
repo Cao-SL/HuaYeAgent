@@ -1,0 +1,354 @@
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { messageText, type AgentEvent, type ConversationRecord, type InboundMessage, type MessageSource } from '@huaye/shared';
+import { Store } from '@huaye/storage';
+import { AgentService } from './agent-service';
+import { AssetStore } from './assets';
+import { CheckpointManager } from './checkpoints';
+import { ClaudeCliService } from './claude-cli-service';
+import { MediaService } from './media-service';
+import { ProviderService } from './provider-service';
+import { SkillsService } from './skills-service';
+import type { WebService } from './web-service';
+import { wire } from '../../../../packages/claude-cli/src/testing/wire';
+
+const FAKE = fileURLToPath(new URL('../../../../packages/claude-cli/src/testing/fake-cli.mjs', import.meta.url));
+
+let dir: string;
+let store: Store;
+let agent: AgentService;
+let updates: ConversationRecord[];
+let onEvent: (e: AgentEvent & { conversationId: string }) => void;
+/** 有没有窗口能接退回的消息 */
+let composer: InboundMessage[] | null;
+/** CLI 忙闲的每次变化：设置里据此禁用「更新」 */
+let cliBusy: boolean[];
+
+beforeEach(async () => {
+  cliBusy = [];
+  dir = await mkdtemp(join(tmpdir(), 'huaye-agent-'));
+  store = new Store(':memory:');
+  updates = [];
+  onEvent = () => undefined;
+  composer = [];
+  agent = new AgentService({
+    store,
+    providers: new ProviderService(store),
+    assets: new AssetStore(dir, store),
+    checkpoints: new CheckpointManager(dir, store),
+    media: new MediaService(store),
+    // 真实实现依赖 electron 的 net；这里用不到网页工具
+    web: { searchAvailable: () => false } as unknown as WebService,
+    skills: new SkillsService(dir),
+    // 指向假 CLI：不依赖本机是否安装，也不会误用真的
+    cli: new ClaudeCliService(async () => ({ ok: true, version: '2.1.358', command: { path: process.execPath, prefixArgs: [FAKE] } }), {
+      emit: (i) => cliBusy.push(i.busy),
+    }),
+    dataDir: dir,
+    broadcast: (e) => onEvent(e),
+    conversationUpdated: (c) => updates.push(c),
+    returnToComposer: (_cid, items) => !!composer?.push(...items),
+    notify: () => undefined,
+  });
+});
+afterEach(() => vi.unstubAllEnvs());
+afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+
+/** 标题已定，免得运行结束后还有一次生成标题的请求在后台跑 */
+const conversation = (baseURL: string) => {
+  const p = store.upsertProvider({ name: 'mock', protocol: 'mock', baseURL });
+  return store.createConversation({ title: 't', providerId: p.id, model: 'mock-fast' });
+};
+const idle = () => vi.waitFor(() => expect(agent.activeRuns()).toEqual([]), { timeout: 10_000 });
+
+describe('运行结束标未读', () => {
+  it('正常答完：标未读并广播', async () => {
+    const c = conversation('mock://fast');
+    await agent.send({ conversationId: c.id, text: '你好' });
+    await idle();
+    expect(store.getConversation(c.id)?.unread).toBe(true);
+    expect(updates.at(-1)).toMatchObject({ id: c.id, unread: true });
+  });
+
+  it('没能开始就出错：同样标未读', async () => {
+    const c = store.createConversation({ title: 't' });
+    await agent.send({ conversationId: c.id, text: '你好' });
+    await idle();
+    expect(updates.at(-1)).toMatchObject({ id: c.id, unread: true });
+  });
+
+  it('用户手动停止：不标', async () => {
+    const c = conversation('mock://slow');
+    onEvent = (e) => {
+      if (e.type === 'text_delta') agent.stop(c.id);
+    };
+    await agent.send({ conversationId: c.id, text: '你好' });
+    await idle();
+    expect(store.listMessages(c.id).at(-1)?.meta?.runEnd?.reason).toBe('cancelled');
+    expect(store.getConversation(c.id)?.unread).toBe(false);
+    expect(updates.some((u) => u.unread)).toBe(false);
+  });
+
+  it('运行期间会话被删除：不报错', async () => {
+    const c = store.createConversation({ title: 't' });
+    onEvent = (e) => {
+      if (e.type === 'run_end') store.deleteConversation(c.id);
+    };
+    await agent.send({ conversationId: c.id, text: '你好' });
+    await idle();
+    expect(updates.some((u) => u.unread)).toBe(false);
+  });
+});
+
+describe('别的会话送来的排队消息', () => {
+  const from: MessageSource = { conversationId: 'other', title: '别的会话', message: '跑测试' };
+  const text = '（来自会话「别的会话」的消息）\n跑测试';
+  const userTexts = (id: string) => store.listMessages(id).filter((m) => m.role === 'user').map(messageText);
+
+  /** 开始一轮，第一次有输出时排入一条自己的、一条外来的，再执行 then */
+  async function whileRunning(url: string, then: (id: string, queuedIds: string[]) => void) {
+    const c = conversation(url);
+    const queue: Array<Extract<AgentEvent, { type: 'queue_updated' }>> = [];
+    let started = false;
+    onEvent = (e) => {
+      if (e.type === 'queue_updated') queue.push(e);
+      if (e.type !== 'text_delta' || started) return;
+      started = true;
+      void (async () => {
+        const own = await agent.send({ conversationId: c.id, text: '自己的' });
+        const other = await agent.send({ conversationId: c.id, text }, from);
+        then(c.id, [own.queuedId!, other.queuedId!]);
+      })();
+    };
+    await agent.send({ conversationId: c.id, text: '你好' });
+    await vi.waitFor(() => expect(queue.length).toBeGreaterThan(1), { timeout: 10_000 });
+    await idle();
+    return { c, queue };
+  }
+
+  it('排队时把内容和来源带给界面，停止后退回输入框', async () => {
+    let active: unknown;
+    let ids: string[] = [];
+    const { c, queue } = await whileRunning('mock://slow', (id, queued) => {
+      ids = queued;
+      active = agent.activeRuns()[0];
+      agent.stop(id);
+    });
+    const item = { id: ids[1], text, from };
+    expect(queue[0]).not.toHaveProperty('inbound');
+    expect(queue[1]).toMatchObject({ ids, inbound: [item] });
+    // 之后才打开的窗口从这里补
+    expect(active).toMatchObject({ inbound: [item] });
+    // 自己的只给 ID，由发送的窗口放回；外来的把内容交过去
+    expect(queue.at(-1)).toMatchObject({ ids: [], returned: [ids[0]] });
+    expect(composer).toEqual([item]);
+    expect(userTexts(c.id)).toEqual(['你好']);
+  });
+
+  it('停止时没有窗口能接：写进会话记录', async () => {
+    composer = null;
+    const { c } = await whileRunning('mock://slow', (id) => agent.stop(id));
+    expect(userTexts(c.id)).toEqual(['你好', text]);
+    expect(updates.at(-1)?.id).toBe(c.id);
+  });
+
+  it('可以撤回；没撤回的照常交给模型', async () => {
+    const { c, queue } = await whileRunning('mock://fast', (id, ids) => expect(agent.unqueue(id, ids[1]!)).toBe(true));
+    expect(queue[2]).not.toHaveProperty('inbound');
+    expect(userTexts(c.id)).toEqual(['你好', '自己的']);
+    expect(composer).toEqual([]);
+
+    const kept = await whileRunning('mock://fast', () => undefined);
+    expect(userTexts(kept.c.id)).toEqual(['你好', '自己的', text]);
+    expect(composer).toEqual([]);
+  });
+});
+
+describe('Claude CLI 引擎', () => {
+  vi.setConfig({ testTimeout: 30_000 });
+  const say = (id: string, text: string) => [{ out: wire.start(id) }, { out: wire.block(id, { type: 'text', text }) }, { out: wire.end('end_turn') }, { out: wire.stop() }, { out: wire.done() }];
+
+  async function claude(steps: object[]) {
+    await writeFile(join(dir, 'scenario.json'), JSON.stringify(steps));
+    vi.stubEnv('FAKE_CLI_SCENARIO', join(dir, 'scenario.json'));
+    vi.stubEnv('FAKE_CLI_DUMP', join(dir, 'dump.jsonl'));
+    const p = store.upsertProvider({ name: 'gw', protocol: 'anthropic', baseURL: 'http://127.0.0.1:9', apiKey: 'sk-test' });
+    return store.createConversation({ title: 't', providerId: p.id, model: 'claude-test' });
+  }
+  const calls = async () =>
+    (await readFile(join(dir, 'dump.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { args: string[]; prompt: string; content: Array<{ type: string; source?: { data: string } }>; env: Record<string, string> });
+  const png = { name: 'a.png', mimeType: 'image/png', data: Buffer.from('img').toString('base64') };
+
+  it('带图片的消息交给 CLI，之后的轮次继续用 CLI 并续接会话', async () => {
+    const c = await claude(say('a', '是猫'));
+    await agent.send({ conversationId: c.id, text: '看图', attachments: [png], thinking: true, thinkingEffort: 'low' });
+    await idle();
+    await agent.send({ conversationId: c.id, text: '再看看', thinking: false });
+    await idle();
+    const [first, second] = await calls();
+    expect(first?.content[0]).toMatchObject({ type: 'image', source: { data: png.data } });
+    expect(first?.args.join(' ')).toContain('--effort low');
+    expect(second?.args.join(' ')).toContain('--resume sess-1');
+    expect(second?.env.MAX_THINKING_TOKENS).toBe('0');
+    const replies = store.listMessages(c.id).filter((m) => m.role === 'assistant');
+    expect(replies.map((m) => [m.meta?.engine, m.meta?.engineFallback])).toEqual([['cli', undefined], ['cli', undefined]]);
+    // 每一轮运行期间登记为忙、结束后恢复：运行中更新 CLI 会撞上被锁住的文件。第一个 false 是首次检测完成时发的
+    expect(cliBusy.filter((b, i) => b !== cliBusy[i - 1])).toEqual([false, true, false, true, false]);
+  });
+
+  it('额外的文件夹：交给 CLI、写进提示词，修改自动放行并记入检查点', async () => {
+    const app = join(dir, 'app');
+    const lib = join(dir, 'lib');
+    await mkdir(app);
+    await mkdir(lib);
+    const file = join(lib, 'a.ts');
+    const input = { file_path: file, content: '' };
+    const c = await claude([
+      { out: wire.start('a') },
+      { out: wire.block('a', wire.use('t1', 'Write', input)) },
+      { out: wire.end('tool_use') },
+      { out: wire.stop() },
+      { gate: { tool_name: 'Write', tool_input: input, tool_use_id: 't1' } },
+      ...say('b', '好的'),
+    ]);
+    store.updateConversation(c.id, { projectId: store.addProject({ name: 'app', path: app }).id, mode: 'auto' });
+    store.setConversationExtraDirs(c.id, [lib]);
+    await agent.send({ conversationId: c.id, text: '开始' });
+    await idle();
+    const [call] = await calls();
+    expect(call?.args.join(' ')).toContain(`--add-dir ${lib}`);
+    expect(store.listAudit({ conversationId: c.id }).map((a) => a.verdict)).toEqual(['allow']);
+    expect(store.listCheckpoints(c.id)[0]?.files).toEqual([{ path: await realpath(lib).then((r) => join(r, 'a.ts')), blob: null }]);
+  });
+
+  it('立即插话：返回 interrupted，排队内容（含附件）在同一轮里处理，消息顺序正确', async () => {
+    const c = await claude([{ out: wire.start('a') }, { out: wire.text('写到一半') }, { sleep: 60_000 }, { turn: true }, ...say('b', '好的')]);
+    let steered: string | undefined;
+    onEvent = (e) => {
+      if (e.type !== 'text_delta' || steered) return;
+      steered = 'pending';
+      void agent.send({ conversationId: c.id, text: '换个方向', attachments: [png] }).then(() => (steered = agent.steer(c.id)));
+    };
+    await agent.send({ conversationId: c.id, text: '开始' });
+    await idle();
+    expect(steered).toBe('interrupted');
+    const sent = await calls();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.content.map((b) => b.type)).toEqual(['image', 'text']);
+    expect(store.listMessages(c.id).map((m) => [m.role, m.meta?.interrupted ?? false])).toEqual([
+      ['user', false],
+      ['assistant', true],
+      ['user', false],
+      ['assistant', false],
+    ]);
+    expect(store.listMessages(c.id).at(-1)?.meta?.runEnd).toMatchObject({ reason: 'done' });
+  });
+});
+
+/** 在项目里开一个用 mock 模型的会话；`/tool <名字> <参数>` 会让模型发起那次调用 */
+function projectChat(root: string, extra: Partial<ConversationRecord> = {}) {
+  const p = store.upsertProvider({ name: 'mock', protocol: 'mock', baseURL: 'mock://fast' });
+  const project = store.addProject({ name: 'app', path: root });
+  const open = (projectId: string) => store.createConversation({ title: 't', providerId: p.id, model: 'mock-fast', mode: 'auto', projectId, ...extra });
+  const callTool = async (id: string, name: string, input: object) => {
+    await agent.send({ conversationId: id, text: `/tool ${name} ${JSON.stringify(input)}` });
+    await idle();
+    const result = store
+      .listMessages(id)
+      .flatMap((m) => m.content)
+      .filter((b) => b.type === 'tool_result')
+      .at(-1);
+    return { isError: !!result?.isError, text: result?.content.map((c) => (c.type === 'text' ? c.text : '')).join('') ?? '' };
+  };
+  return { project, open, callTool };
+}
+
+describe('一个会话多个文件夹', () => {
+  vi.setConfig({ testTimeout: 30_000 });
+  let app: string;
+  let lib: string;
+  beforeEach(async () => {
+    app = join(dir, 'app');
+    lib = join(dir, 'lib');
+    await mkdir(app);
+    await mkdir(join(lib, 'src'), { recursive: true });
+    await writeFile(join(lib, 'src', 'a.ts'), 'export const needle = 1;\n');
+  });
+
+  it('额外文件夹里可以读、搜、改，不用批准；改动能在检查点里撤销', async () => {
+    const { project, open, callTool } = projectChat(app);
+    const c = open(project.id);
+    store.setConversationExtraDirs(c.id, [lib]);
+    const approvals: string[] = [];
+    onEvent = (e) => {
+      if (e.type === 'approval_request') approvals.push(e.request.action.summary);
+    };
+    const file = join(lib, 'src', 'a.ts');
+    expect((await callTool(c.id, 'glob', { pattern: '**/*.ts', path: lib })).text).toContain('src/a.ts');
+    expect((await callTool(c.id, 'grep', { pattern: 'needle', path: lib })).text).toContain('a.ts');
+    expect((await callTool(c.id, 'list_dir', { path: lib })).text).toContain('src/');
+    await callTool(c.id, 'read_file', { path: file });
+    expect(await callTool(c.id, 'write_file', { path: file, content: 'changed' })).toMatchObject({ isError: false });
+    expect(await readFile(file, 'utf8')).toBe('changed');
+    expect(approvals).toEqual([]);
+
+    const checkpoints = new CheckpointManager(dir, store);
+    expect((await checkpoints.summary(c.id)).files.map((f) => [f.relPath, f.status])).toEqual([[await realpath(file), 'modified']]);
+    await checkpoints.revert(store.listCheckpoints(c.id)[0]!.id);
+    expect(await readFile(file, 'utf8')).toBe('export const needle = 1;\n');
+  });
+
+  it('没加进来的文件夹仍然拦截；移除后下一轮起不再能写', async () => {
+    const { project, open, callTool } = projectChat(app, { mode: 'full' });
+    const c = open(project.id);
+    const target = { path: join(lib, 'new.txt'), content: 'x' };
+    expect((await callTool(c.id, 'write_file', target)).isError).toBe(true);
+    store.setConversationExtraDirs(c.id, [lib]);
+    expect((await callTool(c.id, 'write_file', target)).isError).toBe(false);
+    store.setConversationExtraDirs(c.id, []);
+    expect((await callTool(c.id, 'write_file', { ...target, path: join(lib, 'new2.txt') })).isError).toBe(true);
+  });
+
+  it('文件夹已经不在了：跳过它，会话照常运行', async () => {
+    const { project, open, callTool } = projectChat(app);
+    const c = open(project.id);
+    store.setConversationExtraDirs(c.id, [join(dir, 'gone')]);
+    expect((await callTool(c.id, 'write_file', { path: 'a.txt', content: 'x' })).isError).toBe(false);
+  });
+});
+
+describe('独立副本的权限规则', () => {
+  vi.setConfig({ testTimeout: 30_000 });
+  const command = 'git --no-such-option';
+
+  it('沿用父项目的规则；在副本里选「总是允许」记到父项目上，副本删掉后还在', async () => {
+    const root = join(dir, 'app');
+    const wt = join(root, '.huaye', 'worktrees', 'x');
+    await mkdir(wt, { recursive: true });
+    const { project, open, callTool } = projectChat(root);
+    const copy = store.addWorktreeProject(project.id, { name: 'x', path: wt, branch: 'huaye/x' });
+    let asked = 0;
+    onEvent = (e) => {
+      if (e.type !== 'approval_request') return;
+      asked++;
+      // 事件先发出、之后才登记等待，立刻回应会落空
+      setTimeout(() => agent.respondApproval({ requestId: e.request.id, choice: 'allow_always' }));
+    };
+
+    store.addRule({ effect: 'deny', pattern: 'Write(secret/**)', scope: 'project', scopeId: project.id });
+    const c = open(copy.id);
+    expect((await callTool(c.id, 'write_file', { path: 'secret/a.txt', content: '' })).isError).toBe(true);
+    expect(asked).toBe(0);
+
+    await callTool(c.id, 'shell', { command });
+    expect(asked).toBe(1);
+    expect(store.listRules().filter((r) => r.effect === 'allow')).toMatchObject([{ scope: 'project', scopeId: project.id }]);
+
+    store.removeProject(copy.id);
+    await callTool(open(project.id).id, 'shell', { command });
+    expect(asked).toBe(1);
+  });
+});

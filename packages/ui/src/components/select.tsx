@@ -135,7 +135,7 @@ function SelectInner<T extends string>(
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{o.label}</span>
                   {o.description ? (
-                    <span className="text-xs text-tertiary group-data-[highlighted]/item:text-on-accent/75">{o.description}</span>
+                    <span className="text-xs text-tertiary group-data-[highlighted]/item:text-on-accent/90">{o.description}</span>
                   ) : null}
                 </span>
               </Menu.RadioItem>

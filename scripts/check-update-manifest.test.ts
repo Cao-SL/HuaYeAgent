@@ -59,6 +59,48 @@ describe('check-update-manifest', () => {
     );
   });
 
+  // 0.3.1 的实际情况：更新地址带 ${arch}，三个安装包各写一次清单，只剩最后写的 arm64
+  it('flags installers that no manifest refers to', () => {
+    const d = setup({
+      'latest.yml': yml('HuaYe-Agent-0.3.1-arm64-setup.exe'),
+      'HuaYe-Agent-0.3.1-arm64-setup.exe': '',
+      'HuaYe-Agent-0.3.1-x64-setup.exe': '',
+      'HuaYe-Agent-0.3.1-setup.exe': '',
+      'HuaYe-Agent-0.3.1-setup.exe.blockmap': '',
+    });
+    const problems = checkUpdateManifests(d);
+    expect(problems).toHaveLength(2);
+    expect(problems.join('\n')).toMatch(/「HuaYe-Agent-0\.3\.1-x64-setup\.exe」没有被任何 latest\*\.yml 引用/);
+    expect(problems.join('\n')).toMatch(/「HuaYe-Agent-0\.3\.1-setup\.exe」没有被任何/);
+  });
+
+  it('accepts a merged manifest that lists every installer, and ignores dmg files', () => {
+    const merged = `version: 0.3.1
+files:
+  - url: HuaYe-Agent-0.3.1-setup.exe
+  - url: HuaYe-Agent-0.3.1-x64-setup.exe
+  - url: HuaYe-Agent-0.3.1-arm64-setup.exe
+path: HuaYe-Agent-0.3.1-setup.exe
+`;
+    const mac = `version: 0.3.1
+files:
+  - url: HuaYe-Agent-0.3.1-arm64-mac.zip
+  - url: HuaYe-Agent-0.3.1-x64-mac.zip
+path: HuaYe-Agent-0.3.1-arm64-mac.zip
+`;
+    const d = setup({
+      'latest.yml': merged,
+      'HuaYe-Agent-0.3.1-setup.exe': '',
+      'HuaYe-Agent-0.3.1-x64-setup.exe': '',
+      'HuaYe-Agent-0.3.1-arm64-setup.exe': '',
+      'latest-mac.yml': mac,
+      'HuaYe-Agent-0.3.1-arm64-mac.zip': '',
+      'HuaYe-Agent-0.3.1-x64-mac.zip': '',
+      'HuaYe-Agent-0.3.1-arm64.dmg': '',
+    });
+    expect(checkUpdateManifests(d)).toEqual([]);
+  });
+
   it('fails when there is no manifest at all', () => {
     expect(checkUpdateManifests(setup({ 'a.exe': '' }))).toEqual([
       expect.stringMatching(/没有 latest\*\.yml/),

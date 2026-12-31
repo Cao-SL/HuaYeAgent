@@ -1,10 +1,9 @@
 import { z } from 'zod';
 import type {
   ActionDescriptor,
-  DeckBlock,
+  DisplayBlock,
   GuardedFs,
   ImageBlock,
-  MediaOutputBlock,
   SandboxExecutor,
   TextBlock,
   ToolKind,
@@ -38,7 +37,7 @@ export interface ToolContext<S = unknown> {
 export interface ToolOutput {
   content: Array<TextBlock | ImageBlock>;
   isError?: boolean;
-  display?: Array<MediaOutputBlock | DeckBlock>;
+  display?: DisplayBlock[];
 }
 
 export interface Tool<I = unknown, S = unknown> {

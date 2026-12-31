@@ -20,9 +20,9 @@ describe('main-process i18n', () => {
   it('reads the language from settings on every call', () => {
     let lang: 'zh-CN' | 'en-US' = 'zh-CN';
     initMainI18n(() => lang);
-    expect(mt('menu.newChat')).toBe('新对话');
+    expect(mt('menu.newChat')).toBe('新会话');
     lang = 'en-US';
-    expect(mt('menu.newChat')).toBe('New Chat');
+    expect(mt('menu.newChat')).toBe('New Session');
     expect(mt('error.providerDisabled', { name: 'X' })).toBe('The model provider “X” is turned off');
   });
 

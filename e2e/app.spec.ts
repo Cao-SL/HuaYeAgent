@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
+import { closeApp } from './close-app';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // electron 包的入口导出的是可执行文件路径
@@ -26,9 +27,7 @@ test.beforeEach(async () => {
 
 test.afterEach(async () => {
   // app.close() 在仍有运行中的会话 / 待批准请求时可能卡住（窗口关闭被拦截），直接结束进程更可靠
-  const proc = app.process();
-  await Promise.race([app.close(), new Promise((r) => setTimeout(r, 5_000))]).catch(() => {});
-  if (proc.exitCode === null) proc.kill();
+  await closeApp(app);
   try {
     rmSync(dataDir, { recursive: true, force: true });
   } catch {
@@ -62,19 +61,19 @@ test('发送消息后流式渲染富文本回复，并出现在侧栏', async ()
 
 test('网络访问需要内联批准，拒绝后 AI 收到反馈', async () => {
   await send('/tool web_fetch {"url":"https://example.com"}');
-  await expect(win.getByText('需要你的批准')).toBeVisible();
+  await expect(win.getByRole('group', { name: '需要你的批准' })).toBeVisible();
   await win.getByRole('button', { name: /^拒绝/ }).click();
   const feedback = win.getByPlaceholder(/为什么拒绝/);
   await feedback.fill('不要联网');
   await feedback.press('Enter');
-  await expect(win.getByText('需要你的批准')).toHaveCount(0);
+  await expect(win.getByRole('group', { name: '需要你的批准' })).toHaveCount(0);
   await expect(win.getByText(/工具结果/)).toBeVisible();
 });
 
 test('运行中发送进入排队，工具结束后作为插话交给 AI', async () => {
   await waitIdle();
   await send('/tool web_fetch {"url":"https://example.com"}');
-  await expect(win.getByText('需要你的批准')).toBeVisible();
+  await expect(win.getByRole('group', { name: '需要你的批准' })).toBeVisible();
   await send('顺便总结一下');
   const queue = win.getByRole('list', { name: '排队中的消息' });
   await expect(queue.getByText('顺便总结一下')).toBeVisible();
@@ -90,12 +89,12 @@ test('运行中发送进入排队，工具结束后作为插话交给 AI', async
 test('运行中 Ctrl+Enter 立即插话：打断等待中的审批，马上交给 AI', async () => {
   await waitIdle();
   await send('/tool web_fetch {"url":"https://example.com"}');
-  await expect(win.getByText('需要你的批准')).toBeVisible();
+  await expect(win.getByRole('group', { name: '需要你的批准' })).toBeVisible();
   const box = win.locator('textarea').last();
   await box.fill('先别抓了');
   await box.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
   // 审批按拒绝收起，不用再点
-  await expect(win.getByText('需要你的批准')).toHaveCount(0);
+  await expect(win.getByRole('group', { name: '需要你的批准' })).toHaveCount(0);
   await expect(win.getByText('你的问题是：「先别抓了」')).toBeVisible();
   await waitIdle();
 });
@@ -125,7 +124,7 @@ test('生成图片与视频', async () => {
 test('命令面板与设置', async () => {
   const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
   await win.keyboard.press(`${mod}+K`);
-  await expect(win.getByPlaceholder('搜索命令、对话或项目…')).toBeVisible();
+  await expect(win.getByPlaceholder('搜索命令、会话或项目…')).toBeVisible();
   await win.keyboard.type('模型服务');
   await win.keyboard.press('Enter');
   await expect(win.getByRole('dialog').getByText('模型服务').first()).toBeVisible();
@@ -151,7 +150,7 @@ test('切换界面语言即时生效，可切回中文', async () => {
   await expect(enSettings.getByRole('button', { name: 'General' })).toBeVisible();
   await win.keyboard.press('Escape');
   await expect(
-    win.getByPlaceholder('How can I help? Type / for commands, or paste images and files'),
+    win.getByPlaceholder('Describe a task, / for commands'),
   ).toBeVisible();
   await expect(win.getByRole('button', { name: 'Settings' }).first()).toBeVisible();
 
@@ -159,7 +158,7 @@ test('切换界面语言即时生效，可切回中文', async () => {
   await enSettings.getByRole('radio', { name: '简体中文' }).click();
   await expect(zhSettings.getByRole('heading', { name: '外观' })).toBeVisible();
   await win.keyboard.press('Escape');
-  await expect(win.getByPlaceholder('有什么可以帮你？/ 使用命令，可粘贴图片或文件')).toBeVisible();
+  await expect(win.getByPlaceholder('描述任务，/ 使用命令')).toBeVisible();
 });
 
 test('重新生成保留旧回复，可在版本间切换', async () => {

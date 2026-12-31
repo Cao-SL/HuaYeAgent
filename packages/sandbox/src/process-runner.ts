@@ -1,6 +1,7 @@
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import type { ExecEvent } from '@huaye/shared';
+import { system32 } from './win-program';
 
 export type SpawnFn = (file: string, args: string[], options: SpawnOptions) => ChildProcess;
 
@@ -16,12 +17,23 @@ export function killProcessTree(child: ChildProcess, spawnFn: SpawnFn = nodeSpaw
     return;
   }
   if (process.platform === 'win32') {
-    try {
-      const killer = spawnFn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-      killer.on('error', () => child.kill('SIGKILL'));
-    } catch {
-      child.kill('SIGKILL');
-    }
+    const alive = (): boolean => (child.exitCode ?? null) === null && (child.signalCode ?? null) === null;
+    // taskkill 报失败而进程还活着时再试一次，仍不行至少结束直接子进程：原来只管它起没起来，不看结果，
+    // 失败了整棵树就一直活着（开发服务器停不掉、端口和目录一直被占）
+    const attempt = (retries: number): void => {
+      try {
+        const killer = spawnFn(system32('taskkill.exe'), ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+        killer.once('error', () => child.kill('SIGKILL'));
+        killer.once('exit', (code) => {
+          if (code === 0 || !alive()) return;
+          if (retries > 0) attempt(retries - 1);
+          else child.kill('SIGKILL');
+        });
+      } catch {
+        child.kill('SIGKILL');
+      }
+    };
+    attempt(1);
     return;
   }
   try {

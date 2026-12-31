@@ -156,7 +156,24 @@ function collectSegments(
 
 const NULL_DEVICES = /^(\/dev\/(null|stdout|stderr|tty)|nul|NUL|\$null)$/i;
 
-function evaluateSegment(e: EvalContext, seg: ShellSegment): Decision {
+/** 命令可能所在的目录；null 表示没有项目（按家目录算） */
+type Cwds = ReadonlyArray<string | null>;
+
+/**
+ * `cd` 到额外的文件夹里：返回它可能到达的目录，不是这种命令则为 null。
+ * 在这些文件夹里执行命令只能先 cd 过去，不放行的话，项目里能自动执行的命令到了这里每次都要问。
+ */
+function entersExtraDir(e: EvalContext, seg: ShellSegment, cwds: Cwds): string[] | null {
+  const [name, target, ...rest] = seg.argv;
+  if (!target || rest.length || !/^(cd|set-location)$/i.test(name ?? '')) return null;
+  // 含变量、通配符或 `cd -` 的目标在执行前不知道是哪里
+  if (seg.substitutions.length || /^-|[$`*?%]/.test(target)) return null;
+  const dirs = cwds.map((cwd) => expandCommandPath(e.env, target, cwd));
+  const extra = e.ctx.extraWritableRoots ?? [];
+  return dirs.every((d) => extra.some((r) => isWithin(e.env, d, r))) ? dirs : null;
+}
+
+function evaluateSegment(e: EvalContext, seg: ShellSegment, cwds: Cwds): Decision {
   const { ctx, say } = e;
   const results: Decision[] = [];
   const text = shorten(seg.raw);
@@ -174,7 +191,7 @@ function evaluateSegment(e: EvalContext, seg: ShellSegment): Decision {
   if (byRule) {
     results.push(byRule);
   } else if (seg.argv.length > 0) {
-    const cls = classifyCommand(seg.argv);
+    const cls = entersExtraDir(e, seg, cwds) ? 'readonly' : classifyCommand(seg.argv);
     switch (ctx.mode) {
       case 'full':
         results.push(decide('allow', say('decision.execAuto')));
@@ -206,11 +223,12 @@ function evaluateSegment(e: EvalContext, seg: ShellSegment): Decision {
       if (ctx.mode !== 'full') results.push(decide(ctx.mode === 'plan' && !isRead ? 'deny' : 'ask', say('decision.redirectDynamic')));
       continue;
     }
-    const abs = expandCommandPath(e.env, rd.target, ctx.projectRoot);
-    const d = evaluatePath(e, isRead ? 'read' : 'write', abs);
-    results.push(
-      d.verdict === 'allow' ? d : decide(d.verdict, lt('decision.redirectTo', { reason: d.reasonRef ?? d.reason, target: rd.target }), d.ruleId),
-    );
+    for (const cwd of cwds) {
+      const d = evaluatePath(e, isRead ? 'read' : 'write', expandCommandPath(e.env, rd.target, cwd));
+      results.push(
+        d.verdict === 'allow' ? d : decide(d.verdict, lt('decision.redirectTo', { reason: d.reasonRef ?? d.reason, target: rd.target }), d.ruleId),
+      );
+    }
   }
   return strictest(results, decide('allow', say('decision.emptySegment')));
 }
@@ -220,7 +238,15 @@ function evaluateCommand(e: EvalContext, command: string): Decision {
   if (!command.trim()) return decide('ask', lt('decision.commandEmpty'));
   const { items, unsafe } = collectSegments(command);
   if (items.length === 0) return decide('ask', lt('decision.commandUnparsable'));
-  const decisions = items.filter((i) => !i.nested || i.seg.argv.length > 0).map((i) => evaluateSegment(e, i.seg));
+  const decisions: Decision[] = [];
+  // cd 可能失败，也可能只在子 shell 里生效，所以之后的相对路径按到过的每个目录各判断一次，取最严的
+  let cwds: Cwds = [ctx.projectRoot];
+  for (const i of items) {
+    if (i.nested && i.seg.argv.length === 0) continue;
+    decisions.push(evaluateSegment(e, i.seg, cwds));
+    const entered = entersExtraDir(e, i.seg, cwds);
+    if (entered) cwds = [...new Set([...cwds, ...entered])];
+  }
   if (unsafe.size > 0 && ctx.mode !== 'full') {
     const issues = [...unsafe].map((u) => lt(`decision.unsafe.${u}`));
     decisions.push(decide('ask', say('decision.execUnsafe', { issues })));

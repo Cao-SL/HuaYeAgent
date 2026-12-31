@@ -23,14 +23,30 @@ import { ToggleChip } from '../components/toggle-chip';
 import { Button } from '../components/button';
 import { CodeEditor } from '../components/code-editor';
 import { CommandPalette, type CommandActionGroup } from '../components/command-palette';
+import {
+  ContextMenu,
+  ContextMenuCheckboxItem,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from '../components/context-menu';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '../components/dialog';
-import { DiffView } from '../components/diff-view';
+import { DiffView, type DiffComment } from '../components/diff-view';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -242,6 +258,22 @@ function SegmentedDemo() {
   );
 }
 
+function DiffCommentsDemo({ code, mode }: { code: string; mode?: 'unified' | 'split' }) {
+  const [comments, setComments] = useState<DiffComment[]>([{ id: 'demo', side: 'modified', line: 2, text: '这里要处理 name 为空的情况。' }]);
+  return (
+    <DiffView
+      original={DIFF_ORIGINAL}
+      modified={code}
+      language="ts"
+      mode={mode}
+      comments={comments}
+      onAddComment={({ side, line, text }) => setComments((cur) => [...cur, { id: crypto.randomUUID(), side, line, text }])}
+      onEditComment={(id, text) => setComments((cur) => cur.map((c) => (c.id === id ? { ...c, text } : c)))}
+      onDeleteComment={(id) => setComments((cur) => cur.filter((c) => c.id !== id))}
+    />
+  );
+}
+
 function StreamingDemo() {
   const [text, setText] = useState(SAMPLE_MARKDOWN);
   const [streaming, setStreaming] = useState(false);
@@ -332,6 +364,8 @@ export function ComponentGallery() {
   const [draft, setDraft] = useState('');
   const [code, setCode] = useState(DIFF_MODIFIED);
   const [showStatus, setShowStatus] = useState(true);
+  const [sortBy, setSortBy] = useState('recent');
+  const [permission, setPermission] = useState('ask');
   const image = useSampleImage();
 
   useEffect(() => {
@@ -620,6 +654,90 @@ export function ComponentGallery() {
             </Row>
           </Section>
 
+          <Section title="ContextMenu / 数字键选择" description="右键菜单与下拉菜单外观一致；开启 numberKeys 后按 1–9 直接选择">
+            <Row label="右键">
+              <ContextMenu>
+                <ContextMenuTrigger asChild>
+                  <div
+                    tabIndex={0}
+                    className="flex h-24 w-full max-w-md items-center justify-center rounded-lg border border-dashed border-border text-sm text-secondary outline-none focus-visible:ring-3 focus-visible:ring-accent/25"
+                  >
+                    在此处点击右键（或按 Shift+F10）
+                  </div>
+                </ContextMenuTrigger>
+                <ContextMenuContent>
+                  <ContextMenuLabel>会话</ContextMenuLabel>
+                  <ContextMenuItem icon={<MessageSquare />} shortcut="Ctrl+N">
+                    新对话
+                  </ContextMenuItem>
+                  <ContextMenuItem icon={<Copy />} onSelect={() => toast('已复制到剪贴板')}>
+                    复制链接
+                  </ContextMenuItem>
+                  <ContextMenuItem disabled icon={<FolderOpen />}>
+                    已禁用项
+                  </ContextMenuItem>
+                  <ContextMenuSub>
+                    <ContextMenuSubTrigger icon={<FileText />}>导出为</ContextMenuSubTrigger>
+                    <ContextMenuSubContent>
+                      <ContextMenuItem>Markdown</ContextMenuItem>
+                      <ContextMenuItem>JSON</ContextMenuItem>
+                    </ContextMenuSubContent>
+                  </ContextMenuSub>
+                  <ContextMenuSeparator />
+                  <ContextMenuCheckboxItem checked={showStatus} onCheckedChange={setShowStatus}>
+                    显示状态栏
+                  </ContextMenuCheckboxItem>
+                  <ContextMenuSeparator />
+                  <ContextMenuLabel>排序方式</ContextMenuLabel>
+                  <ContextMenuRadioGroup value={sortBy} onValueChange={setSortBy}>
+                    <ContextMenuRadioItem value="recent">最近使用</ContextMenuRadioItem>
+                    <ContextMenuRadioItem value="name">名称</ContextMenuRadioItem>
+                  </ContextMenuRadioGroup>
+                  <ContextMenuSeparator />
+                  <ContextMenuItem
+                    danger
+                    icon={<Trash />}
+                    shortcut="Del"
+                    onSelect={() => toastUndo('已删除会话', () => toast.success('已恢复'))}
+                  >
+                    删除会话
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
+            </Row>
+            <Row label="数字键">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button>打开菜单后按 1–9</Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent numberKeys>
+                  <DropdownMenuLabel>权限模式</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup value={permission} onValueChange={setPermission}>
+                    <DropdownMenuRadioItem value="ask">每次询问</DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="edit">自动编辑</DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="full" disabled>
+                      已禁用项（不占序号）
+                    </DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger icon={<FileText />}>导出为</DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent numberKeys>
+                      <DropdownMenuItem onSelect={() => toast('已导出 Markdown')}>Markdown</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => toast('已导出 JSON')}>JSON</DropdownMenuItem>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                  <DropdownMenuItem icon={<Settings />} shortcut="Ctrl+," onSelect={() => toast('打开设置')}>
+                    设置（有快捷键，不显示序号）
+                  </DropdownMenuItem>
+                  <DropdownMenuItem icon={<Copy />} onSelect={() => toast('已复制到剪贴板')}>
+                    复制链接
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </Row>
+          </Section>
+
           <Section title="SegmentedControl / GroupedList" description="macOS「系统设置」风格：内嵌分组、左标签右控件、行间 inset 分隔线">
             <div className="grid gap-6 md:grid-cols-[1fr_320px]">
               <div className="flex max-w-xl flex-col gap-5">
@@ -815,6 +933,8 @@ export function ComponentGallery() {
                 <TabsList variant="underline">
                   <TabsTrigger value="unified">统一视图</TabsTrigger>
                   <TabsTrigger value="split">并排视图</TabsTrigger>
+                  <TabsTrigger value="comments">行内评论</TabsTrigger>
+                  <TabsTrigger value="comments-split">行内评论（并排）</TabsTrigger>
                 </TabsList>
                 <TabsContent value="unified" className="pt-3">
                   <div className="h-56 overflow-hidden rounded-md border border-border">
@@ -824,6 +944,16 @@ export function ComponentGallery() {
                 <TabsContent value="split" className="pt-3">
                   <div className="h-56 overflow-hidden rounded-md border border-border">
                     <DiffView original={DIFF_ORIGINAL} modified={code} language="ts" mode="split" />
+                  </div>
+                </TabsContent>
+                <TabsContent value="comments" className="pt-3">
+                  <div className="h-72 overflow-hidden rounded-md border border-border">
+                    <DiffCommentsDemo code={code} />
+                  </div>
+                </TabsContent>
+                <TabsContent value="comments-split" className="pt-3">
+                  <div className="h-72 overflow-hidden rounded-md border border-border">
+                    <DiffCommentsDemo code={code} mode="split" />
                   </div>
                 </TabsContent>
               </Tabs>

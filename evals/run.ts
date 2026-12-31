@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { ClaudeCliService } from '../apps/desktop/src/main/claude-cli-service';
 import { findClaudeCli, runClaudeCode, type ClaudeCli } from './src/claude-code';
 import { describeEndpoint, loadEnv, resolveEndpoint, type Endpoint, type EvalProtocol } from './src/env';
 import { runHuaye } from './src/huaye';
@@ -27,6 +28,7 @@ const HELP = `用法：pnpm eval [选项]
   --task <id>                           只跑指定任务，可重复
   --concurrency <n>                     并发数，默认 2
   --repeat <n>                          每个任务重复跑 n 次，报告 pass@n / 通过率与步数、token 的均值±标准差
+  --engine <builtin|cli>                HuaYe 用哪个引擎：自研循环（默认）或本机的 Claude CLI（仅 anthropic 协议）
   --ab claude                           同时用 Claude Code CLI 跑同一任务做对照
   --thinking                            开启扩展思考（模型支持时）
   --keep                                保留临时工作目录，便于排查
@@ -46,6 +48,7 @@ function parseCli() {
       task: { type: 'string', multiple: true },
       concurrency: { type: 'string' },
       repeat: { type: 'string' },
+      engine: { type: 'string' },
       ab: { type: 'string' },
       thinking: { type: 'boolean' },
       keep: { type: 'boolean' },
@@ -64,6 +67,9 @@ function parseCli() {
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error('--concurrency 必须是 1~16 的整数');
   const repeat = Number(values.repeat ?? 1);
   if (!Number.isInteger(repeat) || repeat < 1 || repeat > 20) throw new Error('--repeat 必须是 1~20 的整数');
+  const engine = values.engine ?? 'builtin';
+  if (engine !== 'builtin' && engine !== 'cli') throw new Error('--engine 只能是 builtin / cli');
+  if (engine === 'cli' && protocol !== 'anthropic') throw new Error('--engine cli 只支持 anthropic 协议');
   if (values.ab !== undefined && values.ab !== 'claude') throw new Error('--ab 目前只支持 claude');
   return {
     protocol,
@@ -72,6 +78,7 @@ function parseCli() {
     tasks: values.task ?? [],
     concurrency,
     repeat,
+    engine,
     ab: values.ab === 'claude',
     thinking: values.thinking ?? false,
     keep: values.keep ?? false,
@@ -156,6 +163,10 @@ async function main(): Promise<number> {
   const { vars, loadedFrom } = loadEnv(opts.envFile);
   const endpoint: Endpoint = resolveEndpoint(opts.protocol, vars, { model: opts.model, baseURL: opts.baseURL });
 
+  // 不静默退回自研循环：那样得到的分数会记在错误的引擎上
+  const detection = opts.engine === 'cli' ? await new ClaudeCliService().detect() : null;
+  if (detection && !detection.ok) throw new Error(`--engine cli 需要可用的 Claude CLI（${detection.reason}）`);
+
   let claude: ClaudeCli | null = null;
   let claudeEndpoint: Endpoint | null = null;
   if (opts.ab) {
@@ -175,6 +186,7 @@ async function main(): Promise<number> {
 
   console.log(`HuaYe 评测 · ${tasks.length} 个任务${opts.repeat > 1 ? ` × ${opts.repeat} 次` : ''} · 并发 ${opts.concurrency}`);
   console.log(`  端点：${describeEndpoint(endpoint)}${loadedFrom ? '（配置来自 .env）' : ''}`);
+  if (detection?.ok) console.log(`  引擎：Claude CLI ${detection.version}`);
   if (claude && claudeEndpoint) console.log(`  对照：Claude Code（${claude.path}）· ${describeEndpoint(claudeEndpoint)}`);
   console.log('');
 
@@ -193,7 +205,7 @@ async function main(): Promise<number> {
     let r: RunMetrics;
     try {
       if (agent === 'huaye') {
-        r = await runHuaye(task, endpoint, { keep: opts.keep, thinking: opts.thinking, verbose: opts.verbose, transcriptPath });
+        r = await runHuaye(task, endpoint, { keep: opts.keep, thinking: opts.thinking, verbose: opts.verbose, transcriptPath, ...(detection?.ok ? { cli: detection.command } : {}) });
       } else if (claude && claudeEndpoint) {
         r = await runClaudeCode(task, claudeEndpoint, claude, { keep: opts.keep, transcriptPath });
       } else {
@@ -230,7 +242,7 @@ async function main(): Promise<number> {
         // 不写 key 和完整 URL，只写可用于比较的信息
         endpoint: describeEndpoint(endpoint),
         claudeEndpoint: claude && claudeEndpoint ? describeEndpoint(claudeEndpoint) : null,
-        options: { concurrency: opts.concurrency, repeat: opts.repeat, thinking: opts.thinking, ab: opts.ab },
+        options: { concurrency: opts.concurrency, repeat: opts.repeat, engine: opts.engine, thinking: opts.thinking, ab: opts.ab },
         perTask: aggregateRuns(results),
         summary,
         results,

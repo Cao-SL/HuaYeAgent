@@ -1,0 +1,114 @@
+import type { ReactElement } from 'react';
+import { ChevronRight, CircleAlert } from 'lucide-react';
+import { Spinner, cn } from '@huaye/ui';
+import type { ToolCallBlock } from '@huaye/shared';
+import { asInput, type ToolCategory } from '../../lib/tool-call';
+import { displayBlocks, splitSteps, summarizeSteps, type ToolStep } from '../../lib/tool-summary';
+import { useT, type MessageKey } from '../../i18n';
+import { DisplayBlocks } from './DisplayBlocks';
+import { useExpanded } from './expanded';
+import { LineCount } from './LineCount';
+import { ToolCallItem } from './ToolCallItem';
+import { toolMeta } from './tool-meta';
+import { toolStatus, type ToolContextInfo } from './tool-status';
+
+const COUNT_LABELS: Record<ToolCategory, MessageKey> = {
+  read: 'transcript.count.read',
+  search: 'transcript.count.search',
+  edit: 'transcript.count.edit',
+  run: 'transcript.count.run',
+  web: 'transcript.count.web',
+  other: 'transcript.count.other',
+};
+
+function Step({ step, tools, hideDisplay }: { step: ToolStep; tools: ToolContextInfo; hideDisplay?: boolean }): ReactElement {
+  const { id } = step.call;
+  return (
+    <ToolCallItem
+      call={step.call}
+      result={step.result}
+      status={step.status}
+      progress={tools.run?.progress[id]}
+      durationMs={tools.durations[id] ?? tools.results.get(id)?.durationMs}
+      hideDisplay={hideDisplay}
+    />
+  );
+}
+
+/** 一串相邻的工具调用合成的一行摘要，点开是每一步 */
+function StepSummary({ steps, groupKey, tools }: { steps: ToolStep[]; groupKey: string; tools: ToolContextInfo }): ReactElement {
+  const t = useT();
+  // 只有一步时用户已经点开了详情，第二步到来变成摘要后不能把它藏起来
+  const [firstOpen] = useExpanded(groupKey);
+  const [open, toggle] = useExpanded(`group:${groupKey}`, firstOpen);
+  const { counts, lines, failed, current } = summarizeSteps(steps);
+  const display = displayBlocks(steps);
+
+  let label: string;
+  let progress: string | undefined;
+  if (current) {
+    const meta = toolMeta(current.call.name);
+    label = t('transcript.current', { step: `${meta.verb[0]} ${meta.target(asInput(current.call.input))}`.trim() });
+    progress = tools.run?.progress[current.call.id]?.trim().split('\n').pop();
+  } else {
+    const text = counts.map((c) => t(COUNT_LABELS[c.category], { count: c.count })).join(t('transcript.separator'));
+    // 英文各段都是小写开头，拼成一句后首字母大写
+    label = text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        className="flex max-w-full items-center gap-2 rounded-md py-1 pr-2 text-left text-sm text-secondary outline-none transition-colors duration-fast hover:text-primary focus-visible:ring-2 focus-visible:ring-accent"
+      >
+        <span className="flex size-5 shrink-0 items-center justify-center text-tertiary">
+          {current ? (
+            <Spinner size="xs" />
+          ) : (
+            <ChevronRight className={cn('size-3.5 transition-transform duration-fast', open && 'rotate-90')} strokeWidth={1.75} />
+          )}
+        </span>
+        <span className="min-w-0 truncate" title={label}>
+          {label}
+        </span>
+        {!current && lines && <LineCount lines={lines} />}
+        {failed > 0 && (
+          <span className="flex shrink-0 items-center gap-1 text-xs text-danger">
+            <CircleAlert className="size-3" strokeWidth={1.75} />
+            {t('transcript.failed', { count: failed })}
+          </span>
+        )}
+      </button>
+      {!open && progress && <div className="truncate pl-7 font-mono text-xs text-tertiary">{progress}</div>}
+      {open && (
+        <div className="ml-2.5 border-l border-border pl-3">
+          {steps.map((s) => (
+            <Step key={s.call.id} step={s} tools={tools} hideDisplay />
+          ))}
+        </div>
+      )}
+      {display.length > 0 && <DisplayBlocks blocks={display} />}
+    </div>
+  );
+}
+
+/** 相邻的工具调用：多于一个就合成摘要；在等批准的始终单独一行 */
+export function ToolGroup({ calls, tools }: { calls: ToolCallBlock[]; tools: ToolContextInfo }): ReactElement {
+  const steps = calls.map((call): ToolStep => ({ call, status: toolStatus(call.id, tools), result: tools.results.get(call.id) }));
+  const { merged, waiting } = splitSteps(steps);
+  return (
+    <>
+      {merged.length > 1 ? (
+        <StepSummary steps={merged} groupKey={calls[0]!.id} tools={tools} />
+      ) : (
+        merged.map((s) => <Step key={s.call.id} step={s} tools={tools} />)
+      )}
+      {waiting.map((s) => (
+        <Step key={s.call.id} step={s} tools={tools} />
+      ))}
+    </>
+  );
+}

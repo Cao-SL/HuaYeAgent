@@ -1,6 +1,23 @@
 import type { CanonicalMessage, RunEndReason, ToolCallBlock, ToolResultBlock, Usage } from './messages';
 import type { ApprovalChoice, ApprovalRequest, PermissionMode } from './permissions';
 
+/** 消息是哪个会话送来的 */
+export interface MessageSource {
+  conversationId: string;
+  /** 发送时的标题 */
+  title: string;
+  /** 原话，不含交给模型时加在开头的来源说明 */
+  message: string;
+}
+
+/** 另一个会话送来、正在排队的消息。用户自己排队的内容由发送的窗口留着；这种没有哪个窗口见过，得把内容带给界面 */
+export interface InboundMessage {
+  id: string;
+  /** 交给模型的全文，开头标明了来源 */
+  text: string;
+  from: MessageSource;
+}
+
 /** Agent 运行时向外部（UI、落库、审计）发出的事件。 */
 export type AgentEvent =
   | { type: 'run_start'; runId: string; conversationId: string }
@@ -17,9 +34,10 @@ export type AgentEvent =
   | { type: 'compacted'; runId: string; summary: string }
   /**
    * 运行中排队的用户输入有变化（由宿主发出，agent-core 不产生）。ids 为仍在排队的项；
-   * returned 为运行异常结束、不再自动发送的项，界面应把它们退回输入框。
+   * returned 为运行异常结束、不再自动发送的项，界面应把它们退回输入框；
+   * inbound 为 ids 里由别的会话送来的那些。它们退回时不在 returned 里，见 queue:returned 事件。
    */
-  | { type: 'queue_updated'; runId: string; ids: string[]; returned?: string[] }
+  | { type: 'queue_updated'; runId: string; ids: string[]; returned?: string[]; inbound?: InboundMessage[] }
   | {
       type: 'run_end';
       runId: string;

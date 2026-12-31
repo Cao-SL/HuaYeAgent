@@ -1,4 +1,5 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   buildSystemPrompt,
@@ -6,13 +7,17 @@ import {
   FileReadState,
   runAgent,
   selectProfile,
+  StepInterrupter,
+  type AgentDeps,
   type ToolContext,
 } from '@huaye/agent-core';
 import { createPermissionChecker } from '@huaye/permissions';
 import { createProvider, getModelInfo } from '@huaye/providers';
 import { createExecutor, createGuardedFs, detectShell } from '@huaye/sandbox';
-import { messageText, newId, type CanonicalMessage, type PermissionContext, type ToolResultBlock } from '@huaye/shared';
+import { messageText, newId, type CanonicalMessage, type PermissionContext, type ToolResultBlock, type TurnContext, type Usage } from '@huaye/shared';
 import { createBuiltinTools, type ToolServices } from '@huaye/tools';
+// 直接用应用里的引擎代码：闸门、权限和工具清单都要与用户实际用到的一致
+import { buildCliSystemPrompt, runCliTurn, withTurnContext, type CliTurnParams } from '../../apps/desktop/src/main/cli-engine';
 import type { Endpoint } from './env';
 import { emptyMetrics, type RunMetrics } from './metrics';
 import type { EvalTask } from './task';
@@ -22,6 +27,8 @@ export interface HarnessRunOptions {
   keep: boolean;
   thinking: boolean;
   verbose: boolean;
+  /** 给出时由 Claude CLI 引擎运行，否则用自研循环 */
+  cli?: CliTurnParams['command'];
   /** 写入完整对话记录的路径，便于事后分析模型在哪一步卡住 */
   transcriptPath?: string;
 }
@@ -76,15 +83,17 @@ export async function runHuaye(task: EvalTask, endpoint: Endpoint, opts: Harness
   }, task.timeoutSec * 1000);
 
   const produced: CanonicalMessage[] = [];
+  let configDir: string | undefined;
   try {
-    const provider = createProvider({
+    const providerConfig = {
       id: 'eval',
       name: `eval-${endpoint.protocol}`,
       protocol: endpoint.protocol,
       apiKey: endpoint.apiKey,
       enabled: true,
       ...(endpoint.baseURL ? { baseURL: endpoint.baseURL } : {}),
-    });
+    };
+    const provider = createProvider(providerConfig);
     const info = getModelInfo(endpoint.protocol, endpoint.model, 'eval');
     const fs = createGuardedFs({ cwd: workDir, readRoots: [], writeRoots: [workDir] });
     const exec = createExecutor('host-restricted', { workspaceRoot: workDir, allowedRoots: [workDir] });
@@ -110,63 +119,100 @@ export async function runHuaye(task: EvalTask, endpoint: Endpoint, opts: Harness
     const thinkingOn = opts.thinking && info.capabilities.thinking;
     const maxTokens = Math.min(info.maxOutputTokens || 8192, thinkingOn ? 32000 : 16000);
     const conversationId = newId('evalconv');
+    const context: TurnContext = { date: new Date().toISOString().slice(0, 10), mode: 'auto' };
     const userMsg: CanonicalMessage = {
       id: newId('msg'),
       role: 'user',
       content: [{ type: 'text', text: task.prompt }],
       createdAt: Date.now(),
-      meta: { context: { date: new Date().toISOString().slice(0, 10), mode: 'auto' } },
+      meta: { context },
     };
     produced.push(userMsg);
 
-    const result = await runAgent<ToolServices>(
-      {
-        provider,
-        tools,
-        permissions: checker,
-        permissionContext,
-        // auto 模式下仍会对少数操作请求批准；评测无人值守，一律放行并计数，次数本身也是体验指标
-        requestApproval: async (req) => {
-          m.approvals++;
-          log(`auto-approve: ${req.action.summary}`);
-          return { requestId: req.id, choice: 'allow_once' };
-        },
-        toolContext: (call, signal, progress): ToolContext<ToolServices> => ({
-          cwd: workDir,
-          projectRoot: workDir,
-          conversationId,
-          runId: 'eval',
-          callId: call.id,
-          fs,
-          exec,
-          signal,
-          progress,
-          readState,
-          services: evalServices,
-        }),
-        describeContext: () => ({
-          cwd: workDir,
-          projectRoot: workDir,
-          resolvePath: (p) => (path.isAbsolute(p) ? p : path.join(workDir, p)),
-        }),
-        emit: (e) => {
-          if (e.type === 'message_end') {
-            produced.push(e.message);
-            if (e.message.role === 'assistant') {
-              m.steps++;
-              for (const b of e.message.content) {
-                if (b.type !== 'tool_call') continue;
-                m.toolUsage[b.name] = (m.toolUsage[b.name] ?? 0) + 1;
-                log(`→ ${b.name} ${brief(b.input)}`);
-              }
-            }
-          } else if (e.type === 'tool_result' && e.result.isError) {
-            const message = resultText(e.result).slice(0, 400);
-            m.toolErrorDetails.push({ tool: e.result.name, message });
-            log(`✗ ${e.result.name}: ${message.split('\n')[0]}`);
-          }
-        },
+    const deps: AgentDeps<ToolServices> = {
+      provider,
+      tools,
+      permissions: checker,
+      permissionContext,
+      // auto 模式下仍会对少数操作请求批准；评测无人值守，一律放行并计数，次数本身也是体验指标
+      requestApproval: async (req) => {
+        m.approvals++;
+        log(`auto-approve: ${req.action.summary}`);
+        return { requestId: req.id, choice: 'allow_once' };
       },
+      toolContext: (call, signal, progress): ToolContext<ToolServices> => ({
+        cwd: workDir,
+        projectRoot: workDir,
+        conversationId,
+        runId: 'eval',
+        callId: call.id,
+        fs,
+        exec,
+        signal,
+        progress,
+        readState,
+        services: evalServices,
+      }),
+      describeContext: () => ({
+        cwd: workDir,
+        projectRoot: workDir,
+        resolvePath: (p) => (path.isAbsolute(p) ? p : path.join(workDir, p)),
+      }),
+      emit: (e) => {
+        if (e.type === 'message_end') {
+          produced.push(e.message);
+          if (e.message.role === 'assistant') {
+            m.steps++;
+            for (const b of e.message.content) {
+              if (b.type !== 'tool_call') continue;
+              m.toolUsage[b.name] = (m.toolUsage[b.name] ?? 0) + 1;
+              log(`→ ${b.name} ${brief(b.input)}`);
+            }
+          }
+        } else if (e.type === 'tool_result' && e.result.isError) {
+          const message = resultText(e.result).slice(0, 400);
+          m.toolErrorDetails.push({ tool: e.result.name, message });
+          log(`✗ ${e.result.name}: ${message.split('\n')[0]}`);
+        }
+      },
+    };
+
+    const runCli = async (command: CliTurnParams['command']) => {
+      configDir = await mkdtemp(path.join(tmpdir(), 'huaye-eval-cli-'));
+      const r = await runCliTurn(deps, {
+        runId: 'eval',
+        conversationId,
+        command,
+        provider: providerConfig,
+        model: endpoint.model,
+        info,
+        cwd: workDir,
+        projectRoot: workDir,
+        configDir,
+        systemPrompt: buildCliSystemPrompt({ projectMemory: await loadProjectMemory(workDir) }),
+        history: withTurnContext([userMsg], context),
+        contextStart: null,
+        session: null,
+        maxSteps: task.maxSteps,
+        thinking: { enabled: thinkingOn },
+        interrupter: new StepInterrupter(),
+        takeQueued: async () => [],
+        signal: ctrl.signal,
+        fs,
+        snapshot: async () => undefined,
+      });
+      const usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+      for (const u of r.messages.flatMap((x) => x.meta?.usage ?? [])) {
+        usage.inputTokens += u.inputTokens;
+        usage.outputTokens += u.outputTokens;
+        usage.cacheReadTokens! += u.cacheReadTokens ?? 0;
+        usage.cacheWriteTokens! += u.cacheWriteTokens ?? 0;
+      }
+      return { ...r, usage };
+    };
+
+    const runBuiltin = () => runAgent<ToolServices>(
+      deps,
       {
         conversationId,
         model: endpoint.model,
@@ -180,6 +226,7 @@ export async function runHuaye(task: EvalTask, endpoint: Endpoint, opts: Harness
         signal: ctrl.signal,
       },
     );
+    const result = opts.cli ? await runCli(opts.cli) : await runBuiltin();
 
     m.endReason = timedOut ? 'timeout' : result.reason;
     if (result.error) m.error = result.error;
@@ -194,6 +241,7 @@ export async function runHuaye(task: EvalTask, endpoint: Endpoint, opts: Harness
     m.error = e instanceof Error ? e.message : String(e);
   } finally {
     clearTimeout(timer);
+    if (configDir) await rm(configDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
   }
   m.wallMs = Date.now() - started;
   m.toolCalls = Object.values(m.toolUsage).reduce((a, b) => a + b, 0);

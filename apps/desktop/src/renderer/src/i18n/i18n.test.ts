@@ -78,8 +78,8 @@ describe('translateText (permission summaries and reasons)', () => {
   it('formats structured refs in both languages', () => {
     expect(translateText('en-US', summaryRef, 'x')).toBe('Fetch https://example.com');
     expect(translateText('zh-CN', summaryRef, 'x')).toBe('读取网页 https://example.com');
-    expect(translateText('en-US', reasonRef, 'x')).toBe('Ask first: network access (example.com) needs confirmation');
-    expect(translateText('zh-CN', reasonRef, 'x')).toBe('请求模式：访问网络（example.com）需要确认');
+    expect(translateText('en-US', reasonRef, 'x')).toBe('Manual mode: network access (example.com) needs confirmation');
+    expect(translateText('zh-CN', reasonRef, 'x')).toBe('手动模式：访问网络（example.com）需要确认');
   });
 
   it('falls back to the stored text for legacy rows and unknown keys', () => {

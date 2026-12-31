@@ -1,6 +1,6 @@
 import { ChevronRight, Eye, EyeOff, KeyRound, ListPlus, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import type { ModelCapabilityOverrides, ModelRecord, Protocol, ProviderRecord } from '@huaye/shared';
+import { canUseCli, defaultEngine, isClaudeModel, type EngineKind, type ModelCapabilityOverrides, type ModelRecord, type Protocol, type ProviderRecord } from '@huaye/shared';
 import {
   Badge,
   Button,
@@ -28,6 +28,7 @@ import {
   protocolOptions as baseProtocolOptions,
   providerDisplayName,
 } from './constants';
+import { CliStatusRow } from './CliStatusRow';
 import { ModelCatalogPanel } from './ModelCatalogPanel';
 import { ModelLimitsButton } from './ModelLimitsPopover';
 import {
@@ -61,6 +62,7 @@ export function ModelsPane(): ReactElement {
         </Button>
       }
     >
+      <CliStatusRow optional={!visible.some((p) => canUseCli(p.protocol))} />
       {expanded === NEW ? (
         <ProviderCard
           expanded
@@ -157,7 +159,7 @@ function ProviderCard({
           type="button"
           onClick={onToggle}
           aria-expanded={expanded}
-          className="-mx-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1 py-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-accent"
+          className="-mx-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1 py-2 text-left focus-visible:outline-2 focus-visible:outline-accent"
         >
           <ChevronRight
             className={cn('size-4 shrink-0 text-tertiary transition-transform duration-normal ease-standard', expanded && 'rotate-90')}
@@ -510,6 +512,8 @@ function ModelList({
     () => allModels.filter((m) => m.providerId === provider.id && !pendingDeletes.has(`model:${provider.id}:${m.id}`)),
     [allModels, provider.id, pendingDeletes],
   );
+  const cliCapable = canUseCli(provider.protocol);
+  const usesCli = (m: ModelRecord) => (m.engine ?? defaultEngine(m.id)) === 'cli';
   const q = filter.trim().toLowerCase();
   const shown = q ? models.filter((m) => m.id.toLowerCase().includes(q) || m.displayName.toLowerCase().includes(q)) : models;
 
@@ -534,10 +538,24 @@ function ModelList({
     void saveOverrides(m, { ...m.capabilityOverrides, [key]: value });
   };
 
+  const setEngine = async (m: ModelRecord, engine: EngineKind | null) => {
+    try {
+      await api.providers.setModelEngine(m.providerId, m.id, engine);
+    } catch (e) {
+      toast.error(t('common.actionFailed'), { description: errorMessage(e) });
+    }
+    await useApp.getState().refreshProviders();
+  };
+
   const resetCaps = async (m: ModelRecord) => {
-    const previous = m.capabilityOverrides ?? null;
-    await saveOverrides(m, null);
-    toastUndo(t('models.capsReset', { name: m.displayName || m.id }), () => void saveOverrides(m, previous));
+    const caps = m.capabilityOverrides ?? null;
+    const engine = m.engine ?? null;
+    const apply = async (c: ModelCapabilityOverrides | null, e: EngineKind | null) => {
+      if (caps) await saveOverrides(m, c);
+      if (engine) await setEngine(m, e);
+    };
+    await apply(null, null);
+    toastUndo(t('models.capsReset', { name: m.displayName || m.id }), () => void apply(caps, engine));
   };
 
   const add = async () => {
@@ -616,8 +634,14 @@ function ModelList({
           {shown.map((m) => (
             <div key={m.id} className="group flex min-h-9 items-center gap-2 px-3 py-1.5">
               <div className="min-w-0 flex-1">
-                <div className="truncate text-sm text-primary" title={m.displayName || m.id}>
-                  {m.displayName || m.id}
+                <div className="flex items-center gap-1.5">
+                  <span className="min-w-0 truncate text-sm text-primary" title={m.displayName || m.id}>
+                    {m.displayName || m.id}
+                  </span>
+                  {/* 只放在提示里用户容易错过，开启后常驻 */}
+                  {cliCapable && usesCli(m) && !isClaudeModel(m.id) ? (
+                    <Badge title={t('models.cli.unsupportedHint')}>{t('models.cli.unsupported')}</Badge>
+                  ) : null}
                 </div>
                 {m.displayName && m.displayName !== m.id ? (
                   <div className="truncate font-mono text-xs text-tertiary" title={m.id}>
@@ -643,6 +667,17 @@ function ModelList({
                     </ToggleChip>
                   );
                 })}
+                {cliCapable ? (
+                  <ToggleChip
+                    pressed={usesCli(m)}
+                    marked={m.engine !== undefined}
+                    aria-label={t('models.cli.toggle', { name: m.displayName || m.id })}
+                    title={t(isClaudeModel(m.id) ? 'models.cli.claudeHint' : 'models.cli.unsupportedHint')}
+                    onPressedChange={(on) => void setEngine(m, on ? 'cli' : 'builtin')}
+                  >
+                    Claude CLI
+                  </ToggleChip>
+                ) : null}
                 {/* 始终占位：有的模型有「工具」有的没有，条件渲染会让同一列表里的按钮左右错位 */}
                 <Badge className={cn(!m.capabilities.tools && 'invisible')}>{t('models.cap.tools')}</Badge>
               </div>
@@ -651,8 +686,8 @@ function ModelList({
                 size="xs"
                 label={t('models.capsResetAction')}
                 icon={<RotateCcw />}
-                className={cn(!m.capabilityOverrides && 'invisible')}
-                disabled={!m.capabilityOverrides}
+                className={cn(!m.capabilityOverrides && !m.engine && 'invisible')}
+                disabled={!m.capabilityOverrides && !m.engine}
                 onClick={() => void resetCaps(m)}
               />
               <IconButton

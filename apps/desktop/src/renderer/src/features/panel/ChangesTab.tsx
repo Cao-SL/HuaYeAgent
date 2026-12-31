@@ -4,6 +4,9 @@ import { Badge, Button, DiffView, EmptyState, IconButton, ScrollArea, Skeleton, 
 import type { CheckpointInfo } from '../../../../shared/api';
 import { api, onEvent } from '../../lib/api';
 import { useApp } from '../../stores/app';
+import { useChanges } from '../../stores/changes';
+import { useTurnChanges } from '../chat/turn-changes-store';
+import { CommentCount, ReviewShell, useDiffReview } from './ReviewBar';
 import { DetailHeader, FileIcon, Toolbar, attempt, baseName, dirName, errMsg, formatTime, rowClass } from './shared';
 import { useT } from '../../i18n';
 
@@ -24,6 +27,14 @@ function relOf(cp: CheckpointInfo, i: number, abs: string): string {
 }
 
 export function ChangesTab({ active }: { active: boolean }): ReactElement {
+  return (
+    <ReviewShell>
+      <CheckpointList active={active} />
+    </ReviewShell>
+  );
+}
+
+function CheckpointList({ active }: { active: boolean }): ReactElement {
   const activeId = useApp((s) => s.activeId);
   const t = useT();
   const [list, setList] = useState<CheckpointInfo[] | null>(null);
@@ -66,6 +77,12 @@ export function ChangesTab({ active }: { active: boolean }): ReactElement {
     [activeId, reload],
   );
 
+  // 在对话里点「撤销本轮」也会改动检查点：汇总变了就跟着重载，两处看到的保持一致
+  const turns = useTurnChanges((s) => (activeId ? s.turns[activeId] : undefined));
+  useEffect(() => {
+    if (active && turns) void reload();
+  }, [active, turns, reload]);
+
   useEffect(() => () => clearTimeout(confirmTimer.current), []);
 
   // 回滚不可撤销，但不弹模态框：按钮原地变成“确认撤销”，几秒内再点一次才执行
@@ -83,6 +100,11 @@ export function ChangesTab({ active }: { active: boolean }): ReactElement {
     setReverting(null);
     if (r) toast.success(t('changes.restored', { count: r.restored }));
     await reload();
+    // 对话里的每轮汇总和顶栏的增删行数也要跟着变
+    if (activeId) {
+      void useTurnChanges.getState().refresh(activeId);
+      useChanges.getState().refresh(activeId);
+    }
   };
 
   if (target) {
@@ -147,7 +169,7 @@ export function ChangesTab({ active }: { active: boolean }): ReactElement {
                   <button
                     type="button"
                     aria-expanded={open}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-left text-sm outline-none focus-visible:outline-2 focus-visible:outline-accent"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-left text-sm focus-visible:outline-2 focus-visible:outline-accent"
                     onClick={() =>
                       setCollapsed((prev) => {
                         const next = new Set(prev);
@@ -200,8 +222,9 @@ export function ChangesTab({ active }: { active: boolean }): ReactElement {
                           }}
                         >
                           <FileIcon name={rel} className="text-secondary" />
-                          <span className="shrink-0 truncate">{baseName(rel)}</span>
+                          <span className="max-w-[70%] shrink-0 truncate">{baseName(rel)}</span>
                           <span className="min-w-0 flex-1 truncate text-xs text-tertiary">{dirName(rel)}</span>
+                          <CommentCount file={rel} />
                           <Badge tone={created ? 'success' : 'warning'}>{created ? t('changes.created') : t('changes.modified')}</Badge>
                         </div>
                       );
@@ -219,6 +242,7 @@ export function ChangesTab({ active }: { active: boolean }): ReactElement {
 
 function CheckpointDiff({ target, onBack }: { target: DiffTarget; onBack: () => void }): ReactElement {
   const t = useT();
+  const review = useDiffReview(target.rel, { original: `checkpoint:${target.checkpointId}`, modified: 'worktree' });
   const [diff, setDiff] = useState<{ before: string; after: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -250,7 +274,7 @@ function CheckpointDiff({ target, onBack }: { target: DiffTarget; onBack: () => 
       ) : (
         <div className="selectable relative min-h-0 flex-1">
           <div className="absolute inset-0">
-            <DiffView original={diff.before} modified={diff.after} language={baseName(target.rel)} />
+            <DiffView original={diff.before} modified={diff.after} language={baseName(target.rel)} {...review} />
           </div>
         </div>
       )}

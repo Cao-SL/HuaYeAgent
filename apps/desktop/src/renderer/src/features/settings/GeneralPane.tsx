@@ -1,8 +1,8 @@
 import { Check, Monitor, Moon, Sun } from 'lucide-react';
 import { useMemo, useState, type ReactElement } from 'react';
 import { MAX_STEPS_DEFAULT, MAX_STEPS_OPTIONS, resolveCompactionConfig, type AppSettings, type PermissionMode, type ThemeSetting } from '@huaye/shared';
-import { Button, cn, Input, SegmentedControl, Select, Switch, toast, Tooltip, type SelectOption } from '@huaye/ui';
-import { api, modKey } from '../../lib/api';
+import { Button, cn, formatShortcut, Input, SegmentedControl, Select, Switch, toast, Tooltip, type SelectOption } from '@huaye/ui';
+import { api } from '../../lib/api';
 import { useApp } from '../../stores/app';
 import { LANGUAGES, useT, type Language } from '../../i18n';
 import { ACCENTS, chatModelOptions, modeDetail, modeLabel, modelKey, modeOptions, parseModelKey } from './constants';
@@ -80,7 +80,7 @@ export function GeneralPane(): ReactElement {
                     aria-label={label}
                     onClick={() => void update({ accent: a.id })}
                     className={cn(
-                      'flex size-5 items-center justify-center rounded-full text-on-accent shadow-control outline-none',
+                      'flex size-5 items-center justify-center rounded-full text-white shadow-control',
                       'transition-transform duration-fast ease-standard hover:scale-110',
                       'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
                       active && 'ring-2 ring-border-strong ring-offset-2 ring-offset-surface',
@@ -184,14 +184,22 @@ export function GeneralPane(): ReactElement {
             onValueChange={(v) => void update({ maxSteps: Number(v) })}
           />
         </SettingsRow>
+        <BranchPrefixRow />
       </SettingsGroup>
 
       <SettingsGroup title={t('general.input')}>
-        <SettingsRow label={t('general.sendOnEnter')} description={t('general.sendOnEnter.desc', { mod: modKey })}>
+        <SettingsRow label={t('general.sendOnEnter')} description={t('general.sendOnEnter.desc', { keys: formatShortcut('Mod+Enter') })}>
           <Switch
             aria-label={t('general.sendOnEnter')}
             checked={settings.sendOnEnter}
             onCheckedChange={(sendOnEnter) => void update({ sendOnEnter })}
+          />
+        </SettingsRow>
+        <SettingsRow label={t('suggest.setting')} description={t('suggest.setting.desc')}>
+          <Switch
+            aria-label={t('suggest.setting')}
+            checked={settings.inputSuggestions}
+            onCheckedChange={(inputSuggestions) => void update({ inputSuggestions })}
           />
         </SettingsRow>
         <SettingsRow label={t('general.notifications')} description={t('general.notifications.desc')}>
@@ -205,6 +213,49 @@ export function GeneralPane(): ReactElement {
 
       <WebSearchGroup />
     </SettingsPage>
+  );
+}
+
+/** 与主进程 settings.update 的校验一致 */
+const BRANCH_PREFIX = /^[A-Za-z0-9._/-]{0,40}$/;
+
+function BranchPrefixRow(): ReactElement {
+  const saved = useApp((s) => s.settings.worktreeBranchPrefix);
+  const update = useApp((s) => s.updateSettings);
+  const [draft, setDraft] = useState<string | null>(null);
+  const t = useT();
+  const value = draft ?? saved;
+  const invalid = !BRANCH_PREFIX.test(value.trim());
+
+  const commit = (): void => {
+    // 不合规时留着让用户改，不悄悄丢掉
+    if (draft === null || invalid) return;
+    setDraft(null);
+    const next = draft.trim();
+    if (next === saved) return;
+    void update({ worktreeBranchPrefix: next }).catch((e: unknown) => toast.error(t('common.saveFailed'), { description: errorMessage(e) }));
+  };
+
+  return (
+    <SettingsRow
+      label={t('worktree.prefix')}
+      description={invalid ? <span className="text-danger">{t('worktree.prefix.invalid')}</span> : t('worktree.prefix.desc')}
+    >
+      <Input
+        size="sm"
+        className="w-40"
+        aria-label={t('worktree.prefix')}
+        spellCheck={false}
+        autoComplete="off"
+        value={value}
+        invalid={invalid}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit();
+        }}
+      />
+    </SettingsRow>
   );
 }
 

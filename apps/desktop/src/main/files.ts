@@ -1,7 +1,14 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { realpathNearest, touchesForeignHost } from '@huaye/sandbox';
+import type { ApprovalRequest } from '@huaye/shared';
 import type { FileNode } from '../shared/api';
+
+/** 独立副本放在项目的 .huaye/worktrees 下，是整个项目的另一份拷贝：文件树和 @ 搜索里出现只会带来重复结果 */
+function isWorktreesDir(parent: string, name: string): boolean {
+  return name === 'worktrees' && basename(parent) === '.huaye';
+}
 
 export const IGNORED_DIRS = new Set([
   'node_modules',
@@ -24,12 +31,41 @@ export const IGNORED_DIRS = new Set([
   '.DS_Store',
 ]);
 
-/** 解析项目内的相对路径，越界时抛错 */
+/** 相对 root 的路径，就是 root 时为空串，不在里面时为 null。只比较写法；名字以 .. 开头的文件（..notes.txt）算在里面 */
+function relInside(root: string, abs: string): string | null {
+  const rel = relative(root, abs);
+  return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? null : rel;
+}
+
+/** 解析项目内的相对路径，越界时抛错。只比较写法；绝对路径可能是另一种写法时用 locateInProject */
 export function resolveInProject(root: string, rel: string): string {
   const abs = isAbsolute(rel) ? resolve(rel) : resolve(root, rel);
-  const r = relative(resolve(root), abs);
-  if (r.startsWith('..') || isAbsolute(r)) throw new Error(`路径不在项目内：${rel}`);
+  if (relInside(resolve(root), abs) === null) throw new Error(`路径不在项目内：${rel}`);
   return abs;
+}
+
+/**
+ * 绝对路径相对项目根的路径，不在项目内时为 null。项目根是用户添加时的写法，模型和 CLI 给的常是真实路径：
+ * 根是 Windows 短路径（RUNNER~1）或在链接之下时，字面上对不上，都解析成真实路径再比。
+ * 解析后仍在项目外的（包括经项目里的链接指到外面的）不算；解析不了也不算。
+ */
+export async function relInProject(root: string, file: string): Promise<string | null> {
+  const abs = resolve(file);
+  const literal = relInside(resolve(root), abs);
+  if (literal !== null) return literal;
+  try {
+    // 解析网络路径会连接那台主机，Windows 还会带上当前用户的登录凭据；路径可能来自模型，只有项目自己就在那个共享上才解析
+    if (await touchesForeignHost(abs, [root])) return null;
+    return relInside(await realpathNearest(root), await realpathNearest(abs));
+  } catch {
+    return null;
+  }
+}
+
+/** 同 resolveInProject，另外认得指向项目内同一位置的其他写法；返回的路径总在 root 这种写法之下 */
+export async function locateInProject(root: string, p: string): Promise<string> {
+  const rel = isAbsolute(p) ? await relInProject(root, p) : null;
+  return rel === null ? resolveInProject(root, p) : join(resolve(root), rel);
 }
 
 export function toRel(root: string, abs: string): string {
@@ -37,11 +73,11 @@ export function toRel(root: string, abs: string): string {
 }
 
 export async function listDir(root: string, dir: string): Promise<FileNode[]> {
-  const abs = resolveInProject(root, dir || '.');
+  const abs = await locateInProject(root, dir || '.');
   const entries = await readdir(abs, { withFileTypes: true });
   const nodes: FileNode[] = [];
   for (const e of entries) {
-    if (e.isDirectory() && IGNORED_DIRS.has(e.name)) continue;
+    if (e.isDirectory() && (IGNORED_DIRS.has(e.name) || isWorktreesDir(abs, e.name))) continue;
     if (e.name === '.DS_Store' || e.name === 'Thumbs.db') continue;
     const type = e.isDirectory() ? 'dir' : 'file';
     nodes.push({ name: e.name, path: toRel(root, join(abs, e.name)), type });
@@ -59,7 +95,26 @@ export async function readProjectFile(
   root: string,
   rel: string,
 ): Promise<{ content: string; binary: boolean; size: number }> {
-  const abs = resolveInProject(root, rel);
+  return readTextFile(await locateInProject(root, rel));
+}
+
+/**
+ * 审批卡要显示「会被覆盖的内容」，而要写的文件可能在项目之外（会话的额外文件夹）。
+ * 只读正在等批准的那一次写入的目标：渲染进程指定的是审批，不是路径，所以不会变成任意读文件的入口。
+ * 文件还不存在时返回 null：AI 要新建文件是正常情况，抛错会让主进程每次都打印一条错误。
+ */
+export async function readApprovalTarget(request: ApprovalRequest | undefined): Promise<{ content: string; binary: boolean; size: number } | null> {
+  const target = request?.action.kind === 'write' ? request.action.paths?.[0] : undefined;
+  if (!target || !isAbsolute(target)) throw new Error('approval has no file to preview');
+  try {
+    return await readTextFile(target);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw e;
+  }
+}
+
+async function readTextFile(abs: string): Promise<{ content: string; binary: boolean; size: number }> {
   const s = await stat(abs);
   if (s.size > 5 * 1024 * 1024) return { content: '', binary: true, size: s.size };
   const buf = await readFile(abs);
@@ -68,13 +123,13 @@ export async function readProjectFile(
 }
 
 export async function writeProjectFile(root: string, rel: string, content: string): Promise<void> {
-  const abs = resolveInProject(root, rel);
+  const abs = await locateInProject(root, rel);
   await mkdir(dirname(abs), { recursive: true });
   await writeFile(abs, content, 'utf8');
 }
 
 export async function createEntry(root: string, rel: string, type: 'file' | 'dir'): Promise<void> {
-  const abs = resolveInProject(root, rel);
+  const abs = await locateInProject(root, rel);
   if (type === 'dir') await mkdir(abs, { recursive: true });
   else {
     await mkdir(dirname(abs), { recursive: true });
@@ -83,8 +138,8 @@ export async function createEntry(root: string, rel: string, type: 'file' | 'dir
 }
 
 export async function renameEntry(root: string, from: string, to: string): Promise<void> {
-  const a = resolveInProject(root, from);
-  const b = resolveInProject(root, to);
+  const a = await locateInProject(root, from);
+  const b = await locateInProject(root, to);
   await mkdir(dirname(b), { recursive: true });
   await rename(a, b);
 }
@@ -108,7 +163,7 @@ export async function searchFiles(root: string, query: string, limit = 50): Prom
     for (const e of entries) {
       visited++;
       if (e.isDirectory()) {
-        if (IGNORED_DIRS.has(e.name)) continue;
+        if (IGNORED_DIRS.has(e.name) || isWorktreesDir(dir, e.name)) continue;
         const rel = toRel(root, join(dir, e.name));
         // 不带 / 计分才能拿到「命中最后一段」的加分；用户输入以 / 结尾时再按带 / 的形式匹配
         const score = fuzzyScore(rel.toLowerCase(), q) ?? fuzzyScore(`${rel.toLowerCase()}/`, q);
@@ -157,7 +212,7 @@ export function watchProject(root: string, onChange: (paths: string[]) => void):
       if (!filename) return;
       const rel = filename.toString().split(sep).join('/');
       const first = rel.split('/')[0] ?? '';
-      if (IGNORED_DIRS.has(first) || rel.includes('/node_modules/') || rel.includes('/.git/')) return;
+      if (IGNORED_DIRS.has(first) || rel.includes('/node_modules/') || rel.includes('/.git/') || rel.startsWith('.huaye/worktrees/')) return;
       pending.add(rel);
       if (!timer)
         timer = setTimeout(() => {
@@ -225,7 +280,7 @@ export const MAX_PDF_BYTES = 100 * 1024 * 1024;
 
 export async function readProjectPdf(root: string, rel: string): Promise<Uint8Array> {
   if (!/\.pdf$/i.test(rel)) throw new Error(`不是 PDF 文件：${rel}`);
-  const abs = resolveInProject(root, rel);
+  const abs = await locateInProject(root, rel);
   const s = await stat(abs);
   if (s.size > MAX_PDF_BYTES) throw new Error(`PDF 超过 ${MAX_PDF_BYTES / 1024 / 1024} MB，无法预览`);
   return new Uint8Array(await readFile(abs));

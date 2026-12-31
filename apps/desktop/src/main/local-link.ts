@@ -1,6 +1,7 @@
 import { open, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { touchesForeignHost } from '@huaye/sandbox';
 
 /**
  * 系统会直接执行（或可借以执行代码）的类型。链接由模型生成，点一下就运行太危险，
@@ -85,6 +86,9 @@ export async function planLocalLink(href: string, roots: { projectRoot?: string;
   if (p === null) return { kind: 'ignored' };
   const base = roots.projectRoot ?? roots.workspace;
   const abs = isAbsolute(p) ? resolve(p) : resolve(base, p);
+
+  // 链接是模型写的。点一下 \\主机\共享\… 就会连接那台主机并带上登录凭据，所以只认项目或工作目录自己所在的共享
+  if (await touchesForeignHost(abs, [...(roots.projectRoot ? [roots.projectRoot] : []), roots.workspace])) return { kind: 'ignored' };
 
   let real: string;
   try {

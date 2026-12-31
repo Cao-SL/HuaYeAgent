@@ -25,7 +25,7 @@ export const Switch = forwardRef<HTMLButtonElement, SwitchProps>(function Switch
     >
       <SwitchPrimitive.Thumb
         className={cn(
-          'pointer-events-none block rounded-full bg-[var(--on-accent)] shadow-control',
+          'pointer-events-none block rounded-full bg-white shadow-control',
           'transition-transform duration-normal ease-standard',
           size === 'sm' ? 'size-3 data-[state=checked]:translate-x-2.5' : 'size-4.5 data-[state=checked]:translate-x-4',
         )}

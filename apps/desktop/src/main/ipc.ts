@@ -1,41 +1,56 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdirSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { relative, isAbsolute, join } from 'node:path';
-import { BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron';
+import { join } from 'node:path';
+import { BrowserWindow, dialog, ipcMain, Notification, shell, type WebContents } from 'electron';
 import { z } from 'zod';
 import { exportPptx, validateDeck, type ImageRef } from '@huaye/pptx';
 import {
   messageText,
-  newId,
   compactMaxTokensSchema,
   compactRatioSchema,
   compactionConfigSchema,
   modelLimitOverridesSchema,
+  taskScheduleSchema,
+  type AppSettings,
+  type ApprovalRequest,
   type CanonicalMessage,
   type ConversationRecord,
   type PermissionMode,
   type ThinkingEffort,
 } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
-import { API_SHAPE, type CheckpointInfo, type HuayeApi } from '../shared/api';
+import { API_SHAPE, EXTRA_DIRS_MAX, SIDE_HISTORY_LIMIT, SIDE_HISTORY_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type EventName, type HuayeApi, type HuayeEvents } from '../shared/api';
 import type { AgentService } from './agent-service';
 import type { AssetStore } from './assets';
 import type { CheckpointManager } from './checkpoints';
-import { createEntry, listDir, readProjectFile, readProjectPdf, renameEntry, resolveInProject, searchFiles, writeProjectFile } from './files';
+import { createEntry, listDir, locateInProject, readApprovalTarget, readProjectFile, readProjectPdf, renameEntry, searchFiles, writeProjectFile } from './files';
 import { planLocalLink } from './local-link';
 import { gitBranches, gitCheckout, gitCommit, gitInit, gitShow, gitStage, gitStatus, gitUnstage } from './git';
 import type { McpService } from './mcp-service';
 import type { SkillsService } from './skills-service';
 import type { MediaService } from './media-service';
+import type { ClaudeCliService } from './claude-cli-service';
 import type { ProviderService } from './provider-service';
 import type { TerminalService } from './terminal-service';
 import type { UpdateService } from './updater';
-import { setTitleBarTheme } from './window';
+import type { SchedulerService } from './scheduler';
+import type { BackgroundTasks } from './background-tasks';
+import { applyThemeSource, setTitleBarTheme } from './window';
 import { mt } from './i18n';
+import { createWorktree, removeWorktree, worktreeStatus } from './worktree';
+import { WorkspaceCleanup } from './workspace-cleanup';
+import { ExtraDirError, normalizeDir, resolveExtraDir, resolveExtraDirs } from './extra-dirs';
+import * as gh from './gh';
+import type { PrWatcher } from './pr-watch';
+import type { BrowserService } from './browser-service';
+import type { DevServers } from './dev-servers';
+import type { QuickAskService } from './quick-ask';
 
 export interface IpcDeps {
   store: Store;
   providers: ProviderService;
+  cli: ClaudeCliService;
   agent: AgentService;
   assets: AssetStore;
   checkpoints: CheckpointManager;
@@ -44,10 +59,29 @@ export interface IpcDeps {
   terminal: TerminalService;
   skills: SkillsService;
   updates: UpdateService;
+  scheduler: SchedulerService;
+  backgroundTasks: BackgroundTasks;
+  prWatch: PrWatcher;
+  quickAsk: QuickAskService;
+  browser: BrowserService;
+  devServers: DevServers;
   dataDir: string;
   getWindow(): BrowserWindow | null;
+  /** 会话里还在等批准的请求 */
+  pendingApprovals(conversationId: string): ApprovalRequest[];
+  /** 发起调用的窗口；不是本应用的窗口时返回 null */
+  windowOf(sender: WebContents): BrowserWindow | null;
+  /** 在新窗口显示一个会话；已经有窗口显示着它时提到前面 */
+  openConversationWindow(conversationId: string, from: BrowserWindow | null): void;
   systemInfo(): { platform: string; version: string; dataDir: string; dockerAvailable: boolean; shell: string };
   onProjectsChanged(): void;
+  /** 广播 conversation:updated，让侧栏等处同步 */
+  conversationUpdated(c: ConversationRecord): void;
+  conversationDeleted(id: string): void;
+  /** from：发起修改的窗口。它已经乐观更新过，再收一次旧值会让连续拖动的控件跳回去 */
+  settingsChanged(s: AppSettings, from: BrowserWindow | null): void;
+  /** 广播给 from 以外的所有窗口：发起修改的窗口已经自己更新过了 */
+  notifyOthers<E extends EventName>(event: E, payload: HuayeEvents[E], from: BrowserWindow | null): void;
   /** 界面语言变化：主进程据此重建 macOS 菜单 */
   onLanguageChanged(): void;
 }
@@ -82,6 +116,8 @@ const convPatch = z
     compaction: compactionConfigSchema.nullable(),
   })
   .partial();
+const dirPath = z.string().min(1).max(4096);
+const extraDirs = z.array(dirPath).max(EXTRA_DIRS_MAX);
 const settingsPatch = z
   .object({
     theme: z.enum(['system', 'light', 'dark']),
@@ -107,6 +143,8 @@ const settingsPatch = z
     // null = 不设上限；转成 undefined 让 updateSettings 删除该键
     compactMaxTokens: compactMaxTokensSchema.nullable().transform((v) => v ?? undefined),
     maxSteps: z.number().int().min(10).max(1000),
+    worktreeBranchPrefix: z.string().max(40).regex(/^[A-Za-z0-9._/-]*$/),
+    inputSuggestions: z.boolean(),
   })
   .partial();
 const projectPatch = z
@@ -134,6 +172,18 @@ const mcpInput = z.object({
   env: z.record(z.string(), z.string()).optional(),
   url: z.string().url().optional(),
   enabled: z.boolean(),
+});
+
+const scheduledTaskInput = z.object({
+  id: id.optional(),
+  name: z.string().trim().min(1).max(80),
+  prompt: z.string().trim().min(1).max(20_000),
+  projectId: id.optional(),
+  providerId: id.optional(),
+  model: z.string().min(1).max(200).optional(),
+  mode: modeSchema,
+  schedule: taskScheduleSchema,
+  enabled: z.boolean().optional(),
 });
 
 type Impl = { [K in keyof HuayeApi]: { [M in keyof HuayeApi[K]]: HuayeApi[K][M] } };
@@ -171,6 +221,8 @@ const SCHEMAS: Schemas = {
     catalog: t(id, z.boolean().optional()),
     addModels: t(id, z.array(z.string().min(1).max(200)).min(1).max(500)),
     setModelCapabilities: t(id, z.string().min(1), z.object({ vision: z.boolean().optional(), thinking: z.boolean().optional() }).strict().nullable()),
+    setModelEngine: t(id, z.string().min(1), z.enum(['cli', 'builtin']).nullable()),
+    cliStatus: t(z.boolean().optional()),
     setModelLimits: t(id, z.string().min(1), modelLimitOverridesSchema.nullable()),
     addModel: t(id, z.string().min(1).max(200)),
     deleteModel: t(id, z.string().min(1)),
@@ -178,10 +230,16 @@ const SCHEMAS: Schemas = {
   conversations: {
     list: t(z.object({ projectId: z.string().nullable().optional(), query: z.string().max(500).optional() }).optional()),
     get: t(id),
-    create: t(convPatch.optional()),
+    create: t(convPatch.extend({ extraDirs: extraDirs.optional() }).optional()),
     update: t(id, convPatch),
+    setArchived: t(id, z.boolean()),
+    setUnread: t(id, z.boolean()),
+    addDir: t(id, dirPath.optional()),
+    removeDir: t(id, dirPath),
     delete: t(id),
     undoDelete: t(id),
+    finalizeDelete: t(id),
+    finishDeletes: t(z.boolean()),
     messages: t(id),
     exportMarkdown: t(id),
     branches: t(id),
@@ -220,16 +278,32 @@ const SCHEMAS: Schemas = {
       }),
     ),
     activeRuns: none,
+    suggestNext: t(id),
+  },
+  side: {
+    ask: t(
+      z.object({
+        requestId: id,
+        conversationId: id,
+        question: z.string().trim().min(1).max(SIDE_QUESTION_MAX_CHARS),
+        history: z
+          .array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().min(1).max(SIDE_HISTORY_MAX_CHARS) }))
+          .max(SIDE_HISTORY_LIMIT),
+      }),
+    ),
+    cancel: t(id),
   },
   projects: {
     list: none,
     add: t(z.string().max(4096).optional()),
     update: t(id, projectPatch),
     remove: t(id),
+    pickDir: t(z.object({ projectId: id, dirs: extraDirs }).strict().optional()),
   },
   files: {
     list: t(id, relPath),
     read: t(id, relPath),
+    readForApproval: t(id, id),
     readPdf: t(id, relPath),
     write: t(id, relPath, z.string().max(20_000_000)),
     create: t(id, relPath, z.enum(['file', 'dir'])),
@@ -267,6 +341,7 @@ const SCHEMAS: Schemas = {
     list: t(id),
     revert: t(id),
     diff: t(id, z.string().max(4096)),
+    summary: t(id, id.optional()),
   },
   git: {
     status: t(id),
@@ -298,6 +373,11 @@ const SCHEMAS: Schemas = {
     list: z.union([z.tuple([]), z.tuple([id.optional()])]) as unknown as z.ZodType<unknown[]>,
     openDir: none,
   },
+  cli: {
+    info: t(z.boolean().optional()),
+    checkLatest: t(z.boolean().optional()),
+    update: none,
+  },
   updates: {
     check: none,
     status: none,
@@ -317,6 +397,68 @@ const SCHEMAS: Schemas = {
     conversation: t(id),
     requests: t(id),
   },
+  pr: {
+    status: t(id),
+    create: t(id, z.object({ title: z.string().min(1).max(500).optional(), body: z.string().max(60_000).optional(), draft: z.boolean().optional() }).strict().optional()),
+    merge: t(
+      id,
+      z
+        .object({ auto: z.boolean().optional(), method: z.enum(['merge', 'squash', 'rebase']).optional(), number: z.number().int().positive().optional() })
+        .strict()
+        .optional(),
+    ),
+    failedLogs: t(id),
+    autoFix: t(id),
+    setAutoFix: t(id, z.boolean()),
+  },
+  worktrees: {
+    create: t(id, z.string().max(500).optional()),
+    status: t(id),
+    remove: t(id, z.boolean().optional()),
+  },
+  scheduled: {
+    list: none,
+    upsert: t(scheduledTaskInput),
+    delete: t(id),
+    setEnabled: t(id, z.boolean()),
+    runNow: t(id),
+    runs: t(id),
+  },
+  tasks: {
+    list: t(id),
+    output: t(id, id),
+    kill: t(id, id),
+  },
+  window: {
+    openConversation: t(id),
+  },
+  browser: {
+    state: none,
+    navigate: t(z.string().min(1).max(4096)),
+    back: none,
+    forward: none,
+    reload: none,
+    stop: none,
+    setBounds: t(
+      z
+        .object({
+          x: z.number().min(-100_000).max(100_000),
+          y: z.number().min(-100_000).max(100_000),
+          width: z.number().min(0).max(100_000),
+          height: z.number().min(0).max(100_000),
+        })
+        .strict()
+        .nullable(),
+    ),
+    openExternal: none,
+  },
+  devServers: {
+    list: t(id),
+    start: t(id, z.string().min(1).max(100)),
+    stop: t(id, z.string().min(1).max(100)),
+    logs: t(id, z.string().min(1).max(100), z.number().int().min(1).max(2000).optional()),
+    setAutoVerify: t(id, z.boolean()),
+  },
 };
 
 function toMarkdown(conv: ConversationRecord, messages: CanonicalMessage[]): string {
@@ -335,12 +477,80 @@ function toMarkdown(conv: ConversationRecord, messages: CanonicalMessage[]): str
 
 export function registerIpc(d: IpcDeps): void {
   const { store } = d;
-  const deletedConvs = new Map<string, { conv: ConversationRecord; messages: CanonicalMessage[] }>();
+  // 对话框要挂在发起调用的那个窗口上；有的处理函数先 await 再弹框，所以不能只记一个「当前窗口」变量
+  const caller = new AsyncLocalStorage<BrowserWindow>();
+  const callerWindow = (): BrowserWindow | null => {
+    const w = caller.getStore();
+    return w && !w.isDestroyed() ? w : d.getWindow();
+  };
+  // 不用 callerWindow：发起的窗口中途关掉时它会换成主窗口，主窗口就收不到这次变化了
+  const notifyOthers = <E extends EventName>(event: E, payload: HuayeEvents[E]): void => d.notifyOthers(event, payload, caller.getStore() ?? null);
+  const providersChanged = (): void => notifyOthers('providers:changed', null);
+  // 副窗口关掉后没有地方再看它的终端，里面的进程不能一直留着
+  const terminals = new WeakMap<BrowserWindow, Set<string>>();
+  const ownTerminal = (w: BrowserWindow, tid: string): void => {
+    let owned = terminals.get(w);
+    if (!owned) {
+      const ids = new Set<string>();
+      owned = ids;
+      terminals.set(w, ids);
+      w.once('closed', () => ids.forEach((x) => d.terminal.kill(x)));
+    }
+    owned.add(tid);
+  };
+  /** 终端 → 所在项目：清理独立副本前要先关掉停在里面的终端 */
+  const terminalProjects = new Map<string, string>();
+  const closeTerminals = (pid: string): void => {
+    for (const [tid, owner] of terminalProjects) {
+      if (owner !== pid) continue;
+      terminalProjects.delete(tid);
+      d.terminal.kill(tid);
+    }
+  };
+  // 窗口关闭时页面里的调用不一定送得到，送到时窗口也可能已经注销，所以由主进程盯着
+  const undoWindows = new Set<number>();
+  const watchUndoWindow = (w: BrowserWindow): number => {
+    const { id } = w;
+    if (!undoWindows.has(id)) {
+      undoWindows.add(id);
+      w.once('closed', () => {
+        undoWindows.delete(id);
+        d.notifyOthers('conversation:undo-lost', null, w);
+      });
+    }
+    return id;
+  };
+  const cleanup = new WorkspaceCleanup({
+    store,
+    activeRuns: () => d.agent.activeRuns(),
+    stopServers: (pid) => d.devServers.stopProject(pid),
+    stopTasks: (cid) => d.backgroundTasks.stopAll(cid),
+    closeTerminals,
+    isWindowOpen: (wid) => undoWindows.has(wid),
+    onProjectsChanged: () => d.onProjectsChanged(),
+  });
 
   const projectRoot = (projectId: string): string => {
     const p = store.getProject(projectId);
     if (!p) throw new Error(mt('error.projectMissing'));
     return p.path;
+  };
+
+  /** 选一个要添加到会话的文件夹；取消返回 null */
+  const chooseExtraDir = async (): Promise<string | null> => {
+    const w = callerWindow();
+    const title = { 'zh-CN': '选择要添加的文件夹', 'en-US': 'Choose a Folder to Add' }[store.getSettings().language];
+    const opts = { properties: ['openDirectory' as const], title };
+    const r = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts);
+    return r.canceled ? null : (r.filePaths[0] ?? null);
+  };
+  /** 检查失败的原因直接显示给用户，按界面语言给出 */
+  const localized = async <T,>(work: Promise<T>): Promise<T> => {
+    try {
+      return await work;
+    } catch (e) {
+      throw e instanceof ExtraDirError ? new Error(e.text(store.getSettings().language)) : e;
+    }
   };
 
   const impl: Impl = {
@@ -351,16 +561,16 @@ export function registerIpc(d: IpcDeps): void {
         await shell.openExternal(url);
       },
       showItemInFolder: async (p) => shell.showItemInFolder(p),
-      minimize: async () => d.getWindow()?.minimize(),
+      minimize: async () => callerWindow()?.minimize(),
       toggleMaximize: async () => {
-        const w = d.getWindow();
+        const w = callerWindow();
         if (!w) return;
         if (w.isMaximized()) w.unmaximize();
         else w.maximize();
       },
-      close: async () => d.getWindow()?.close(),
+      close: async () => callerWindow()?.close(),
       setTitleBarTheme: async (theme) => {
-        const w = d.getWindow();
+        const w = callerWindow();
         if (w) setTitleBarTheme(w, theme);
       },
       notify: async (title, body) => {
@@ -370,9 +580,11 @@ export function registerIpc(d: IpcDeps): void {
     settings: {
       get: async () => store.getSettings(),
       update: async (patch) => {
-        const before = store.getSettings().language;
+        const before = store.getSettings();
         const next = store.updateSettings(patch as Parameters<Store['updateSettings']>[0]);
-        if (next.language !== before) d.onLanguageChanged();
+        if (next.language !== before.language) d.onLanguageChanged();
+        if (next.theme !== before.theme) applyThemeSource(next.theme);
+        d.settingsChanged(next, callerWindow());
         return next;
       },
       setSecret: async (key, value) => store.setSecret(key, value),
@@ -384,31 +596,54 @@ export function registerIpc(d: IpcDeps): void {
       upsert: async (input) => {
         const rec = store.upsertProvider(input);
         d.providers.invalidate(rec.id);
+        providersChanged();
         return rec;
       },
       delete: async (pid) => {
         store.deleteProvider(pid);
         d.providers.invalidate(pid);
+        providersChanged();
       },
-      test: (pid) => d.providers.test(pid),
+      test: async (pid) => {
+        const r = await d.providers.test(pid);
+        // 测试成功会顺带更新已添加模型的名称、上限等
+        if (r.ok) providersChanged();
+        return r;
+      },
       testDraft: (input) => d.providers.testDraft(input),
       guessProtocol: async (key) => d.providers.guessProtocol(key),
       models: async (pid) => store.listModels(pid),
       setModelCapabilities: async (pid, mid, overrides) => {
         store.setModelCapabilityOverrides(pid, mid, overrides);
+        providersChanged();
         return store.getModel(pid, mid) ?? null;
       },
+      setModelEngine: async (pid, mid, engine) => {
+        store.setModelEngine(pid, mid, engine);
+        providersChanged();
+        return store.getModel(pid, mid) ?? null;
+      },
+      cliStatus: (refresh) => d.cli.status(refresh),
       setModelLimits: async (pid, mid, overrides) => {
         store.setModelLimitOverrides(pid, mid, overrides);
+        providersChanged();
         return store.getModel(pid, mid) ?? null;
       },
       catalog: (pid, refresh) => d.providers.catalog(pid, refresh),
-      addModels: async (pid, mids) => d.providers.addModels(pid, mids),
+      addModels: async (pid, mids) => {
+        const added = d.providers.addModels(pid, mids);
+        providersChanged();
+        return added;
+      },
       addModel: async (pid, mid) => {
         d.providers.addModels(pid, [mid]);
+        providersChanged();
         return store.getModel(pid, mid)!;
       },
-      deleteModel: async (pid, mid) => store.deleteModel(pid, mid),
+      deleteModel: async (pid, mid) => {
+        store.deleteModel(pid, mid);
+        providersChanged();
+      },
     },
     conversations: {
       list: async (opts) => store.listConversations(opts ?? {}),
@@ -416,43 +651,89 @@ export function registerIpc(d: IpcDeps): void {
       create: async (input) => {
         const s = store.getSettings();
         const project = input?.projectId ? store.getProject(input.projectId) : undefined;
-        return store.createConversation({
+        const dirs = await localized(resolveExtraDirs(input?.extraDirs ?? [], project?.path));
+        const conv = store.createConversation({
           mode: project?.mode ?? s.defaultMode,
           providerId: project?.providerId ?? s.defaultProviderId,
           model: project?.model ?? s.defaultModel,
           ...input,
+          extraDirs: dirs,
         });
+        d.conversationUpdated(conv);
+        return conv;
       },
-      update: async (cid, { compaction, ...rest }) =>
-        store.updateConversation(
+      update: async (cid, { compaction, ...rest }) => {
+        const conv = store.updateConversation(
           cid,
           // 只有显式传了 compaction 才改；null 表示清掉会话覆盖
           compaction === undefined ? rest : { ...rest, compaction: compaction ?? undefined },
           { touch: false },
-        ),
+        );
+        d.conversationUpdated(conv);
+        return conv;
+      },
+      setArchived: async (cid, archived) => {
+        const conv = store.setConversationArchived(cid, archived);
+        d.conversationUpdated(conv);
+        return conv;
+      },
+      setUnread: async (cid, unread) => {
+        const conv = store.setConversationUnread(cid, unread);
+        d.conversationUpdated(conv);
+        return conv;
+      },
+      addDir: async (cid, dir) => {
+        const main = (c: ConversationRecord): string => {
+          const root = c.projectId ? store.getProject(c.projectId)?.path : undefined;
+          if (!root) throw new ExtraDirError('noFolder', { dir: dir ?? '' });
+          return root;
+        };
+        const add = async (): Promise<ConversationRecord | null> => {
+          const before = store.getConversation(cid);
+          if (!before) throw new Error(mt('error.conversationMissing'));
+          main(before);
+          const picked = dir ?? (await chooseExtraDir());
+          if (!picked) return null;
+          // 对话框开着的时候会话可能变了，重新读
+          const now = store.getConversation(cid);
+          if (!now) throw new Error(mt('error.conversationMissing'));
+          const checked = await resolveExtraDir(picked, main(now), now.extraDirs ?? []);
+          return store.setConversationExtraDirs(cid, [...(now.extraDirs ?? []), checked]);
+        };
+        const conv = await localized(add());
+        if (conv) d.conversationUpdated(conv);
+        return conv;
+      },
+      removeDir: async (cid, dir) => {
+        const target = normalizeDir(dir);
+        const dirs = store.getConversation(cid)?.extraDirs ?? [];
+        const conv = store.setConversationExtraDirs(cid, dirs.filter((x) => x !== dir && normalizeDir(x) !== target));
+        d.conversationUpdated(conv);
+        return conv;
+      },
       delete: async (cid) => {
         const conv = store.getConversation(cid);
         if (!conv) return '';
         d.agent.stop(cid);
-        const token = newId('undo');
-        deletedConvs.set(token, { conv, messages: store.listMessages(cid) });
-        store.deleteConversation(cid);
-        // 撤销窗口：只保留最近 20 条
-        if (deletedConvs.size > 20) deletedConvs.delete(deletedConvs.keys().next().value!);
+        void d.backgroundTasks.forget(cid);
+        const w = callerWindow();
+        const token = cleanup.deleteConversation(conv, w ? watchUndoWindow(w) : undefined);
+        d.conversationDeleted(cid);
         return token;
       },
       undoDelete: async (token) => {
-        const hit = deletedConvs.get(token);
-        if (!hit) return null;
-        deletedConvs.delete(token);
-        store.restoreConversation(hit.conv, hit.messages);
-        return store.getConversation(hit.conv.id) ?? null;
+        const conv = cleanup.undoDelete(token);
+        if (conv) d.conversationUpdated(conv);
+        return conv;
       },
+      finalizeDelete: (token) => cleanup.finalizeDelete(token),
+      finishDeletes: (fresh) => cleanup.finishDeletes(fresh ? callerWindow()?.id : undefined),
       messages: async (cid) => store.listMessages(cid),
       exportMarkdown: async (cid) => {
         const conv = store.getConversation(cid);
-        if (!conv) return false;
-        const w = d.getWindow();
+        // false 表示用户取消；内容不在了要报错，否则界面上看起来像没点到
+        if (!conv) throw new Error(mt('error.conversationMissing'));
+        const w = callerWindow();
         const opts = { defaultPath: `${conv.title.replace(/[\\/:*?"<>|]/g, '_')}.md`, filters: [{ name: 'Markdown', extensions: ['md'] }] };
         const r = w ? await dialog.showSaveDialog(w, opts) : await dialog.showSaveDialog(opts);
         if (r.canceled || !r.filePath) return false;
@@ -462,9 +743,17 @@ export function registerIpc(d: IpcDeps): void {
       branches: async (cid) => d.agent.branches(cid),
       compact: async (cid) => d.agent.compact(cid),
       goal: async (cid) => d.agent.goal(cid),
-      setGoal: async (cid, goal) => d.agent.setGoal(cid, goal),
+      setGoal: async (cid, goal) => {
+        const saved = d.agent.setGoal(cid, goal);
+        notifyOthers('conversation:state-changed', { id: cid, part: 'session' });
+        return saved;
+      },
       contextStart: async (cid) => d.agent.contextStart(cid),
-      setContextStart: async (cid, mid) => d.agent.setContextStart(cid, mid),
+      setContextStart: async (cid, mid) => {
+        const ok = d.agent.setContextStart(cid, mid);
+        if (ok) notifyOthers('conversation:state-changed', { id: cid, part: 'session' });
+        return ok;
+      },
     },
     chat: {
       send: (input) => d.agent.send(input),
@@ -473,16 +762,26 @@ export function registerIpc(d: IpcDeps): void {
       stop: async (cid) => d.agent.stop(cid),
       regenerate: (cid, mid) => d.agent.regenerate(cid, mid),
       editAndResend: (cid, mid, text) => d.agent.editAndResend(cid, mid, text),
-      switchBranch: async (cid, anchor, index) => d.agent.switchBranch(cid, anchor, index),
+      // 编辑重发、重新生成产生的分支不用在这里通知：它们会开始一轮运行，各窗口收到 run_start 时已经会重新拉取
+      switchBranch: async (cid, anchor, index) => {
+        const messages = d.agent.switchBranch(cid, anchor, index);
+        if (messages) notifyOthers('conversation:state-changed', { id: cid, part: 'messages' });
+        return messages;
+      },
       respondApproval: async (resp) => d.agent.respondApproval(resp),
-      activeRuns: async () => d.agent.activeRuns(),
+      activeRuns: async () => d.agent.activeRuns().map((r) => ({ ...r, approvals: d.pendingApprovals(r.conversationId) })),
+      suggestNext: (cid) => d.quickAsk.suggestNext(cid),
+    },
+    side: {
+      ask: async (input) => d.quickAsk.ask(input),
+      cancel: async (requestId) => d.quickAsk.cancel(requestId),
     },
     projects: {
       list: async () => store.listProjects(),
       add: async (path) => {
         let dir = path;
         if (!dir) {
-          const w = d.getWindow();
+          const w = callerWindow();
           const opts = { properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>, title: mt('dialog.chooseProject') };
           const r = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts);
           if (r.canceled || !r.filePaths[0]) return null;
@@ -498,26 +797,29 @@ export function registerIpc(d: IpcDeps): void {
         d.onProjectsChanged();
         return p;
       },
-      remove: async (pid) => {
-        store.removeProject(pid);
-        d.onProjectsChanged();
+      remove: (pid) => cleanup.removeProject(pid),
+      pickDir: async (extraFor) => {
+        const dir = await chooseExtraDir();
+        if (!dir || !extraFor) return dir;
+        return localized(resolveExtraDir(dir, projectRoot(extraFor.projectId), extraFor.dirs));
       },
     },
     files: {
       list: async (pid, dir) => listDir(projectRoot(pid), dir),
       read: async (pid, p) => readProjectFile(projectRoot(pid), p),
+      readForApproval: async (cid, requestId) => readApprovalTarget(d.pendingApprovals(cid).find((r) => r.id === requestId)),
       readPdf: async (pid, p) => readProjectPdf(projectRoot(pid), p),
       write: async (pid, p, content) => writeProjectFile(projectRoot(pid), p, content),
       create: async (pid, p, type) => createEntry(projectRoot(pid), p, type),
       rename: async (pid, from, to) => renameEntry(projectRoot(pid), from, to),
       delete: async (pid, p) => {
-        const abs = resolveInProject(projectRoot(pid), p);
+        const abs = await locateInProject(projectRoot(pid), p);
         // 移到回收站而不是永久删除，误删可恢复
         await shell.trashItem(abs);
       },
-      reveal: async (pid, p) => shell.showItemInFolder(resolveInProject(projectRoot(pid), p)),
+      reveal: async (pid, p) => shell.showItemInFolder(await locateInProject(projectRoot(pid), p)),
       open: async (pid, p) => {
-        const abs = resolveInProject(projectRoot(pid), p);
+        const abs = await locateInProject(projectRoot(pid), p);
         // 没有关联程序时 openPath 返回错误文本而不是抛错：退回到在文件夹中定位
         if (await shell.openPath(abs)) shell.showItemInFolder(abs);
       },
@@ -553,8 +855,8 @@ export function registerIpc(d: IpcDeps): void {
       list: async (opts) => store.listAssets(opts ?? {}),
       saveAs: async (aid) => {
         const a = await d.assets.read(aid);
-        if (!a) return false;
-        const w = d.getWindow();
+        if (!a) throw new Error(mt('error.assetMissing'));
+        const w = callerWindow();
         const opts = { defaultPath: a.asset.name ?? a.asset.path };
         const r = w ? await dialog.showSaveDialog(w, opts) : await dialog.showSaveDialog(opts);
         if (r.canceled || !r.filePath) return false;
@@ -575,10 +877,10 @@ export function registerIpc(d: IpcDeps): void {
       },
       exportPptx: async (did) => {
         const rec = store.getDeck(did);
-        if (!rec) return false;
+        if (!rec) throw new Error(mt('error.deckMissing'));
         const r = validateDeck(rec.deck);
         if (!r.ok) throw new Error(mt('error.deckInvalid'));
-        const w = d.getWindow();
+        const w = callerWindow();
         const opts = { defaultPath: `${rec.title.replace(/[\\/:*?"<>|]/g, '_')}.pptx`, filters: [{ name: 'PowerPoint', extensions: ['pptx'] }] };
         const sr = w ? await dialog.showSaveDialog(w, opts) : await dialog.showSaveDialog(opts);
         if (sr.canceled || !sr.filePath) return false;
@@ -615,13 +917,10 @@ export function registerIpc(d: IpcDeps): void {
       audit: async (opts) => store.listAudit(opts ?? {}),
     },
     checkpoints: {
-      list: async (cid): Promise<CheckpointInfo[]> =>
-        store
-          .listCheckpoints(cid)
-          .filter((c) => c.files.length > 0)
-          .map((c) => ({ ...c, relFiles: c.files.map((f) => relative(c.projectRoot, f.path).replace(/\\/g, '/')) })),
+      list: (cid) => d.checkpoints.list(cid),
       revert: (cpid) => d.checkpoints.revert(cpid),
       diff: (cpid, p) => d.checkpoints.diff(cpid, p),
+      summary: (cid, runId) => d.checkpoints.summary(cid, runId),
     },
     git: {
       status: async (pid) => gitStatus(projectRoot(pid)),
@@ -643,11 +942,18 @@ export function registerIpc(d: IpcDeps): void {
     terminal: {
       create: async (pid) => {
         const cwd = pid ? projectRoot(pid) : join(d.dataDir, 'workspace');
-        return d.terminal.create(cwd);
+        const tid = d.terminal.create(cwd);
+        const w = callerWindow();
+        if (w) ownTerminal(w, tid);
+        if (pid) terminalProjects.set(tid, pid);
+        return tid;
       },
       write: async (tid, data) => d.terminal.write(tid, data),
       resize: async (tid, cols, rows) => d.terminal.resize(tid, cols, rows),
-      kill: async (tid) => d.terminal.kill(tid),
+      kill: async (tid) => {
+        terminalProjects.delete(tid);
+        d.terminal.kill(tid);
+      },
     },
     media: {
       options: async (kind) => d.media.listOptions(kind),
@@ -673,6 +979,11 @@ export function registerIpc(d: IpcDeps): void {
         await shell.openPath(d.skills.userDir());
       },
     },
+    cli: {
+      info: (refresh) => d.cli.info(refresh),
+      checkLatest: (force) => d.cli.checkLatest(force),
+      update: () => d.cli.update(),
+    },
     updates: {
       check: () => d.updates.check(),
       status: async () => d.updates.getStatus(),
@@ -682,6 +993,89 @@ export function registerIpc(d: IpcDeps): void {
       report: async (q) => store.usageReport(q),
       conversation: async (cid) => store.conversationUsage(cid),
       requests: async (cid) => store.usageRequests(cid),
+    },
+    pr: {
+      status: async (pid) => gh.status(projectRoot(pid)),
+      create: async (pid, opts) => gh.create(projectRoot(pid), opts),
+      merge: async (pid, opts) => gh.merge(projectRoot(pid), opts),
+      failedLogs: async (pid) => gh.failedLogs(projectRoot(pid)),
+      autoFix: async (cid) => d.prWatch.isEnabled(cid),
+      setAutoFix: async (cid, enabled) => {
+        const on = d.prWatch.setEnabled(cid, enabled);
+        notifyOthers('pr:autofix-changed', { conversationId: cid, enabled: on });
+        return on;
+      },
+    },
+    worktrees: {
+      create: async (pid, name) => {
+        const p = store.getProject(pid);
+        // 在副本里再开副本，仍然从原项目分出来，不一层套一层
+        const parent = p?.parentId ? store.getProject(p.parentId) : p;
+        if (!parent) throw new Error(mt('error.projectMissing'));
+        const wt = await createWorktree({ projectPath: parent.path, name: name ?? '', branchPrefix: store.getSettings().worktreeBranchPrefix });
+        const project = store.addWorktreeProject(parent.id, { name: wt.branch.split('/').pop() || wt.branch, path: wt.path, branch: wt.branch });
+        d.onProjectsChanged();
+        return { project, copied: wt.copied, skipped: wt.skipped };
+      },
+      status: async (pid) => worktreeStatus(projectRoot(pid)),
+      remove: async (pid, force) => {
+        const p = store.getProject(pid);
+        const parent = p?.parentId ? store.getProject(p.parentId) : undefined;
+        if (!p || !parent) throw new Error(mt('error.projectMissing'));
+        // AI 还在里面改文件时不能抽走目录
+        if (d.agent.activeRuns().some((r) => store.getConversation(r.conversationId)?.projectId === pid)) {
+          throw new Error(mt('error.conversationBusy'));
+        }
+        // 服务器还在副本里运行时，Windows 上删不掉目录
+        await d.devServers.stopProject(pid);
+        // 归档不会停后台命令，它们的工作目录就在副本里
+        for (const c of store.listConversations({ projectId: pid })) await d.backgroundTasks.stopAll(c.id);
+        await removeWorktree({ projectPath: parent.path, path: p.path, branch: p.branch, force });
+        store.removeProject(pid);
+        d.onProjectsChanged();
+      },
+    },
+    scheduled: {
+      list: async () => d.scheduler.list(),
+      upsert: async (input) => d.scheduler.upsert(input),
+      delete: async (sid) => d.scheduler.delete(sid),
+      setEnabled: async (sid, enabled) => d.scheduler.setEnabled(sid, enabled),
+      runNow: (sid) => d.scheduler.runNow(sid),
+      runs: async (sid) => d.scheduler.runs(sid),
+    },
+    tasks: {
+      list: async (cid) => d.backgroundTasks.list(cid),
+      output: async (cid, tid) => d.backgroundTasks.output(cid, tid),
+      kill: (cid, tid) => d.backgroundTasks.kill(cid, tid),
+    },
+    window: {
+      openConversation: async (cid) => {
+        if (!store.getConversation(cid)) throw new Error(mt('error.conversationMissing'));
+        d.openConversationWindow(cid, callerWindow());
+      },
+    },
+    browser: {
+      state: async () => d.browser.state(callerWindow()?.id),
+      navigate: async (url) => d.browser.navigate(url, callerWindow()?.id),
+      back: async () => d.browser.back(callerWindow()?.id),
+      forward: async () => d.browser.forward(callerWindow()?.id),
+      reload: async () => d.browser.reload(callerWindow()?.id),
+      stop: async () => d.browser.stop(callerWindow()?.id),
+      setBounds: async (rect) => {
+        const w = callerWindow();
+        if (w) d.browser.setBounds(w.id, rect);
+      },
+      openExternal: async () => {
+        const { url } = d.browser.state(callerWindow()?.id);
+        if (/^https?:/i.test(url)) await shell.openExternal(url);
+      },
+    },
+    devServers: {
+      list: async (pid) => d.devServers.list(pid),
+      start: (pid, name) => d.devServers.start(pid, name),
+      stop: (pid, name) => d.devServers.stop(pid, name),
+      logs: async (pid, name, tail) => d.devServers.logs(pid, name, tail),
+      setAutoVerify: async (pid, enabled) => d.devServers.setAutoVerify(pid, enabled),
     },
   };
 
@@ -697,8 +1091,8 @@ export function registerIpc(d: IpcDeps): void {
 
   ipcMain.handle('huaye:invoke', async (event, channel: unknown, ...args: unknown[]) => {
     // 只接受来自本应用窗口的调用
-    const w = d.getWindow();
-    if (!w || event.sender !== w.webContents) throw new Error('forbidden');
+    const from = d.windowOf(event.sender);
+    if (!from) throw new Error('forbidden');
     const h = typeof channel === 'string' ? handlers.get(channel) : undefined;
     if (!h) throw new Error(`未知调用：${String(channel)}`);
     // 去掉末尾 undefined，便于可选参数通过 tuple 校验
@@ -707,11 +1101,6 @@ export function registerIpc(d: IpcDeps): void {
     if (!parsed.success) {
       throw new Error(`参数无效（${channel}）：${parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`);
     }
-    return h.fn(...parsed.data);
+    return caller.run(from, () => h.fn(...parsed.data));
   });
-}
-
-export function isInside(root: string, p: string): boolean {
-  const rel = relative(root, p);
-  return !!rel && !rel.startsWith('..') && !isAbsolute(rel);
 }

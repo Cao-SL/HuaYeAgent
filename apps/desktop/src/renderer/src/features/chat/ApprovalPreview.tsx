@@ -1,0 +1,73 @@
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { CodeBlock, DiffView, Skeleton } from '@huaye/ui';
+import type { ApprovalRequest, ToolCallBlock } from '@huaye/shared';
+import { api } from '../../lib/api';
+import { approvalPreview, writeTarget, type ApprovalPreview as Preview, type ExistingFile } from '../../lib/approval-preview';
+import { isToolResultMessage, useChat } from '../../stores/chat';
+
+/** 请求对应的工具调用。子代理发起的、或刷新窗口后还没载入的，会找不到 */
+export function useRequestCall({ conversationId, callId }: ApprovalRequest): ToolCallBlock | undefined {
+  return useChat((s) => {
+    const live = s.runs[conversationId]?.live?.toolCalls.find((c) => c.id === callId);
+    if (live) return live;
+    const messages = s.messages[conversationId] ?? [];
+    // 正在等批准的调用一定在当前这一轮里，不必翻完整段历史
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]!;
+      if (m.role === 'user' && !isToolResultMessage(m)) return undefined;
+      for (const b of m.content) if (b.type === 'tool_call' && b.id === callId) return b;
+    }
+    return undefined;
+  });
+}
+
+async function readExisting(request: ApprovalRequest): Promise<ExistingFile> {
+  try {
+    // 按审批读而不是按项目读：要写的文件可能在会话的额外文件夹里，那里同样要看得到会覆盖什么
+    const f = await api.files.readForApproval(request.conversationId, request.id);
+    if (!f) return { kind: 'missing' };
+    return f.binary ? { kind: 'unknown' } : { kind: 'text', content: f.content };
+  } catch {
+    return { kind: 'unknown' };
+  }
+}
+
+/** 'loading' 只在写文件、还没读到磁盘上的旧内容时出现 */
+export function useApprovalPreview(request: ApprovalRequest, call: ToolCallBlock | undefined): Preview | 'loading' | null {
+  const target = writeTarget(call);
+  const [existing, setExisting] = useState<ExistingFile | null>(null);
+
+  useEffect(() => {
+    if (!target) return;
+    let alive = true;
+    void readExisting(request).then((r) => alive && setExisting(r));
+    return () => {
+      alive = false;
+    };
+    // 同一个审批的内容不会变，只在换了审批或目标时重读
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request.id, request.conversationId, target]);
+
+  return useMemo(() => {
+    if (target && !existing) return 'loading';
+    return approvalPreview(call, existing ?? { kind: 'unknown' });
+  }, [call, target, existing]);
+}
+
+export function ApprovalPreview({ preview }: { preview: Preview | 'loading' }): ReactElement {
+  if (preview === 'loading') return <Skeleton shape="block" className="mt-2 h-16 w-full" />;
+  if (preview.kind === 'code') {
+    return (
+      <div className="selectable mt-2 max-h-60 overflow-auto rounded-lg">
+        <CodeBlock code={preview.code} lang={preview.lang} collapsible={false} className="my-0!" />
+      </div>
+    );
+  }
+  return (
+    <div className="selectable mt-2 max-h-60 divide-y divide-border overflow-auto rounded-md border border-border">
+      {preview.segments.map((s, i) => (
+        <DiffView key={i} original={s.before} modified={s.after} language={preview.path} />
+      ))}
+    </div>
+  );
+}

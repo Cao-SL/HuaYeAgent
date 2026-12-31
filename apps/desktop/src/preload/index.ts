@@ -13,6 +13,7 @@ const bridge: HuayeBridge = {
   },
   platform: process.platform,
   material: process.argv.includes('--huaye-material'),
+  noBlur: process.argv.includes('--huaye-no-blur'),
 };
 
 contextBridge.exposeInMainWorld('huayeBridge', bridge);

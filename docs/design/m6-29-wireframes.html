@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>M6-29 界面重写布局草图</title>
+<style>
+:root{--page:#ececef;--app:#f7f7f8;--surface:#fff;--side:#f0f0f3;--sub:#ececf0;--line:#dcdce2;--t1:#1a1a1e;--t2:#5f5f6b;--t3:#85858f;--ac:#5b5bd6;--acs:#5b5bd61a;--ok:#2f9e6e;--oks:#2f9e6e1f;--wa:#b96a16;--was:#d9822b1f;--no:#d64545;--nos:#d645451a}
+@media(prefers-color-scheme:dark){:root{--page:#0d0d0f;--app:#141416;--surface:#1c1c1f;--side:#1a1a1d;--sub:#2a2a2f;--line:#34343a;--t1:#ececef;--t2:#a8a8b3;--t3:#82828d;--ac:#8c8cf5;--acs:#7c7cf02b;--ok:#45c08a;--oks:#45c08a24;--wa:#f0a04b;--was:#f0a04b22;--no:#f06a6a;--nos:#f06a6a22}}
+*{box-sizing:border-box;margin:0}
+body{background:var(--page);color:var(--t1);font:14px/1.6 "Segoe UI Variable Text","Segoe UI","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;padding:28px 20px 60px}
+.wrap{max-width:1120px;margin:0 auto}
+h1{font-size:22px;font-weight:600;line-height:1.3}
+h2{font-size:18px;font-weight:600;margin:44px 0 4px}
+h3{font-size:13px;font-weight:600;margin:0 0 8px;color:var(--t2)}
+.lead{color:var(--t2);max-width:760px}
+.fit{overflow:hidden;margin-top:14px}
+.frame{width:1080px;transform-origin:0 0;font-size:12.5px;line-height:1.5}
+.win{background:var(--app);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;height:660px}
+svg.i{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:-3px}
+.r{display:flex;align-items:center;gap:6px;min-width:0}.g{flex:1;min-width:0}.t2{color:var(--t2)}.t3{color:var(--t3)}.b{font-weight:600}
+.el{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mono{font-family:"Cascadia Code",Consolas,monospace;font-size:11.5px}
+.n{display:inline-flex;width:17px;height:17px;border-radius:50%;background:var(--ac);color:var(--surface);font-size:10.5px;font-weight:600;align-items:center;justify-content:center;flex:none}
+.side{width:236px;background:var(--side);border-right:1px solid var(--line);padding:10px 8px;display:flex;flex-direction:column;gap:1px;flex:none}
+.it{display:flex;align-items:center;gap:7px;height:28px;padding:0 8px;border-radius:7px;color:var(--t2);white-space:nowrap;flex:none}
+.it.on{background:var(--sub);color:var(--t1)}
+.lab{display:flex;align-items:center;gap:6px;padding:12px 8px 3px;font-size:11.5px;color:var(--t3)}
+.dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--t3)}
+.dot.run{background:var(--ac)}.dot.wait{background:var(--wa)}.dot.done{background:var(--ok)}
+.chip{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border-radius:7px;color:var(--t2);white-space:nowrap}
+.chip.on{background:var(--acs);color:var(--ac)}
+.btn{display:inline-flex;align-items:center;gap:5px;height:27px;padding:0 11px;border-radius:7px;border:1px solid var(--line);background:var(--surface);white-space:nowrap}
+.btn.p{background:var(--ac);border-color:var(--ac);color:var(--surface)}
+.box{background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.send{width:29px;height:29px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--ac);color:var(--surface);flex:none}
+.send.stop{background:var(--t1)}
+.bar{height:42px;display:flex;align-items:center;gap:4px;padding:0 12px;flex:none}
+.user{align-self:flex-end;background:var(--sub);border-radius:14px;padding:7px 13px;max-width:75%}
+.pane{border-left:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;min-width:0}
+.ph{height:34px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:7px;padding:0 10px;color:var(--t2);flex:none}
+.dl{padding:0 10px;white-space:pre;overflow:hidden}.add{background:var(--oks)}.del{background:var(--nos)}
+.plus{color:var(--ok)}.minus{color:var(--no)}
+.menu{background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:5px;box-shadow:0 8px 24px #0002}
+.menu .it{height:29px;color:var(--t1)}.menu hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
+.k{margin-left:auto;color:var(--t3);font-size:11px}
+.grid{display:grid;gap:16px}
+.card{background:var(--app);border:1px solid var(--line);border-radius:12px;padding:14px}
+ol.note{list-style:none;padding:0;margin:14px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:7px 26px;font-size:13px;color:var(--t2)}
+ol.note li{display:flex;gap:8px}ol.note .n{margin-top:2px}ol.note b{color:var(--t1);font-weight:600}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="fold" viewBox="0 0 24 24"><path d="M3 6a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></symbol>
+<symbol id="br" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 5-8 3-12 6"/></symbol><symbol id="dn" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="rt" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol><symbol id="term" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
+<symbol id="diff" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M12 7v6M9 10h6M9 17h6"/></symbol><symbol id="file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></symbol>
+<symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/></symbol><symbol id="side" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol><symbol id="srch" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></symbol>
+<symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></symbol><symbol id="arch" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9M10 13h4"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol><symbol id="ok" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol><symbol id="pin" viewBox="0 0 24 24"><path d="M12 16v5M8 4h8l-1 7 3 4H6l3-4z"/></symbol>
+<symbol id="more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></symbol><symbol id="pc" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol><symbol id="img" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m5 18 5-5 3 3 3-3 4 4"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol><symbol id="sort" viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></symbol><symbol id="tool" viewBox="0 0 24 24"><path d="M15 5a4 4 0 0 0 4 6l-9 9-4-4 9-9z"/></symbol><symbol id="slash" viewBox="0 0 24 24"><path d="M15 5 9 19"/></symbol><symbol id="lock" viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 5 7 9 7 9s7-4 7-9V6z"/></symbol>
+</defs></svg>
+<div class="wrap">
+<h1>M6-29 界面重写：布局草图</h1>
+<p class="lead">只看布局和操作方式，配色、图标和间距仍按 HuaYe 自己的设计规范。图里画的是最终样子，分几个任务做完；没做好的功能先不显示入口。</p>
+
+<h2>1. 主界面</h2>
+<div class="fit"><div class="frame"><div class="win">
+ <div class="side">
+  <div class="it b" style="color:var(--t1)">HuaYe<span class="g"></span><svg class="i"><use href="#side"/></svg></div>
+  <div class="it"><svg class="i"><use href="#plus"/></svg>新会话<span class="k">Ctrl+N</span></div>
+  <div class="it"><svg class="i"><use href="#clock"/></svg>定时任务</div>
+  <div class="it"><svg class="i"><use href="#img"/></svg>作品</div>
+  <div class="it"><svg class="i"><use href="#tool"/></svg>扩展</div>
+  <div class="lab"><span class="n">1</span>HuaYeAgent<span class="g"></span><svg class="i"><use href="#sort"/></svg></div>
+  <div class="it on"><span class="dot run"></span><span class="el g">修复登录超时</span><span class="t3" style="font-size:11px">+12 −1</span></div>
+  <div class="it"><span class="dot wait"></span><span class="el g">升级依赖</span></div>
+  <div class="it"><span class="dot done"></span><span class="el g">补充单元测试</span></div>
+  <div class="lab">官网</div>
+  <div class="it"><span class="dot"></span><span class="el g">首页改版</span></div>
+  <div class="lab">普通对话</div>
+  <div class="it"><span class="dot"></span><span class="el g">水循环演示文稿</span></div>
+  <div class="g"></div>
+  <div class="it"><svg class="i"><use href="#arch"/></svg>已归档</div>
+  <div class="it"><svg class="i"><use href="#gear"/></svg>设置<span class="k">Ctrl+,</span></div>
+ </div>
+ <div class="g" style="display:flex;flex-direction:column">
+  <div class="bar"><span class="n">2</span><span class="b">修复登录超时</span><svg class="i t3"><use href="#dn"/></svg><span class="g"></span>
+   <span class="n">3</span><span class="chip"><svg class="i"><use href="#term"/></svg></span><span class="chip on"><svg class="i"><use href="#diff"/></svg>+12 −1</span><span class="chip"><svg class="i"><use href="#file"/></svg></span><span class="chip"><svg class="i"><use href="#globe"/></svg></span><span class="chip"><svg class="i"><use href="#side"/></svg></span></div>
+  <div class="g" style="padding:8px 26px;display:flex;flex-direction:column;gap:11px">
+   <div class="user">登录 30 秒后会超时，帮我查一下</div>
+   <div>先看登录请求是怎么设置超时的。</div>
+   <div class="r t2"><svg class="i"><use href="#rt"/></svg>读取 3 个文件，搜索 2 次</div>
+   <div>原因是重试时没有重置计时器。我来修复，并补一个测试。</div>
+   <div class="r t2"><svg class="i"><use href="#rt"/></svg>编辑 2 个文件，运行 1 条命令 <span class="plus">+12</span> <span class="minus">−1</span></div>
+   <div class="r t3"><span class="dot run"></span>正在运行测试… 18 秒</div>
+  </div>
+  <div style="padding:0 22px 12px"><div class="box" style="padding:10px 12px"><div class="t3" style="height:26px">补充说明，AI 做完当前这一步就会看到</div><div class="r"><span class="chip" style="padding:0 5px"><svg class="i"><use href="#plus"/></svg></span><span class="g"></span><span class="send stop"><span style="width:9px;height:9px;background:var(--app)"></span></span></div></div>
+   <div class="r" style="padding:5px 2px 0;gap:1px"><span class="n">4</span><span class="chip"><svg class="i"><use href="#pc"/></svg>本机</span><span class="chip"><svg class="i"><use href="#fold"/></svg>HuaYeAgent</span><span class="chip">手动</span><span class="g"></span><span class="chip">Sonnet · 中</span><span class="chip">24%</span></div></div>
+ </div>
+ <div style="width:372px;display:flex;flex-direction:column;flex:none">
+  <div class="pane" style="flex:1.6"><div class="ph"><span class="n">5</span><svg class="i"><use href="#diff"/></svg><span class="b" style="color:var(--t1)">改动</span><span class="g">2 个文件</span><svg class="i"><use href="#more"/></svg><svg class="i"><use href="#x"/></svg></div>
+   <div class="r" style="padding:8px 10px"><svg class="i t3"><use href="#dn"/></svg><span class="mono">src/auth/request.ts</span><span class="g"></span><span class="plus">+9</span><span class="minus">−1</span></div>
+   <div class="mono"><div class="dl t3">41   async function retry() {</div><div class="dl del">42 −   await send(req)</div><div class="dl add">42 +   timer.reset()</div><div class="dl add">43 +   await send(req)</div></div>
+   <div style="margin:7px 10px;border:1px solid var(--ac);border-radius:9px;padding:8px 10px"><div>重试次数也要限制一下</div><div class="r t3" style="margin-top:5px;font-size:11.5px">第 43 行的评论<span class="g"></span>Enter 添加，Ctrl+Enter 全部提交</div></div>
+   <div class="mono"><div class="dl t3">44   }</div></div>
+   <div class="r" style="padding:9px 10px;border-top:1px solid var(--line);margin-top:auto"><svg class="i t3"><use href="#rt"/></svg><span class="mono">src/auth/request.test.ts</span><span class="g"></span><span class="plus">+3</span></div></div>
+  <div class="pane" style="flex:1;border-top:1px solid var(--line)"><div class="ph"><span class="n">6</span><svg class="i"><use href="#term"/></svg><span class="b" style="color:var(--t1)">终端</span><span class="g"></span><svg class="i"><use href="#plus"/></svg><svg class="i"><use href="#x"/></svg></div><div class="mono t2" style="padding:9px 11px">PS D:\Project\HuaYeAgent&gt; pnpm test<br>Test Files  73 passed<br>PS D:\Project\HuaYeAgent&gt; ▏</div></div>
+ </div>
+</div></div></div>
+<ol class="note">
+<li><span class="n">1</span><span><b>侧栏按项目分组。</b>圆点表示运行中、等你批准、已完成未读。</span></li>
+<li><span class="n">2</span><span><b>标题菜单。</b>点标题可改名；菜单里有显示方式、归档、导出、在新窗口打开。</span></li>
+<li><span class="n">3</span><span><b>面板按钮。</b>终端、改动、文件、浏览器、会话详情，点一下开，再点一下关。</span></li>
+<li><span class="n">4</span><span><b>环境行移到输入框下面。</b>运行位置、文件夹、权限模式在左，模型和上下文在右。</span></li>
+<li><span class="n">5</span><span><b>改动里直接写评论。</b>一次提交后，AI 按评论修改。在 M6-32 做。</span></li>
+<li><span class="n">6</span><span><b>面板可以同时打开。</b>M6-29 先固定在右侧上下排列，M6-30 再支持拖动换位置。</span></li>
+</ol>
+
+<h2>2. 输入框</h2>
+<div class="fit"><div class="frame"><div class="grid" style="grid-template-columns:1fr 330px">
+ <div class="grid">
+  <div class="card"><h3>新会话：居中显示</h3>
+   <div style="text-align:center;font-size:20px;font-weight:600;padding:12px 0 14px">想做点什么？</div>
+   <div class="box" style="padding:12px 14px"><div class="t3" style="height:48px">描述任务，@ 引用文件，/ 使用命令</div><div class="r"><span class="n">1</span><span class="chip" style="padding:0 5px"><svg class="i"><use href="#plus"/></svg></span><span class="g"></span><span class="send"><svg class="i"><use href="#up"/></svg></span></div></div>
+   <div class="r" style="padding:6px 2px 0;gap:2px"><span class="n">2</span><span class="chip"><svg class="i"><use href="#pc"/></svg>本机<svg class="i t3"><use href="#dn"/></svg></span><span class="chip"><svg class="i"><use href="#fold"/></svg>HuaYeAgent<svg class="i t3"><use href="#dn"/></svg></span><span class="chip"><svg class="i"><use href="#br"/></svg>main</span><span class="chip"><span style="width:25px;height:14px;border-radius:9px;background:var(--sub);border:1px solid var(--line)"></span>独立副本</span><span class="n">3</span><span class="chip">手动<svg class="i t3"><use href="#dn"/></svg></span><span class="g"></span><span class="n">4</span><span class="chip">Sonnet · 中<svg class="i t3"><use href="#dn"/></svg></span></div>
+   <div class="r" style="justify-content:center;padding-top:16px;gap:8px"><span class="btn">了解这个项目</span><span class="btn">找出潜在问题</span><span class="btn">做演示文稿</span><span class="btn">生成图片</span></div>
+  </div>
+  <div class="card"><h3>运行中：可以继续补充</h3>
+   <div class="box" style="padding:0"><div class="r t2" style="padding:8px 14px;border-bottom:1px solid var(--line)"><span class="n">5</span><svg class="i"><use href="#clock"/></svg><span class="g">顺便把重试次数改成 3 次</span><span class="t3">下一步读取</span><svg class="i"><use href="#x"/></svg></div>
+   <div style="padding:10px 14px"><div style="height:26px">另外，日志里不要打印密码▏</div><div class="r"><span class="chip" style="padding:0 5px"><svg class="i"><use href="#plus"/></svg></span><span class="g"></span><span class="send stop"><span style="width:9px;height:9px;background:var(--app)"></span></span><span class="send"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+   <div class="r" style="padding:6px 2px 0;gap:2px"><span class="chip"><svg class="i"><use href="#pc"/></svg>本机</span><span class="chip"><svg class="i"><use href="#fold"/></svg>HuaYeAgent</span><span class="chip">手动<svg class="i t3"><use href="#dn"/></svg></span><span class="g"></span><span class="chip">Sonnet · 中<svg class="i t3"><use href="#dn"/></svg></span><span class="n">6</span><span class="chip">24%</span></div>
+  </div>
+ </div>
+ <div class="grid" style="align-content:start">
+  <div class="menu"><div class="lab" style="padding-top:4px"><span class="n">1</span>「+」菜单</div><div class="it"><svg class="i"><use href="#img"/></svg>添加图片或文件</div><div class="it"><svg class="i"><use href="#fold"/></svg>添加文件夹</div><hr><div class="it"><svg class="i"><use href="#slash"/></svg>命令与技能<svg class="i k"><use href="#rt"/></svg></div><div class="it"><svg class="i"><use href="#tool"/></svg>MCP 扩展<svg class="i k"><use href="#rt"/></svg></div><div class="it"><svg class="i"><use href="#diff"/></svg>生成图片、视频、PPT<svg class="i k"><use href="#rt"/></svg></div><hr><div class="it"><svg class="i"><use href="#lock"/></svg>权限模式<svg class="i k"><use href="#rt"/></svg></div></div>
+  <div class="menu"><div class="lab" style="padding-top:4px"><span class="n">3</span>权限模式<span class="k">Ctrl+Shift+M</span></div>
+   <div style="padding:5px 8px"><div class="r b">手动<span class="g"></span><svg class="i" style="color:var(--ac)"><use href="#ok"/></svg></div><div class="t3">改文件、运行命令前都先问你</div></div>
+   <div style="padding:5px 8px"><div class="b">接受编辑</div><div class="t3">项目内的修改和安全命令自动进行</div></div>
+   <div style="padding:5px 8px"><div class="b">计划</div><div class="t3">只调研，先给方案，不动文件</div></div>
+   <div style="padding:5px 8px"><div class="b" style="color:var(--wa)">跳过权限</div><div class="t3">不再询问，危险命令仍会拦截</div></div></div>
+  <div class="menu"><div class="lab" style="padding-top:4px"><span class="n">4</span>模型与思考强度</div><div class="it">Sonnet<svg class="i k" style="color:var(--ac)"><use href="#ok"/></svg></div><div class="it">DeepSeek</div><div class="it">GPT</div><hr><div class="it">思考强度<span class="k">关 · 低 · <b style="color:var(--ac)">中</b> · 高</span></div></div>
+ </div>
+</div></div></div>
+<ol class="note">
+<li><span class="n">1</span><span><b>框里只留「+」和发送。</b>回形针和 @ 按钮收进「+」，直接输入 @ 照常可用。</span></li>
+<li><span class="n">2</span><span><b>先选在哪里做。</b>「本机」可切换到 Docker。「独立副本」用 git worktree 隔离改动，功能完成前不显示。</span></li>
+<li><span class="n">3</span><span><b>四种权限只改名称，规则不变。</b>原来依次叫请求批准、自动编辑、只读规划、完全访问。</span></li>
+<li><span class="n">4</span><span><b>模型和思考强度合成一个菜单。</b>快捷键 Ctrl+Shift+I 和 Ctrl+Shift+E。</span></li>
+<li><span class="n">5</span><span><b>Enter 补充，Ctrl+Enter 立即打断。</b>与现在相同。CLI 引擎要等 M6-28 才支持。</span></li>
+<li><span class="n">6</span><span><b>上下文用量。</b>点开看明细，也可以在这里压缩。</span></li>
+</ol>
+
+<h2>3. 侧栏</h2>
+<div class="fit"><div class="frame"><div class="grid" style="grid-template-columns:250px 1fr 1fr">
+ <div class="card" style="padding:6px;background:var(--side)">
+  <div class="lab"><span class="n">1</span>已置顶</div>
+  <div class="it"><svg class="i"><use href="#pin"/></svg><span class="el g">发布流程</span></div>
+  <div class="lab"><span class="n">2</span>HuaYeAgent<span class="g"></span><svg class="i"><use href="#sort"/></svg><svg class="i"><use href="#plus"/></svg></div>
+  <div class="it on"><span class="dot run"></span><span class="el g">修复登录超时</span><svg class="i"><use href="#arch"/></svg><svg class="i"><use href="#more"/></svg></div>
+  <div class="it"><span class="dot wait"></span><span class="el g">升级依赖</span><span style="color:var(--wa);font-size:11px">等你批准</span></div>
+  <div class="it"><span class="dot done"></span><span class="el g b" style="color:var(--t1)">补充单元测试</span></div>
+  <div class="it"><span class="dot"></span><span class="el g">整理发布脚本</span></div>
+  <div class="it t3">再显示 8 个</div>
+  <div class="lab">普通对话</div>
+  <div class="it"><span class="dot"></span><span class="el g">水循环演示文稿</span></div>
+ </div>
+ <div class="grid" style="align-content:start">
+  <div class="menu"><div class="lab" style="padding-top:4px"><span class="n">3</span>分组与排序</div><div class="it">分组方式<span class="k">项目 · 状态 · 日期 · 不分组</span></div><div class="it">排序方式<span class="k">最近更新 · 创建时间 · 名称</span></div><div class="it">只看<span class="k">全部 · 运行中 · 等你批准 · 未读</span></div></div>
+  <div class="card"><h3>圆点含义</h3><div class="grid" style="gap:6px"><div class="r"><span class="dot run"></span>运行中</div><div class="r"><span class="dot wait"></span>等你批准，后面同时显示文字</div><div class="r"><span class="dot done"></span>完成但还没看，标题加粗</div><div class="r"><span class="dot"></span>空闲</div></div></div>
+ </div>
+ <div class="menu" style="align-self:start"><div class="lab" style="padding-top:4px"><span class="n">4</span>会话菜单（悬停或右键）</div><div class="it"><svg class="i"><use href="#arch"/></svg>归档</div><div class="it"><svg class="i"><use href="#pin"/></svg>置顶</div><div class="it">重命名<span class="k">F2</span></div><hr><div class="it">在分屏中打开<span class="k">Alt+单击</span></div><div class="it">在新窗口打开<span class="k">Ctrl+单击</span></div><hr><div class="it">导出 Markdown</div><div class="it" style="color:var(--no)">删除</div></div>
+</div></div></div>
+<ol class="note">
+<li><span class="n">1</span><span><b>保留置顶。</b>这是 HuaYe 原有功能，放在最上面。</span></li>
+<li><span class="n">2</span><span><b>项目和对话合成一个列表。</b>点「+」直接在该项目里新建会话。</span></li>
+<li><span class="n">3</span><span><b>自己决定怎么排。</b>选择会记住，重启后仍有效。</span></li>
+<li><span class="n">4</span><span><b>归档代替删除成为主要操作。</b>归档可恢复，删除仍可撤销。分屏和新窗口在 M6-30。</span></li>
+</ol>
+
+<h2>4. 对话区</h2>
+<div class="fit"><div class="frame"><div class="grid" style="grid-template-columns:1fr 1fr 1fr">
+ <div class="card"><h3>普通（默认）</h3><div class="grid" style="gap:9px"><div>先看登录请求是怎么设置超时的。</div><div class="r t2"><span class="n">1</span><svg class="i"><use href="#rt"/></svg>读取 3 个文件，搜索 2 次</div><div>重试时没有重置计时器，我来修复。</div><div class="r t2"><svg class="i"><use href="#rt"/></svg>编辑 2 个文件 <span class="plus">+12</span> <span class="minus">−1</span></div></div></div>
+ <div class="card"><h3>带思考</h3><div class="grid" style="gap:9px"><div class="t3" style="border-left:2px solid var(--line);padding-left:9px">超时固定在 30 秒，可能是重试共用了同一个计时器，先确认调用顺序……</div><div>先看登录请求是怎么设置超时的。</div><div class="r t2"><svg class="i"><use href="#rt"/></svg>读取 3 个文件，搜索 2 次</div></div></div>
+ <div class="card"><h3>详细</h3><div class="grid" style="gap:6px"><div>先看登录请求是怎么设置超时的。</div><div class="r t2"><svg class="i"><use href="#srch"/></svg>搜索 <span class="mono">timeout</span><span class="k">0.2 秒</span></div><div class="r t2"><svg class="i"><use href="#file"/></svg>读取 <span class="mono">request.ts</span><span class="k">0.1 秒</span></div><div class="r t2"><svg class="i"><use href="#file"/></svg>读取 <span class="mono">timer.ts</span><span class="k">0.1 秒</span></div><div class="r t2"><svg class="i"><use href="#term"/></svg>运行 <span class="mono">pnpm test</span><span class="k">6.4 秒</span></div></div></div>
+ <div class="card" style="grid-column:span 2"><h3>等你批准</h3><div class="box" style="padding:12px 14px;border-color:var(--wa)"><div class="r"><span class="n">2</span><span class="b">编辑 src/auth/request.ts？</span><span class="g"></span><span class="plus">+2</span><span class="minus">−1</span></div><div class="mono" style="margin:9px 0;border:1px solid var(--line);border-radius:8px;overflow:hidden"><div class="dl del">42 −   await send(req)</div><div class="dl add">42 +   timer.reset()</div><div class="dl add">43 +   await send(req)</div></div><div class="r"><span class="btn p">允许 Y</span><span class="btn">本会话都允许 A</span><span class="btn">拒绝 N</span><span class="g"></span><span class="t3">拒绝时可以写明原因</span></div></div></div>
+ <div class="card"><h3>一轮结束</h3><div class="grid" style="gap:9px"><div>已修复，73 项测试全部通过。</div><div class="box r" style="padding:9px 12px;border-radius:10px"><span class="n">3</span><svg class="i"><use href="#diff"/></svg><span class="g">2 个文件</span><span class="plus">+12</span><span class="minus">−1</span></div><div class="r"><span class="btn">查看改动</span><span class="btn">撤销本轮</span></div><div class="t3 r">用时 1 分 20 秒 · CLI</div></div></div>
+</div></div></div>
+<ol class="note">
+<li><span class="n">1</span><span><b>工具调用默认合成一行摘要。</b>点开看每一步。Ctrl+O 在三种显示方式间切换。</span></li>
+<li><span class="n">2</span><span><b>批准前先看到改动内容。</b>现在的卡片只显示路径，看不到要改什么。「总是允许」保留在下拉里。</span></li>
+<li><span class="n">3</span><span><b>每轮结束汇总改动。</b>点开进入改动面板，也可以整轮撤销。</span></li>
+</ol>
+</div>
+<script>
+const fit=()=>document.querySelectorAll('.fit').forEach(f=>{const c=f.firstElementChild,k=Math.min(1.04,f.clientWidth/1080);c.style.transform=`scale(${k})`;f.style.height=c.offsetHeight*k+'px'});
+addEventListener('resize',fit);fit();
+</script>
+</body>
+</html>

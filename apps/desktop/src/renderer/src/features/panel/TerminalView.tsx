@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { isTerminalPassthrough } from '../command/use-shortcuts';
 import { Eraser, RotateCcw } from 'lucide-react';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { IconButton, useResolvedTheme } from '@huaye/ui';
-import { api, onEvent } from '../../lib/api';
+import { api, isMac, onEvent } from '../../lib/api';
 import { t } from '../../i18n/core';
 import { useT } from '../../i18n';
 
@@ -38,7 +39,18 @@ function themeFromTokens(): ITheme {
 async function start(projectId: string, s: Session): Promise<void> {
   s.exited = false;
   s.offs.forEach((off) => off());
-  const id = await api.terminal.create(projectId);
+  let id: string;
+  try {
+    id = await api.terminal.create(projectId);
+  } catch (e) {
+    // 找不到 shell 这类失败要写在终端里：否则只是一块空白，看不出发生了什么
+    s.id = null;
+    s.exited = true;
+    s.offs = [];
+    const reason = e instanceof Error ? e.message : String(e);
+    s.term.write(`\x1b[31m${t('terminal.startFailed', { reason })}\x1b[0m\r\n`);
+    return;
+  }
   s.id = id;
   s.offs = [
     onEvent('terminal:data', (e) => e.id === id && s.term.write(e.data)),
@@ -66,6 +78,9 @@ function getSession(projectId: string): Session {
     allowProposedApi: false,
     scrollback: 5000,
     theme: themeFromTokens(),
+    // 没有给 16 个 ANSI 色各配一套亮色 / 暗色的值：默认色是按深色背景调的，亮色主题下彩色提示符（亮绿、浅蓝）在白底上几乎看不清。
+    // 让 xterm 自己把对比度不够的前景色压暗或提亮，256 色和真彩色的输出也一并受益
+    minimumContrastRatio: 4.5,
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
@@ -79,9 +94,11 @@ function getSession(projectId: string): Session {
     if (s.id) void api.terminal.write(s.id, data);
   });
   term.onResize(({ cols, rows }) => s.id && void api.terminal.resize(s.id, cols, rows));
-  // Ctrl/⌘+C 有选区时复制，否则交给 shell 作为中断信号
+  // 有选区时复制，否则交给 shell 作为中断信号。macOS 上复制是 ⌘C，Ctrl+C 永远是中断
   term.attachCustomKeyEventHandler((e) => {
-    if (e.type === 'keydown' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && term.hasSelection()) {
+    // 面板和会话的快捷键在终端里也要能用：返回 false 让 xterm 不处理，事件继续冒泡给全局快捷键
+    if (isTerminalPassthrough(e)) return false;
+    if (e.type === 'keydown' && (isMac ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === 'c' && term.hasSelection()) {
       void navigator.clipboard.writeText(term.getSelection());
       return false;
     }

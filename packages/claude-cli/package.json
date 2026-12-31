@@ -1,0 +1,15 @@
+{
+  "name": "@huaye/claude-cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@huaye/agent-core": "workspace:*",
+    "@huaye/sandbox": "workspace:*",
+    "@huaye/shared": "workspace:*",
+    "zod": "^4"
+  }
+}

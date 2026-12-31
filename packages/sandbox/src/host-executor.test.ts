@@ -217,9 +217,10 @@ describe('HostRestrictedExecutor', () => {
 
   it.skipIf(!isWin)('PowerShell 后备：中文输出与退出码', async () => {
     const e = exec({ shell: { kind: 'powershell', path: 'powershell.exe' } });
-    const r = await collect(e.run("Write-Output '中文输出'; exit 4", opts(), new AbortController().signal));
+    // CI 上 PowerShell 冷启动很慢：Windows arm64 的机器上出现过输出已经到了、20 秒内却没等到退出码。
+    // 命令和用例的时限都放宽；比较整个退出信息，再失败时能看出是超时还是被结束
+    const r = await collect(e.run("Write-Output '中文输出'; exit 4", opts({ timeoutMs: 60_000 }), new AbortController().signal));
     expect(r.stdout.replace(/\r/g, '')).toBe('中文输出\n');
-    expect(r.exit.code).toBe(4);
-    // CI 上 PowerShell 冷启动常超过默认的 5 秒
-  }, 30_000);
+    expect(r.exit).toMatchObject({ code: 4, timedOut: false });
+  }, 90_000);
 });

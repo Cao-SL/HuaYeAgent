@@ -133,7 +133,7 @@ describe('工作区内外', () => {
     expect(checker.check(outside, ctx('auto')).verdict).toBe('ask');
     const d = checker.check(outside, ctx('auto', { extraWritableRoots: ['/tmp'] }));
     expect(d.verdict).toBe('allow');
-    expect(d.reason).toBe('自动模式：工作区内文件修改自动允许');
+    expect(d.reason).toBe('接受编辑模式：工作区内文件修改自动允许');
   });
   it('ask：工作区外读取询问，工作区内读取允许', () => {
     expect(checker.check({ tool: 'read_file', kind: 'read', summary: '', paths: ['/opt/x'] }, ctx('ask')).verdict).toBe('ask');
@@ -153,6 +153,59 @@ describe('工作区内外', () => {
   });
   it('写入没有路径：auto 询问', () => {
     expect(checker.check({ tool: 'x', kind: 'write', summary: '' }, ctx('auto')).verdict).toBe('ask');
+  });
+});
+
+describe('额外的文件夹（extraWritableRoots）', () => {
+  // 与项目同级，比项目浅一层：相对路径按错目录解析时结论会不同
+  const LIB = '/srv/lib';
+  const extra = (mode: PermissionMode, more: Partial<PermissionContext> = {}) => ctx(mode, { extraWritableRoots: [LIB, '/home/alice/docs'], ...more });
+  const verdict = (cmd: string, mode: PermissionMode = 'auto') => checker.check(sh(cmd), extra(mode)).verdict;
+
+  it('读写与主文件夹同等对待，外面仍按原规则', () => {
+    const read = (p: string): ActionDescriptor => ({ tool: 'read_file', kind: 'read', summary: '', paths: [p] });
+    const write = (p: string): ActionDescriptor => ({ tool: 'write_file', kind: 'write', summary: '', paths: [p] });
+    expect(checker.check(read(`${LIB}/a`), extra('ask')).verdict).toBe('allow');
+    expect(checker.check(write(`${LIB}/a`), extra('auto')).verdict).toBe('allow');
+    expect(checker.check(write(`${LIB}/a`), extra('ask')).verdict).toBe('ask');
+    expect(checker.check(write(`${LIB}/a`), extra('plan')).verdict).toBe('deny');
+    expect(checker.check(write(`${LIB}-other/a`), extra('auto')).verdict).toBe('ask');
+  });
+
+  it('敏感目录即使在额外文件夹里也拒绝', () => {
+    const a: ActionDescriptor = { tool: 'read_file', kind: 'read', summary: '', paths: ['/home/alice/.ssh/id_rsa'] };
+    expect(checker.check(a, ctx('full', { extraWritableRoots: ['/home/alice/.ssh'] })).verdict).toBe('deny');
+  });
+
+  it.each([
+    [`cd ${LIB} && npm test`, 'allow'],
+    [`cd "${LIB}/pkg" && git status`, 'allow'],
+    ['cd ../docs && ls', 'allow'],
+    [`cd ${LIB} && echo x > out.txt`, 'allow'],
+    [`cd ${LIB} && npm install`, 'ask'],
+    [`cd ${LIB}/.. && npm test`, 'ask'],
+    ['cd /tmp && npm test', 'ask'],
+    ['cd src && npm test', 'ask'],
+    ['cd $DIR && npm test', 'ask'],
+    ['cd - && ls', 'ask'],
+  ] as const)('auto：%s → %s', (cmd, expected) => {
+    expect(verdict(cmd)).toBe(expected);
+  });
+
+  it('cd 之后的相对重定向按新目录判断，不会借原目录蒙混过去', () => {
+    // 按项目根解析是 /home/alice/docs/x（在额外文件夹里），实际写到 /srv/docs/x
+    expect(verdict('echo x > ../docs/x')).toBe('allow');
+    expect(verdict(`cd ${LIB} && echo x > ../docs/x`)).toBe('ask');
+  });
+
+  it('其他模式：只读模式能看不能改，请求模式照常询问', () => {
+    expect(verdict(`cd ${LIB} && ls`, 'plan')).toBe('allow');
+    expect(verdict(`cd ${LIB} && npm test`, 'plan')).toBe('deny');
+    expect(verdict(`cd ${LIB} && ls`, 'ask')).toBe('ask');
+  });
+
+  it('没有额外文件夹时 cd 的判定不变', () => {
+    expect(checker.check(sh(`cd ${LIB} && npm test`), ctx('auto')).verdict).toBe('ask');
   });
 });
 
@@ -257,13 +310,13 @@ describe('结构化原因（界面按语言渲染）', () => {
 
   it('英文原因：模式名、命令、主机列表、重定向与黑名单', () => {
     expect(en(checker.check(sh('npm install lodash'), ctx('auto')))).toBe(
-      'Auto edit: “npm install lodash” isn’t on the auto-allow list, so it needs confirmation',
+      'Accept edits mode: “npm install lodash” isn’t on the auto-allow list, so it needs confirmation',
     );
     expect(en(checker.check({ tool: 'web_fetch', kind: 'network', summary: '', hosts: ['a.com', 'b.com'] }, ctx('ask')))).toBe(
-      'Ask first: network access (a.com, b.com) needs confirmation',
+      'Manual mode: network access (a.com, b.com) needs confirmation',
     );
     expect(en(checker.check(sh('echo hi > /tmp/out.txt'), ctx('auto')))).toBe(
-      'Auto edit: modifying files outside the workspace needs confirmation (redirects to /tmp/out.txt)',
+      'Accept edits mode: modifying files outside the workspace needs confirmation (redirects to /tmp/out.txt)',
     );
     expect(en(checker.check({ tool: 'read_file', kind: 'read', summary: '', paths: ['/home/alice/.ssh/id_rsa'] }, ctx('full')))).toBe(
       'Blocked for safety: reading the SSH key folder isn’t allowed (/home/alice/.ssh/id_rsa)',

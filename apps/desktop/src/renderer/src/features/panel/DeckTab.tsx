@@ -19,6 +19,7 @@ import { DeckPreview, type DeckPreviewStrings } from '@huaye/pptx/react';
 import type { DeckRecord } from '@huaye/shared';
 import { api, assetUrl, onEvent } from '../../lib/api';
 import { useApp } from '../../stores/app';
+import { exportToFile, useExporting } from '../../stores/exports';
 import { ScopeToggle, Toolbar, attempt, errMsg, type Scope } from './shared';
 import { t as translate } from '../../i18n/core';
 import { useT, type MessageKey } from '../../i18n';
@@ -56,7 +57,7 @@ export function DeckTab({ active }: { active: boolean }): ReactElement {
   const [current, setCurrent] = useState<DeckRecord | null>(null);
   const [currentError, setCurrentError] = useState<string | null>(null);
   const [slide, setSlide] = useState(0);
-  const [exporting, setExporting] = useState(false);
+  const exporting = useExporting('deck', current?.id);
 
   const reloadList = useCallback(async () => {
     try {
@@ -141,14 +142,6 @@ export function DeckTab({ active }: { active: boolean }): ReactElement {
     setCurrent(rec ?? prev);
   };
 
-  const exportPptx = async (): Promise<void> => {
-    if (!current) return;
-    setExporting(true);
-    const ok = await attempt(() => api.decks.exportPptx(current.id), t('deck.exportFailed'));
-    setExporting(false);
-    if (ok) toast.success(t('deck.exported'));
-  };
-
   const toolbar = (
     <Toolbar>
       {options.length > 1 ? (
@@ -199,7 +192,7 @@ export function DeckTab({ active }: { active: boolean }): ReactElement {
             size="sm"
             icon={<Download />}
             loading={exporting}
-            onClick={() => void exportPptx()}
+            onClick={() => void exportToFile('deck', current.id)}
           />
         </>
       ) : null}

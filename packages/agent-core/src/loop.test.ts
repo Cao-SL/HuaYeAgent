@@ -614,6 +614,13 @@ describe('misc', () => {
     expect(buildSystemPrompt({ platform: 'linux' })).not.toContain('工作边界');
   });
 
+  it('额外的文件夹：列出路径，Docker 下说明命令里的路径；没有时提示词不变', () => {
+    const base = { platform: 'win32', projectRoot: 'D:/p', projectName: 'p', profile: ANTHROPIC_STYLE };
+    const s = buildSystemPrompt({ ...base, extraDirs: [{ path: 'D:/lib' }, { path: 'D:/docs', commandPath: '/extra/2' }] });
+    expect(s).toContain('- D:/lib\n- D:/docs（在命令里的路径是 /extra/2）');
+    expect(buildSystemPrompt({ ...base, extraDirs: [] })).toBe(buildSystemPrompt(base));
+  });
+
   it('todo_write accepts an optional goal, trims it and caps its length (M6-25)', async () => {
     const tool = createTodoWriteTool<unknown>();
     const todos = [{ content: '改解析器', status: 'in_progress' as const }];

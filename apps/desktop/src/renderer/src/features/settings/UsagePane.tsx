@@ -309,7 +309,7 @@ function ConversationRow({ row }: { row: UsageReport['byConversation'][number] }
         type="button"
         aria-expanded={open}
         onClick={toggle}
-        className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-sm outline-none transition-colors duration-fast hover:bg-subtle focus-visible:bg-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+        className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-sm transition-colors duration-fast hover:bg-subtle focus-visible:bg-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
       >
         <ChevronRight
           className={cn('size-3.5 shrink-0 text-tertiary transition-transform duration-fast', open && 'rotate-90')}

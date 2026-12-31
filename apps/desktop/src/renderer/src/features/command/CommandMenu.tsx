@@ -1,13 +1,23 @@
 import { useMemo, type ReactElement } from 'react';
 import {
+  Archive,
+  ArrowDown,
+  ArrowUp,
+  AppWindow,
+  Columns2,
   BarChart3,
+  CalendarClock,
+  Images,
+  Rows3,
   Brain,
   Gauge,
   Cpu,
   FolderOpen,
   FolderTree,
   GitBranch,
+  Globe,
   Keyboard,
+  MessageCircleQuestion,
   MessageSquare,
   MessageSquarePlus,
   Moon,
@@ -15,6 +25,7 @@ import {
   PanelRight,
   Plug,
   Presentation,
+  ScanSearch,
   Settings,
   ShieldCheck,
   Sun,
@@ -26,6 +37,7 @@ import {
   Minimize2,
   Sparkles,
   Target,
+  RefreshCw,
   Zap,
 } from 'lucide-react';
 import { CommandPalette, type CommandActionGroup } from '@huaye/ui';
@@ -33,12 +45,18 @@ import { MODES } from '../../lib/modes';
 import { THINKING_LEVELS, thinkingLevelPatch } from '../../lib/thinking';
 import { displayTitle } from '../../lib/format';
 import { api } from '../../lib/api';
+import { startCodeReview } from '../../lib/code-review';
+import { steerQueued } from '../../lib/steer';
+import { topProjects } from '../../lib/worktree';
 import { useActiveConversation, useApp } from '../../stores/app';
+import { openInNewWindow } from '../../lib/open-window';
 import { useChat } from '../../stores/chat';
 import { runCommand, focusComposer } from './use-shortcuts';
 import { OPEN_CONTEXT_METER_EVENT } from '../chat/ContextMeter';
 import { LANGUAGES, useT } from '../../i18n';
+import { checkCliUpdates } from '../../stores/cli';
 import { DRAFT_GOAL, useSession } from '../../stores/session';
+import { archiveConversation } from '../sidebar/actions';
 
 const ICON = { className: 'size-4', strokeWidth: 1.75 } as const;
 
@@ -47,6 +65,7 @@ export function CommandMenu(): ReactElement {
   const conversations = useApp((s) => s.conversations);
   const projects = useApp((s) => s.projects);
   const conv = useActiveConversation();
+  const inSplit = useApp((s) => s.splitId !== null);
   const language = useApp((s) => s.settings.language);
   const goal = useSession((s) => s.goals[conv?.id ?? DRAFT_GOAL]);
   const sendOnEnter = useApp((s) => s.settings.sendOnEnter);
@@ -61,7 +80,13 @@ export function CommandMenu(): ReactElement {
         heading: t('command.group.common'),
         items: [
           { id: 'new', label: t('common.newChat'), icon: <MessageSquarePlus {...ICON} />, shortcut: 'Mod+N', keywords: ['new', 'xinduihua'], onSelect: () => runCommand('new') },
-          { id: 'open', label: t('command.openFolder'), icon: <FolderOpen {...ICON} />, shortcut: 'Mod+O', keywords: ['project', 'folder', 'xiangmu'], onSelect: () => runCommand('open-folder') },
+          ...(conv && !conv.archivedAt
+            ? [{ id: 'archive', label: t('command.archiveCurrent'), icon: <Archive {...ICON} />, keywords: ['archive', 'guidang', '归档'], onSelect: () => void archiveConversation(conv) }]
+            : []),
+          ...(conv
+            ? [{ id: 'open-window', label: t('split.openCurrentInWindow'), icon: <AppWindow {...ICON} />, keywords: ['window', 'xinchuangkou', '窗口'], onSelect: () => openInNewWindow(conv.id) }]
+            : []),
+          { id: 'open', label: t('command.openFolder'), icon: <FolderOpen {...ICON} />, shortcut: 'Mod+Shift+O', keywords: ['project', 'folder', 'xiangmu'], onSelect: () => runCommand('open-folder') },
           {
             id: 'ppt',
             label: t('composer.cmd.ppt'),
@@ -89,9 +114,19 @@ export function CommandMenu(): ReactElement {
         items: [
           { id: 'sidebar', label: t('command.toggleSidebar'), icon: <PanelLeft {...ICON} />, shortcut: 'Mod+B', onSelect: () => runCommand('toggle-sidebar') },
           { id: 'panel', label: t('command.togglePanel'), icon: <PanelRight {...ICON} />, shortcut: 'Mod+J', onSelect: () => runCommand('toggle-panel') },
+          { id: 'works', label: t('nav.works'), icon: <Images {...ICON} />, keywords: ['works', 'creations', 'media', 'zuopin', 'image', 'video', 'ppt'], onSelect: () => app().setView('works') },
+          { id: 'scheduled', label: t('scheduled.title'), icon: <CalendarClock {...ICON} />, keywords: ['schedule', 'cron', 'timer', 'dingshi', '定时'], onSelect: () => app().setView('scheduled') },
+          { id: 'archived', label: t('nav.archived'), icon: <Archive {...ICON} />, keywords: ['archived', 'guidang'], onSelect: () => app().setView('archived') },
+          { id: 'next-session', label: t('shortcuts.nextSession'), icon: <ArrowDown {...ICON} />, shortcut: 'Control+Tab', keywords: ['next', 'session'], onSelect: () => runCommand('next-session') },
+          { id: 'prev-session', label: t('shortcuts.prevSession'), icon: <ArrowUp {...ICON} />, shortcut: 'Control+Shift+Tab', keywords: ['previous', 'session'], onSelect: () => runCommand('prev-session') },
+          ...(inSplit
+            ? [{ id: 'close-split', label: t('split.close'), icon: <Columns2 {...ICON} />, shortcut: 'Mod+Alt+W', keywords: ['split', 'fenping', '分屏'], onSelect: () => runCommand('close-split') }]
+            : []),
+          { id: 'transcript', label: t('shortcuts.transcript'), icon: <Rows3 {...ICON} />, shortcut: 'Control+O', keywords: ['transcript', 'view', 'thinking', 'verbose', 'xianshi'], onSelect: () => runCommand('transcript') },
           { id: 'files', label: t('panel.files'), icon: <FolderTree {...ICON} />, keywords: ['files', 'explorer'], onSelect: () => app().openPanel('files') },
-          { id: 'changes', label: t('panel.changes'), icon: <GitBranch {...ICON} />, keywords: ['diff', 'changes', 'checkpoint'], onSelect: () => app().openPanel('changes') },
-          { id: 'terminal', label: t('panel.terminal'), icon: <TerminalSquare {...ICON} />, shortcut: 'Mod+`', keywords: ['terminal', 'shell'], onSelect: () => app().openPanel('terminal') },
+          { id: 'changes', label: t('pane.changes'), icon: <GitBranch {...ICON} />, shortcut: 'Mod+Shift+D', keywords: ['diff', 'changes', 'checkpoint', 'git', 'gaidong'], onSelect: () => app().openPanel('changes') },
+          { id: 'terminal', label: t('panel.terminal'), icon: <TerminalSquare {...ICON} />, shortcut: 'Control+`', keywords: ['terminal', 'shell'], onSelect: () => app().openPanel('terminal') },
+          { id: 'browser', label: t('pane.browser'), icon: <Globe {...ICON} />, shortcut: 'Mod+Shift+B', keywords: ['browser', 'preview', 'web', 'liulanqi', 'dev server'], onSelect: () => app().openPanel('browser') },
           { id: 'theme-light', label: t('command.themeLight'), icon: <Sun {...ICON} />, keywords: ['theme', 'light'], onSelect: () => void app().updateSettings({ theme: 'light' }) },
           { id: 'theme-dark', label: t('command.themeDark'), icon: <Moon {...ICON} />, keywords: ['theme', 'dark'], onSelect: () => void app().updateSettings({ theme: 'dark' }) },
           { id: 'theme-system', label: t('command.themeSystem'), icon: <SunMoon {...ICON} />, keywords: ['theme', 'system'], onSelect: () => void app().updateSettings({ theme: 'system' }) },
@@ -133,6 +168,9 @@ export function CommandMenu(): ReactElement {
         ...(goal
           ? [{ id: 'slash-goal-clear', label: t('slash.goal.clear'), description: goal, icon: <Eraser {...ICON} />, keywords: ['/goal', 'goal', 'clear', '目标', '清除'], onSelect: () => void session().setGoal(conv?.id ?? null, null) }]
           : []),
+        // 等命令面板关闭、焦点归还后再聚焦旁聊输入框
+        { id: 'side-chat', label: t('side.cmd'), icon: <MessageCircleQuestion {...ICON} />, shortcut: 'Mod+;', keywords: ['/btw', 'side', 'ask', 'panliao', '旁聊', '提问'], onSelect: () => setTimeout(() => runCommand('side-chat'), 50) },
+        { id: 'slash-code-review', label: t('review.command'), icon: <ScanSearch {...ICON} />, keywords: ['/code-review', 'review', 'shencha', '审查', '代码审查'], onSelect: () => void startCodeReview(conv?.id ?? null, app().currentProjectId()) },
         { id: 'slash-skills', label: t('composer.cmd.skills'), icon: <Sparkles {...ICON} />, keywords: ['/skills', 'skill', 'jineng', '技能'], onSelect: () => compose('/skills ') },
         ...(conv
           ? [
@@ -149,7 +187,7 @@ export function CommandMenu(): ReactElement {
         icon: <Zap {...ICON} />,
         shortcut: sendOnEnter ? 'Mod+Enter' : 'Mod+Shift+Enter',
         keywords: ['steer', 'interrupt', 'chahua', '插话', '打断'],
-        onSelect: () => void api.chat.steer(conv.id),
+        onSelect: () => void steerQueued(conv.id),
       });
     }
 
@@ -172,6 +210,17 @@ export function CommandMenu(): ReactElement {
       items: [
         { id: 'settings', label: t('common.settings'), icon: <Settings {...ICON} />, shortcut: 'Mod+,', onSelect: () => app().openSettings('general') },
         { id: 'models', label: t('settings.tab.models'), icon: <Cpu {...ICON} />, keywords: ['model', 'api key', 'provider'], onSelect: () => app().openSettings('models') },
+        {
+          id: 'cli-update',
+          label: t('cli.command.check'),
+          icon: <RefreshCw {...ICON} />,
+          keywords: ['cli', 'claude', 'update', 'version', 'gengxin', '更新', '版本'],
+          // 结果显示在模型服务页的 Claude CLI 一行里
+          onSelect: () => {
+            app().openSettings('models');
+            void checkCliUpdates();
+          },
+        },
         { id: 'mcp', label: t('command.mcp'), icon: <Plug {...ICON} />, keywords: ['mcp', 'plugin'], onSelect: () => app().openSettings('mcp') },
         { id: 'usage', label: t('settings.tab.usage'), icon: <BarChart3 {...ICON} />, keywords: ['usage', 'token', 'cache', '用量', '缓存', '统计'], onSelect: () => app().openSettings('usage') },
         { id: 'shortcuts', label: t('shortcuts.title'), icon: <Keyboard {...ICON} />, shortcut: 'Mod+/', onSelect: () => runCommand('shortcuts') },
@@ -181,7 +230,7 @@ export function CommandMenu(): ReactElement {
     if (projects.length) {
       result.push({
         heading: t('sidebar.projects'),
-        items: projects.slice(0, 8).map((p) => ({
+        items: topProjects(projects).slice(0, 8).map((p) => ({
           id: `project-${p.id}`,
           label: p.name,
           description: p.path,
@@ -197,7 +246,8 @@ export function CommandMenu(): ReactElement {
     if (conversations.length) {
       result.push({
         heading: t('command.group.recent'),
-        items: conversations.slice(0, 30).map((c) => ({
+        // 已归档的不出现在「最近」里；要找它们去「已归档」页或侧栏搜索
+        items: conversations.filter((c) => !c.archivedAt).slice(0, 30).map((c) => ({
           id: `conv-${c.id}`,
           label: displayTitle(c.title),
           icon: <MessageSquare {...ICON} />,
@@ -206,7 +256,7 @@ export function CommandMenu(): ReactElement {
       });
     }
     return result;
-  }, [conv, conversations, projects, language, goal, canSteer, sendOnEnter, t]);
+  }, [conv, inSplit, conversations, projects, language, goal, canSteer, sendOnEnter, t]);
 
   return (
     <CommandPalette

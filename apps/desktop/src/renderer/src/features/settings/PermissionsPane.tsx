@@ -4,6 +4,7 @@ import type { AuditEntry, PermissionRule, Verdict } from '@huaye/shared';
 import { PERMISSION_MODES } from '@huaye/shared';
 import { Badge, Button, cn, EmptyState, IconButton, Input, Select, Spinner, toast, type BadgeTone, type SelectOption } from '@huaye/ui';
 import { api } from '../../lib/api';
+import { topProjects } from '../../lib/worktree';
 import { useApp } from '../../stores/app';
 import { getLanguage, useT, type MessageKey } from '../../i18n';
 import { modeDetail, modeLabel, MODE_TONES } from './constants';
@@ -98,7 +99,8 @@ function RulesGroup(): ReactElement {
   const scopeOptions = useMemo<SelectOption[]>(
     () => [
       { value: 'global', label: t('perm.scope.global') },
-      ...projects.map((p) => ({ value: p.id, label: p.name, description: t('perm.scope.projectOnly') })),
+      // 独立副本沿用父项目的规则，不单独设
+      ...topProjects(projects).map((p) => ({ value: p.id, label: p.name, description: t('perm.scope.projectOnly') })),
     ],
     [projects, t],
   );
@@ -211,7 +213,7 @@ function RulesGroup(): ReactElement {
               type="button"
               title={t(ex.hint)}
               onClick={() => setPattern(ex.pattern)}
-              className="rounded-sm bg-subtle px-1.5 py-0.5 font-mono text-xs text-secondary outline-none transition-colors hover:bg-muted hover:text-primary focus-visible:outline-2 focus-visible:outline-accent"
+              className="rounded-sm bg-subtle px-1.5 py-0.5 font-mono text-xs text-secondary transition-colors hover:bg-muted hover:text-primary focus-visible:outline-2 focus-visible:outline-accent"
             >
               {ex.pattern}
             </button>

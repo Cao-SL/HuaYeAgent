@@ -47,6 +47,21 @@ export {
   menuContentClass,
   type DropdownMenuItemProps,
 } from './components/dropdown-menu';
+export {
+  ContextMenu,
+  ContextMenuTrigger,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuCheckboxItem,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
+  ContextMenuLabel,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubTrigger,
+  ContextMenuSubContent,
+  type ContextMenuItemProps,
+} from './components/context-menu';
 export { Toaster, toast, toastUndo, type ExternalToast, type ToasterProps } from './components/toast';
 export { Kbd, parseShortcut, type KbdProps } from './components/kbd';
 export { Tabs, TabsList, TabsTrigger, TabsContent, type TabsListProps } from './components/tabs';
@@ -80,7 +95,7 @@ export {
 
 // 展示组件
 export { CodeEditor, type CodeEditorProps } from './components/code-editor';
-export { DiffView, type DiffViewProps } from './components/diff-view';
+export { DiffView, type DiffComment, type DiffViewProps } from './components/diff-view';
 export { findLanguage } from './components/codemirror-shared';
 export { ImageLightbox, ZoomableImage, type ImageLightboxProps, type ZoomableImageProps } from './components/image-lightbox';
 

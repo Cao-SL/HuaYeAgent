@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
 import type { GitStatus } from '../shared/api';
+import { resolveBin } from './resolve-bin';
 
 function git(cwd: string, args: string[], input?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = execFile(
-      'git',
+      resolveBin('git'),
       args,
       { cwd, maxBuffer: 20 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C.UTF-8' } },
       (err, stdout, stderr) => {

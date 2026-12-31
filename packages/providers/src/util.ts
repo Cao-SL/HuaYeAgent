@@ -1,8 +1,7 @@
 import type {
   CanonicalMessage,
-  DeckBlock,
+  DisplayBlock,
   FileBlock,
-  MediaOutputBlock,
   MediaSource,
   Protocol,
   ThinkingEffort,
@@ -83,8 +82,10 @@ export function unsupportedFileNote(block: FileBlock): string {
 }
 
 /** 生成内容 / 幻灯片在历史中只保留文字占位，让模型知道之前产出了什么。 */
-export function placeholderText(block: MediaOutputBlock | DeckBlock): string {
+export function placeholderText(block: DisplayBlock): string {
   if (block.type === 'deck') return `[已生成演示文稿：${block.title}]`;
+  if (block.type === 'review') return `[已给出代码审查结果：${block.findings.length} 个问题]`;
+  if (block.type === 'task_suggestion') return `[已建议任务：${block.title}]`;
   const what = block.kind === 'image' ? '图片' : '视频';
   return block.prompt ? `[已生成${what}：${block.prompt}]` : `[已生成${what}]`;
 }

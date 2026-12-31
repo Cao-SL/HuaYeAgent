@@ -1,16 +1,46 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CanonicalMessage, InboundMessage } from '@huaye/shared';
+import type { BranchInfo, RunState } from '../../../shared/api';
 
 const unqueue = vi.fn(async (_cid: string, _id: string) => true);
-vi.mock('../lib/api', () => ({ api: { chat: { unqueue: (cid: string, id: string) => unqueue(cid, id) } } }));
+const activeRuns = vi.fn<() => Promise<RunState[]>>(async () => []);
+const fetchMessages = vi.fn<(cid: string) => Promise<CanonicalMessage[]>>();
+const fetchBranches = vi.fn<(cid: string) => Promise<Record<string, BranchInfo>>>();
+vi.mock('../lib/api', () => ({
+  api: {
+    chat: { unqueue: (cid: string, id: string) => unqueue(cid, id), activeRuns: () => activeRuns() },
+    conversations: { messages: (cid: string) => fetchMessages(cid), branches: (cid: string) => fetchBranches(cid) },
+  },
+}));
 
 const { useChat } = await import('./chat');
+
+const inbound = (id: string): InboundMessage => ({ id, text: `来源说明\n${id}`, from: { conversationId: 'x', title: '别的会话', message: id } });
 
 const item = (id: string, text = id) => ({ id, text, attachments: [] });
 
 describe('chat store queue', () => {
   beforeEach(() => {
-    useChat.setState({ queued: {}, returned: {} });
+    useChat.setState({ queued: {}, returned: {}, queueLive: {}, queueGone: {} });
     unqueue.mockReset().mockResolvedValue(true);
+  });
+
+  it('已取走的通告先到、发送请求的返回值后到：不把已经发出去的消息当成还在排队', () => {
+    const s = useChat.getState();
+    // 主进程：入队 → 通告 [q1] → 立即插话取走 → 通告 []；返回值走另一条通道，可能最后才到
+    s.handle({ type: 'queue_updated', runId: 'r', ids: ['q1'], conversationId: 'c' });
+    s.handle({ type: 'queue_updated', runId: 'r', ids: [], conversationId: 'c' });
+    s.addQueued('c', item('q1'));
+    expect(useChat.getState().queued.c ?? []).toEqual([]);
+
+    // 正常顺序不受影响：通告 [q2] → 返回值 → 仍在排队
+    s.handle({ type: 'queue_updated', runId: 'r', ids: ['q2'], conversationId: 'c' });
+    s.addQueued('c', item('q2'));
+    expect(useChat.getState().queued.c?.map((q) => q.id)).toEqual(['q2']);
+    // 返回值先到、通告后到也不受影响
+    s.addQueued('c', item('q3'));
+    s.handle({ type: 'queue_updated', runId: 'r', ids: ['q2', 'q3'], conversationId: 'c' });
+    expect(useChat.getState().queued.c?.map((q) => q.id)).toEqual(['q2', 'q3']);
   });
 
   it('queue_updated drops taken items and moves returned ones aside', () => {
@@ -30,6 +60,37 @@ describe('chat store queue', () => {
     expect(useChat.getState().takeReturned('c')).toEqual([]);
   });
 
+  it('shows messages from other sessions with their source, once, and lets them be withdrawn', async () => {
+    const s = useChat.getState();
+    s.addQueued('c', item('q1'));
+    s.handle({ type: 'queue_updated', runId: 'r', ids: ['q1', 'q2'], inbound: [inbound('q2')], conversationId: 'c' });
+    s.handle({ type: 'queue_updated', runId: 'r', ids: ['q1', 'q2', 'q3'], inbound: [inbound('q2')], conversationId: 'c' });
+    expect(useChat.getState().queued.c).toEqual([item('q1'), { ...inbound('q2'), attachments: [] }]);
+
+    expect(await s.unqueue('c', 'q2')).toMatchObject({ text: '来源说明\nq2', from: { title: '别的会话' } });
+    s.handle({ type: 'queue_updated', runId: 'r', ids: ['q1'], conversationId: 'c' });
+    expect(useChat.getState().queued.c).toEqual([item('q1')]);
+  });
+
+  it('messages from other sessions wait for the composer after the run is stopped', () => {
+    const s = useChat.getState();
+    s.addQueued('c', item('q1'));
+    s.handle({ type: 'queue_updated', runId: 'r', ids: ['q1', 'q2'], inbound: [inbound('q2')], conversationId: 'c' });
+    s.handle({ type: 'queue_updated', runId: 'r', ids: [], returned: ['q1'], conversationId: 'c' });
+    s.returnInbound('c', [inbound('q2')]);
+    expect(useChat.getState().queued.c).toEqual([]);
+    expect(useChat.getState().takeReturned('c').map((q) => q.id)).toEqual(['q1', 'q2']);
+    expect(useChat.getState().takeReturned('c')).toEqual([]);
+  });
+
+  it('a window opened during a run picks up what is already queued', async () => {
+    activeRuns.mockResolvedValue([{ conversationId: 'c', runId: 'r', inbound: [inbound('q2')] }, { conversationId: 'd', runId: 'r2' }]);
+    await useChat.getState().syncActiveRuns();
+    await useChat.getState().syncActiveRuns();
+    expect(useChat.getState().queued).toEqual({ c: [{ ...inbound('q2'), attachments: [] }] });
+    expect(Object.keys(useChat.getState().runs)).toEqual(['c', 'd']);
+  });
+
   it('unqueue keeps the item when the main process already handed it to the model', async () => {
     const s = useChat.getState();
     s.addQueued('c', item('q1', '补充'));
@@ -41,5 +102,36 @@ describe('chat store queue', () => {
     expect(useChat.getState().queued.c).toEqual([]);
     expect(await s.unqueue('c', 'missing')).toBeNull();
     expect(unqueue).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('回复分支在窗口之间同步', () => {
+  const msg = (id: string): CanonicalMessage => ({ id, role: 'user', content: [], createdAt: 0 });
+  const ids = (): string[] | undefined => useChat.getState().messages.c?.map((m) => m.id);
+
+  beforeEach(() => {
+    useChat.setState({ messages: {}, branches: {}, runs: {}, loading: {} });
+    fetchMessages.mockReset().mockResolvedValue([msg('a'), msg('b2')]);
+    fetchBranches.mockReset().mockResolvedValue({ a: { count: 2, active: 1 } });
+  });
+
+  it('别的窗口切换了分支：换成新的消息和分支编号', async () => {
+    useChat.setState({ messages: { c: [msg('a'), msg('b1')] }, branches: { c: { a: { count: 2, active: 0 } } } });
+    await useChat.getState().reload('c');
+    expect(ids()).toEqual(['a', 'b2']);
+    await vi.waitFor(() => expect(useChat.getState().branches.c).toEqual({ a: { count: 2, active: 1 } }));
+  });
+
+  it('没打开过的会话不拉取', async () => {
+    await useChat.getState().reload('c');
+    expect(fetchMessages).not.toHaveBeenCalled();
+    expect(ids()).toBeUndefined();
+  });
+
+  it('别的窗口编辑重发：收到 run_start 后去掉被替换的消息，并更新分支', async () => {
+    useChat.setState({ messages: { c: [msg('a'), msg('b1')] } });
+    useChat.getState().handle({ type: 'run_start', runId: 'r', conversationId: 'c' });
+    await vi.waitFor(() => expect(ids()).toEqual(['a', 'b2']));
+    await vi.waitFor(() => expect(useChat.getState().branches.c).toEqual({ a: { count: 2, active: 1 } }));
   });
 });

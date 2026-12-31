@@ -30,7 +30,7 @@ export const Checkbox = forwardRef<HTMLButtonElement, CheckboxProps>(function Ch
         if (!e.defaultPrevented) onCheckedChange?.(checked !== true);
       }}
       className={cn(
-        'inline-flex size-4 shrink-0 cursor-default items-center justify-center rounded-[calc(var(--radius-control)-2px)] border outline-none',
+        'inline-flex size-4 shrink-0 cursor-default items-center justify-center rounded-[calc(var(--radius-control)-2px)] border',
         'transition-[background-color,border-color] duration-fast',
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
         'disabled:pointer-events-none disabled:opacity-45',

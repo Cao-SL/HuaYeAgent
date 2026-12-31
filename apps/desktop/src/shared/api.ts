@@ -6,6 +6,7 @@
 import type {
   AgentEvent,
   AppSettings,
+  ApprovalRequest,
   ApprovalResponse,
   Asset,
   AuditEntry,
@@ -14,7 +15,10 @@ import type {
   CompactionConfig,
   ConversationRecord,
   DeckRecord,
+  InboundMessage,
   McpServerRecord,
+  CliAvailability,
+  EngineKind,
   ModelCapabilityOverrides,
   ModelLimitOverrides,
   ModelInfo,
@@ -25,6 +29,8 @@ import type {
   ProviderError,
   ProviderRecord,
   Protocol,
+  ScheduledRun,
+  ScheduledTask,
   ThinkingEffort,
   UsageQuery,
   UsageReport,
@@ -68,6 +74,9 @@ export interface Attachment {
 /** 文本附件内联进消息时保留的最大字数；渲染进程据此提前告知用户超出部分不会发送 */
 export const TEXT_ATTACHMENT_MAX_CHARS = 200_000;
 
+/** 一个会话最多添加几个额外的文件夹 */
+export const EXTRA_DIRS_MAX = 8;
+
 export interface SendInput {
   conversationId: string;
   text: string;
@@ -109,6 +118,65 @@ export interface GitStatus {
   files: Array<{ path: string; index: string; worktree: string }>;
 }
 
+/** 独立副本（git worktree）的状态 */
+export interface WorktreeStatus {
+  exists: boolean;
+  dirty: boolean;
+  changedFiles: number;
+  /** 还没推送的提交数；没有上游分支时，只在这个分支上的提交都算 */
+  unpushed: number;
+  /** 副本不在任何分支上（分离头指针），且有这么多提交不属于任何分支：删掉副本就找不回来了。没有时不给 */
+  detachedCommits?: number;
+}
+
+/** 按 .worktreeinclude 复制文件时的上限 */
+export const WORKTREE_COPY_LIMITS = { files: 2000, fileMB: 50, totalGB: 1 } as const;
+
+export type WorktreeSkipReason = 'outside' | 'invalid' | 'nestedRepo' | 'notFile' | 'tooLarge' | 'tooMany' | 'overTotal' | 'error';
+
+/** .worktreeinclude 里因为同一个原因没有复制的内容；examples 是其中几个的相对路径或规则 */
+export interface WorktreeSkip {
+  reason: WorktreeSkipReason;
+  count: number;
+  examples: string[];
+}
+
+export interface CreatedWorktreeProject {
+  /** 登记好的项目记录，parentId 指向原项目 */
+  project: ProjectRecord;
+  /** 按 .worktreeinclude 复制了多少个文件 */
+  copied: number;
+  skipped: WorktreeSkip[];
+}
+
+/** 会话删除或项目移除后没有清理的独立副本，以及原因 */
+export interface KeptWorktree {
+  path: string;
+  /** changes：有没提交的改动；commits：有没合并的提交；busy：里面的会话还在运行；failed：清理时出错 */
+  reason: 'changes' | 'commits' | 'busy' | 'failed';
+  /** changes 为文件数，commits 为提交数 */
+  count?: number;
+  /** failed 的具体原因 */
+  detail?: string;
+}
+
+export interface ChangeSummaryFile {
+  /** 绝对路径 */
+  path: string;
+  /** 相对项目根，/ 分隔；不在项目内时等于 path */
+  relPath: string;
+  added: number;
+  removed: number;
+  status: 'added' | 'modified' | 'deleted';
+}
+
+/** 二进制或过大的文件也列在 files 里，但行数记 0 */
+export interface ChangeSummary {
+  files: ChangeSummaryFile[];
+  added: number;
+  removed: number;
+}
+
 export interface CheckpointInfo extends CheckpointRecord {
   /** 相对项目根的文件列表 */
   relFiles: string[];
@@ -138,12 +206,65 @@ export interface MediaModelOption {
 export interface RunState {
   conversationId: string;
   runId: string;
+  /** 正在等批准的请求，只在 chat.activeRuns 里给：后打开的窗口没收到过对应的事件 */
+  approvals?: ApprovalRequest[];
+  /** 别的会话送来、还在排队的消息，理由同上 */
+  inbound?: InboundMessage[];
 }
 
 /** 运行中发送不会打断当前运行，而是排队；此时 queuedId 为排队项 ID，runId 为正在进行的运行 */
 export interface SendResult extends RunState {
   queuedId?: string;
+  /** 要求立即插话，但当前引擎做不到，只能等本轮结束后发送 */
+  steerDeferred?: boolean;
 }
+
+/** deferred：当前引擎不支持插话，排队内容等本轮结束后发送；none：没有运行或队列为空 */
+export type SteerResult = 'interrupted' | 'deferred' | 'none';
+
+/** 本机 Claude CLI 的检测结果 */
+export interface CliStatus {
+  state: CliAvailability;
+  version?: string;
+  minVersion: string;
+  /** state 为 unusable 时的具体原因 */
+  detail?: string;
+  /** 可执行文件的位置（解析符号链接之后）；没找到时没有 */
+  path?: string;
+  installMethod?: CliInstallMethod;
+}
+
+/**
+ * Claude CLI 是怎么装上的。决定「更新」能不能由应用代劳，以及手动更新该用哪条命令：
+ * npm 和官方安装由 `claude update` 处理；Homebrew / WinGet 要走各自的包管理器。
+ */
+export type CliInstallMethod = 'npm' | 'native' | 'homebrew' | 'winget' | 'unknown';
+
+/** 最新版本的检查结果。unknown：还没查过（或测试环境里没有配置查询地址） */
+export type CliLatest =
+  | { state: 'unknown' }
+  | { state: 'ok'; version: string; checkedAt: number }
+  | { state: 'error'; message: string; checkedAt: number };
+
+/** 一次更新的进展。done.changed 为 false 表示本来就是最新 */
+export type CliUpdateState =
+  | { state: 'idle' }
+  | { state: 'running'; startedAt: number }
+  | { state: 'done'; from?: string; to?: string; changed: boolean; finishedAt: number }
+  | { state: 'failed'; message: string; /** 命令输出的最后几行，给用户排查用 */ output: string; finishedAt: number };
+
+/** 设置页展示 Claude CLI 所需的全部信息 */
+export interface CliInfo extends CliStatus {
+  latest: CliLatest;
+  update: CliUpdateState;
+  /** 有会话正在由 CLI 运行。Windows 上运行中的程序文件被锁住，此时更新会失败甚至装坏，所以不让更新 */
+  busy: boolean;
+  /** 手动更新时在终端执行的命令，按安装方式给出；没安装时是安装命令 */
+  manualCommand: string;
+}
+
+/** 官方更新日志，更新成功后给用户看 */
+export const CLI_CHANGELOG_URL = 'https://code.claude.com/docs/en/changelog';
 
 /** 每个会话最多排队的条数：再多通常是误操作，也会让一次插话的上下文过长 */
 export const QUEUE_LIMIT = 10;
@@ -157,6 +278,111 @@ export type UpdateStatus =
   | { state: 'downloading'; version: string; percent: number }
   | { state: 'ready'; version: string }
   | { state: 'error'; message: string };
+
+/** 当前项目能不能用 PR 功能；除 ok 外都是界面要说明的前置条件 */
+export type PrAvailability = 'ok' | 'no-repo' | 'no-gh' | 'not-logged-in' | 'not-github';
+
+export interface PrCheck {
+  name: string;
+  state: 'pending' | 'success' | 'failure' | 'skipped' | 'cancelled';
+  url?: string;
+  /** 本次结果的完成时间；重跑后会变，持续修复据此区分「同一次失败」和「又失败了一次」 */
+  completedAt?: string;
+}
+
+export interface PrInfo {
+  number: number;
+  title: string;
+  url: string;
+  state: 'open' | 'closed' | 'merged';
+  draft: boolean;
+  branch: string;
+  base: string;
+  mergeable: 'mergeable' | 'conflicting' | 'unknown';
+  autoMerge: boolean;
+  checks: PrCheck[];
+  /** GitHub 的 mergeStateStatus 原值；刚推送时可能还没算出来 */
+  mergeState?: string;
+  /** 创建时间（ISO） */
+  createdAt?: string;
+}
+
+/** availability 为 ok 但没有 pr：当前分支还没有对应的 PR */
+export interface PrStatus {
+  availability: PrAvailability;
+  branch?: string;
+  pr?: PrInfo;
+  /** 当前分支就是仓库的默认分支，不能从它创建 PR。只在没有打开的 PR 时才查；查不到时不给 */
+  onDefaultBranch?: boolean;
+}
+
+export interface PrFailedCheck {
+  name: string;
+  url?: string;
+  /** 失败日志的末尾一段；取不到时为空串 */
+  log: string;
+}
+
+/** nextRunAt 为计划时间；多个任务同时到点时，实际启动会错开最多两分钟。暂停、仅手动时为 null */
+export type ScheduledTaskInfo = ScheduledTask & { nextRunAt: number | null; running: boolean };
+
+/** 整体覆盖：没给的 projectId / 模型表示不使用。enabled 不给时，新建为启用，修改则保持不变 */
+export type ScheduledTaskInput = Pick<ScheduledTask, 'name' | 'prompt' | 'projectId' | 'providerId' | 'model' | 'mode' | 'schedule'> & {
+  id?: string;
+  enabled?: boolean;
+};
+
+/** 旁聊的一次提问。history 是这次旁聊里之前的问答（不落库，由界面保存） */
+export interface SideAskInput {
+  requestId: string;
+  conversationId: string;
+  question: string;
+  history: Array<{ role: 'user' | 'assistant'; text: string }>;
+}
+
+/** 一次旁聊提问最多带几条之前的问答 */
+export const SIDE_HISTORY_LIMIT = 20;
+export const SIDE_QUESTION_MAX_CHARS = 8000;
+/** 带回去的单条问答的长度上限；界面按它截断，主进程按它校验 */
+export const SIDE_HISTORY_MAX_CHARS = 40_000;
+
+/** AI 放到后台运行的命令。只在应用运行期间存在 */
+export interface BackgroundTaskInfo {
+  /** 会话内唯一，如 bg_1 */
+  id: string;
+  conversationId: string;
+  command: string;
+  description?: string;
+  status: 'running' | 'exited' | 'failed' | 'killed' | 'timed-out';
+  /** 结束后才有；null 表示被终止，没有退出码 */
+  exitCode?: number | null;
+  startedAt: number;
+  endedAt?: number;
+  /** 最近的输出（末尾约 4000 字符），面板展示用 */
+  tail: string;
+}
+
+/** 内置浏览器当前页面；url 为空串表示还没打开过页面 */
+export interface BrowserState {
+  url: string;
+  title: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  /** 页面打不开的原因 */
+  error?: string;
+}
+
+/** .claude/launch.json 里配置的一个开发服务器 */
+export interface DevServerInfo {
+  name: string;
+  status: 'stopped' | 'starting' | 'running' | 'failed';
+  port?: number;
+  url?: string;
+  error?: string;
+  /** 启动时运行的命令；服务由别处启动、这里只连接时没有 */
+  command?: string;
+}
 
 export interface HuayeApi {
   system: {
@@ -189,6 +415,10 @@ export interface HuayeApi {
     models(providerId?: string): Promise<ModelRecord[]>;
     /** 手动修正识图 / 思考能力；null 恢复自动识别。返回更新后的记录（模型不存在时为 null） */
     setModelCapabilities(providerId: string, modelId: string, overrides: ModelCapabilityOverrides | null): Promise<ModelRecord | null>;
+    /** 选择由哪个引擎运行；null 恢复默认 */
+    setModelEngine(providerId: string, modelId: string, engine: EngineKind | null): Promise<ModelRecord | null>;
+    /** 本机 Claude CLI 是否可用；refresh 为 true 时重新检测，否则用缓存 */
+    cliStatus(refresh?: boolean): Promise<CliStatus>;
     /** 修正上下文窗口 / 最大输出；null 恢复自动值 */
     setModelLimits(providerId: string, modelId: string, overrides: ModelLimitOverrides | null): Promise<ModelRecord | null>;
     /** 可添加的模型清单；refresh 为 true 时重新拉取，否则优先用主进程内存里的缓存 */
@@ -205,9 +435,29 @@ export interface HuayeApi {
     create(input?: Partial<ConversationRecord>): Promise<ConversationRecord>;
     /** compaction 传 null 表示恢复跟随全局 */
     update(id: string, patch: ConversationPatch): Promise<ConversationRecord>;
+    /** 归档 / 取消归档；不改 updatedAt */
+    setArchived(id: string, archived: boolean): Promise<ConversationRecord>;
+    /** 标为未读 / 已读；不改 updatedAt */
+    setUnread(id: string, unread: boolean): Promise<ConversationRecord>;
+    /**
+     * 给会话添加一个额外的文件夹（见 ConversationRecord.extraDirs），下一轮生效；路径不合规时抛错并说明原因。
+     * 不传路径则弹出选择文件夹的对话框，用户取消返回 null
+     */
+    addDir(id: string, dir?: string): Promise<ConversationRecord | null>;
+    removeDir(id: string, dir: string): Promise<ConversationRecord>;
     /** 返回撤销令牌 */
     delete(id: string): Promise<string>;
     undoDelete(token: string): Promise<ConversationRecord | null>;
+    /**
+     * 撤销提示消失后调用：之后不能再撤销，会话独占的独立副本这时才清理。
+     * 副本里有没提交或没合并的内容（或清理失败）时保留，返回保留的副本；没有要告诉用户的返回 null
+     */
+    finalizeDelete(token: string): Promise<KeptWorktree | null>;
+    /**
+     * 收尾撤销提示已经不在了的删除：提示所在的窗口关掉了，或者应用上次在提示还在时就退出了。
+     * fresh：发起的窗口刚加载完，它之前页面上的提示也不在了。返回保留的副本
+     */
+    finishDeletes(fresh: boolean): Promise<KeptWorktree[]>;
     messages(id: string): Promise<CanonicalMessage[]>;
     exportMarkdown(id: string): Promise<boolean>;
     /** 当前线上的分叉点：anchor（分叉处前一条消息 ID，开头为 "^"）→ 版本数与当前版本 */
@@ -228,8 +478,8 @@ export interface HuayeApi {
     send(input: SendInput): Promise<SendResult>;
     /** 撤回排队项；已被取走（已交给模型）时返回 false */
     unqueue(conversationId: string, id: string): Promise<boolean>;
-    /** 把已排队的输入立即插话（打断当前步骤）；没有运行或队列为空时返回 false */
-    steer(conversationId: string): Promise<boolean>;
+    /** 把已排队的输入立即插话（打断当前步骤） */
+    steer(conversationId: string): Promise<SteerResult>;
     stop(conversationId: string): Promise<void>;
     /** 从某条 assistant 消息处重新生成（不传则最后一条） */
     regenerate(conversationId: string, fromMessageId?: string): Promise<RunState | null>;
@@ -239,17 +489,33 @@ export interface HuayeApi {
     switchBranch(conversationId: string, anchor: string, index: number): Promise<CanonicalMessage[] | null>;
     respondApproval(resp: ApprovalResponse): Promise<void>;
     activeRuns(): Promise<RunState[]>;
+    /** 用户最可能发的下一条消息，显示在空输入框里；没有合适的、关闭了设置或请求失败时为 null */
+    suggestNext(conversationId: string): Promise<string | null>;
+  };
+  /** 旁聊：基于会话内容问一句，不写入会话、不调用工具，主会话运行中也能用 */
+  side: {
+    /** 回答通过 side:event 流式返回 */
+    ask(input: SideAskInput): Promise<void>;
+    cancel(requestId: string): Promise<void>;
   };
   projects: {
     list(): Promise<ProjectRecord[]>;
     /** 不传路径则弹出选择文件夹对话框 */
     add(path?: string): Promise<ProjectRecord | null>;
     update(id: string, patch: Partial<ProjectRecord>): Promise<ProjectRecord>;
-    remove(id: string): Promise<void>;
+    /** 从列表移除，项目文件不动；它的独立副本按 conversations.finalizeDelete 同样的规则清理，返回保留下来的 */
+    remove(id: string): Promise<KeptWorktree[]>;
+    /**
+     * 只选择文件夹，不登记为项目；取消返回 null。给还没创建会话的草稿添加额外的文件夹用：
+     * 带上 extraFor 时按同样的规则检查，不合规抛错，不必等到发送才知道
+     */
+    pickDir(extraFor?: { projectId: string; dirs: string[] }): Promise<string | null>;
   };
   files: {
     list(projectId: string, dir: string): Promise<FileNode[]>;
     read(projectId: string, path: string): Promise<{ content: string; binary: boolean; size: number }>;
+    /** 一次待批准的写入将要覆盖的文件现在的内容；文件可以在项目之外。文件还不存在（要新建）时返回 null */
+    readForApproval(conversationId: string, requestId: string): Promise<{ content: string; binary: boolean; size: number } | null>;
     /** PDF 原始字节，交给渲染进程的 pdf.js；只接受项目内 .pdf */
     readPdf(projectId: string, path: string): Promise<Uint8Array>;
     write(projectId: string, path: string, content: string): Promise<void>;
@@ -287,6 +553,8 @@ export interface HuayeApi {
     /** 回滚到该检查点之前的状态（撤销此检查点及其后的所有改动） */
     revert(checkpointId: string): Promise<{ restored: number }>;
     diff(checkpointId: string, path: string): Promise<{ before: string; after: string }>;
+    /** 本会话的改动合计：每个文件拿「第一次被改之前的内容」和「现在磁盘上的内容」比。给 runId 时只算那一轮 */
+    summary(conversationId: string, runId?: string): Promise<ChangeSummary>;
   };
   git: {
     status(projectId: string): Promise<GitStatus>;
@@ -321,6 +589,14 @@ export interface HuayeApi {
     /** 在系统文件管理器中打开用户技能目录（不存在则创建） */
     openDir(): Promise<void>;
   };
+  cli: {
+    /** refresh 为 true 时重新检测本机的 CLI（不联网） */
+    info(refresh?: boolean): Promise<CliInfo>;
+    /** 查最新版本号。默认 6 小时内不重复查；force 为 true 时立即查。查不到不抛错，结果在 latest 里 */
+    checkLatest(force?: boolean): Promise<CliInfo>;
+    /** 执行更新，结束（成功或失败）后返回；不能更新时（忙、安装方式不支持、已在更新）直接返回当前信息 */
+    update(): Promise<CliInfo>;
+  };
   updates: {
     /** 立即检查（有新版本会在后台下载），返回检查后的状态 */
     check(): Promise<UpdateStatus>;
@@ -335,6 +611,71 @@ export interface HuayeApi {
     conversation(id: string): Promise<UsageTotals>;
     /** 单个会话的逐次请求明细，新的在前 */
     requests(id: string): Promise<UsageRequestRecord[]>;
+  };
+  /** 当前分支的 GitHub PR，通过本机的 gh 命令访问。失败原因可能是 shared/pr.ts 里的固定代码 */
+  pr: {
+    status(projectId: string): Promise<PrStatus>;
+    /** 不给标题 / 正文时由提交记录生成；分支没有上游时会先推送 */
+    create(projectId: string, opts?: { title?: string; body?: string; draft?: boolean }): Promise<PrStatus>;
+    /** 默认 squash。number 用来保证合并的就是界面上确认过的那个 PR（期间可能切换了分支） */
+    merge(projectId: string, opts?: { auto?: boolean; method?: 'merge' | 'squash' | 'rebase'; number?: number }): Promise<PrStatus>;
+    failedLogs(projectId: string): Promise<PrFailedCheck[]>;
+    /** 持续修复：开着时，这个会话所在分支的检查一旦失败就自动把失败信息发给 AI */
+    autoFix(conversationId: string): Promise<boolean>;
+    setAutoFix(conversationId: string, enabled: boolean): Promise<boolean>;
+  };
+  worktrees: {
+    /** 在项目里新建独立副本并登记为项目 */
+    create(projectId: string, name?: string): Promise<CreatedWorktreeProject>;
+    status(projectId: string): Promise<WorktreeStatus>;
+    /** 删除副本和它的项目记录；有未提交改动且 force 不为 true 时抛错 */
+    remove(projectId: string, force?: boolean): Promise<void>;
+  };
+  /** 本地定时任务：只在应用开着时运行 */
+  scheduled: {
+    list(): Promise<ScheduledTaskInfo[]>;
+    /** 新建或修改；id 为空表示新建 */
+    upsert(input: ScheduledTaskInput): Promise<ScheduledTaskInfo>;
+    /** 运行历史一起删除，产生的会话保留 */
+    delete(id: string): Promise<void>;
+    setEnabled(id: string, enabled: boolean): Promise<ScheduledTaskInfo>;
+    /** 立即运行；返回这次运行的记录（可能是 skipped） */
+    runNow(id: string): Promise<ScheduledRun>;
+    /** 最近的运行历史，新的在前 */
+    runs(id: string): Promise<ScheduledRun[]>;
+  };
+  /** 会话的后台命令 */
+  tasks: {
+    list(conversationId: string): Promise<BackgroundTaskInfo[]>;
+    /** 保留着的全部输出 */
+    output(conversationId: string, id: string): Promise<string>;
+    /** 停止并等它真正结束；已经结束的不受影响 */
+    kill(conversationId: string, id: string): Promise<void>;
+  };
+  window: {
+    /** 在新窗口显示一个会话；已经有窗口显示着它时把那个窗口提到前面 */
+    openConversation(conversationId: string): Promise<void>;
+  };
+  /** 内置浏览器：每个窗口一个，网页画面由主进程贴在窗口上，界面只负责告诉它位置 */
+  browser: {
+    state(): Promise<BrowserState>;
+    navigate(url: string): Promise<void>;
+    back(): Promise<void>;
+    forward(): Promise<void>;
+    reload(): Promise<void>;
+    stop(): Promise<void>;
+    /** 面板占位元素在窗口里的位置（CSS 像素）；null 表示面板不可见 */
+    setBounds(rect: { x: number; y: number; width: number; height: number } | null): Promise<void>;
+    /** 在系统浏览器打开当前地址 */
+    openExternal(): Promise<void>;
+  };
+  devServers: {
+    list(projectId: string): Promise<{ servers: DevServerInfo[]; autoVerify: boolean; configError?: string; hasConfig: boolean }>;
+    start(projectId: string, name: string): Promise<DevServerInfo>;
+    stop(projectId: string, name: string): Promise<void>;
+    logs(projectId: string, name: string, tail?: number): Promise<string>;
+    /** 用户在面板里开关自动验证（按项目记在 kv 里，覆盖 launch.json 的默认值） */
+    setAutoVerify(projectId: string, enabled: boolean): Promise<void>;
   };
 }
 
@@ -360,7 +701,25 @@ export interface SkillSummary {
 /** 主进程主动推送的事件 */
 export interface HuayeEvents {
   'agent:event': AgentEvent & { conversationId: string };
+  /** 运行被停止或出错，别的会话送来的排队消息退回输入框；只发给一个窗口 */
+  'queue:returned': { conversationId: string; items: InboundMessage[] };
   'conversation:updated': ConversationRecord;
+  'conversation:deleted': { id: string };
+  /** 有窗口带着删除会话的撤销提示关掉了，剩下的窗口要调用 conversations.finishDeletes 收尾 */
+  'conversation:undo-lost': null;
+  /**
+   * 别的窗口改了会话记录之外的内容，正打开着它的窗口要重新拉取；发起修改的窗口自己不会收到。
+   * messages：换了回复分支；session：会话目标或 /clear 的起点
+   */
+  'conversation:state-changed': { id: string; part: 'messages' | 'session' };
+  /** 项目增删改（含独立副本）；内容要重新拉取 */
+  'projects:changed': null;
+  /** 别的窗口改了设置；发起修改的窗口自己不会收到 */
+  'settings:changed': AppSettings;
+  /** 别的窗口增删改了服务商或模型，列表要重新拉取；发起修改的窗口自己不会收到 */
+  'providers:changed': null;
+  /** CLI 的检测结果、最新版本、更新进展或忙闲变了；发给所有窗口 */
+  'cli:changed': CliInfo;
   'files:changed': { projectId: string; paths: string[] };
   'terminal:data': { id: string; data: string };
   'terminal:exit': { id: string; code: number | null };
@@ -368,6 +727,24 @@ export interface HuayeEvents {
   'mcp:status': McpStatus[];
   'app:command': { command: string };
   'updates:status': UpdateStatus;
+  'scheduled:changed': null;
+  'browser:state': BrowserState;
+  /** AI 打开了网页，把浏览器面板显示出来 */
+  'browser:reveal': { conversationId: string };
+  'browser:notice': { kind: 'download-blocked'; name: string };
+  /** 焦点在网页里时按了 Ctrl+L */
+  'browser:focus-address': null;
+  'devserver:changed': { projectId: string };
+  /** 有后台命令开始或结束；输出增长不通知 */
+  'tasks:changed': { conversationId: string };
+  /** 持续修复多次修不好，主进程把这些会话的开关关掉了 */
+  'pr:autofix-stopped': { conversationIds: string[] };
+  /** 别的窗口手动切换了持续修复；发起修改的窗口自己不会收到 */
+  'pr:autofix-changed': { conversationId: string; enabled: boolean };
+  'side:event':
+    | { requestId: string; type: 'delta'; text: string }
+    | { requestId: string; type: 'done' }
+    | { requestId: string; type: 'error'; message: string };
 }
 
 export type EventName = keyof HuayeEvents;
@@ -378,26 +755,37 @@ export interface HuayeBridge {
   platform: string;
   /** 窗口是否启用了系统材质（Mica / vibrancy），决定根背景是否透明 */
   material: boolean;
+  /** 这台机器上 backdrop-filter 不生效（没有 GPU 合成），浮层要用接近不透明的底色 */
+  noBlur: boolean;
 }
 
 /** API 命名空间与方法名，用于在 preload 中生成代理、在 main 中校验注册完整性 */
 export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   system: ['info', 'openExternal', 'showItemInFolder', 'minimize', 'toggleMaximize', 'close', 'setTitleBarTheme', 'notify'],
   settings: ['get', 'update', 'setSecret', 'getKv', 'setKv'],
-  providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelCapabilities', 'setModelLimits', 'catalog', 'addModels', 'addModel', 'deleteModel'],
-  conversations: ['list', 'get', 'create', 'update', 'delete', 'undoDelete', 'messages', 'exportMarkdown', 'branches', 'compact', 'goal', 'setGoal', 'contextStart', 'setContextStart'],
-  chat: ['send', 'unqueue', 'steer', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns'],
-  projects: ['list', 'add', 'update', 'remove'],
-  files: ['list', 'read', 'readPdf', 'write', 'create', 'rename', 'delete', 'reveal', 'open', 'search', 'openLink'],
+  providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelCapabilities', 'setModelEngine', 'cliStatus', 'setModelLimits', 'catalog', 'addModels', 'addModel', 'deleteModel'],
+  conversations: ['list', 'get', 'create', 'update', 'setArchived', 'setUnread', 'addDir', 'removeDir', 'delete', 'undoDelete', 'finalizeDelete', 'finishDeletes', 'messages', 'exportMarkdown', 'branches', 'compact', 'goal', 'setGoal', 'contextStart', 'setContextStart'],
+  chat: ['send', 'unqueue', 'steer', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns', 'suggestNext'],
+  side: ['ask', 'cancel'],
+  projects: ['list', 'add', 'update', 'remove', 'pickDir'],
+  files: ['list', 'read', 'readForApproval', 'readPdf', 'write', 'create', 'rename', 'delete', 'reveal', 'open', 'search', 'openLink'],
   assets: ['import', 'get', 'list', 'saveAs', 'delete'],
   decks: ['get', 'list', 'save', 'exportPptx'],
   permissions: ['rules', 'addRule', 'deleteRule', 'audit'],
-  checkpoints: ['list', 'revert', 'diff'],
+  checkpoints: ['list', 'revert', 'diff', 'summary'],
   git: ['status', 'diff', 'stage', 'unstage', 'commit', 'branches', 'checkout', 'init'],
   terminal: ['create', 'write', 'resize', 'kill'],
   media: ['options'],
   mcp: ['list', 'upsert', 'delete', 'status', 'reconnect'],
   skills: ['list', 'openDir'],
+  cli: ['info', 'checkLatest', 'update'],
   updates: ['check', 'status', 'install'],
   usage: ['report', 'conversation', 'requests'],
+  pr: ['status', 'create', 'merge', 'failedLogs', 'autoFix', 'setAutoFix'],
+  worktrees: ['create', 'status', 'remove'],
+  scheduled: ['list', 'upsert', 'delete', 'setEnabled', 'runNow', 'runs'],
+  tasks: ['list', 'output', 'kill'],
+  window: ['openConversation'],
+  browser: ['state', 'navigate', 'back', 'forward', 'reload', 'stop', 'setBounds', 'openExternal'],
+  devServers: ['list', 'start', 'stop', 'logs', 'setAutoVerify'],
 };

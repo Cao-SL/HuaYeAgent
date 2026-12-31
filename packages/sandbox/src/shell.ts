@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { absolutePathDirs, getEnv, system32 } from './win-program';
 
 export type ShellKind = 'bash' | 'powershell' | 'sh';
 
@@ -12,11 +13,6 @@ export interface DetectShellOptions {
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
   exists?: (p: string) => boolean;
-}
-
-function getEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  const key = Object.keys(env).find((k) => k.toUpperCase() === name.toUpperCase());
-  return key === undefined ? undefined : env[key];
 }
 
 /** WSL 的 bash.exe 启动器会进入 Linux 子系统，路径与环境都不同，必须排除 */
@@ -42,7 +38,7 @@ export function detectShell(opts: DetectShellOptions = {}): ShellInfo {
     }
     const localAppData = getEnv(env, 'LOCALAPPDATA');
     if (localAppData) candidates.push(w.join(localAppData, 'Programs', 'Git', 'bin', 'bash.exe'));
-    const pathDirs = (getEnv(env, 'PATH') ?? '').split(';').filter(Boolean);
+    const pathDirs = absolutePathDirs(env);
     for (const dir of pathDirs) {
       // PATH 里常只有 Git\cmd；同级的 bin\bash.exe 是会设置好 PATH 的包装器
       if (/\\git\\cmd\\?$/i.test(dir)) candidates.push(w.join(dir, '..', 'bin', 'bash.exe'));
@@ -51,9 +47,10 @@ export function detectShell(opts: DetectShellOptions = {}): ShellInfo {
     for (const c of candidates) {
       if (!isWslLauncher(c) && exists(c)) return { kind: 'bash', path: w.normalize(c) };
     }
-    const systemRoot = getEnv(env, 'SystemRoot') ?? 'C:\\Windows';
-    const ps = w.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    return { kind: 'powershell', path: exists(ps) ? ps : 'powershell.exe' };
+    const ps = system32('WindowsPowerShell\\v1.0\\powershell.exe', env);
+    // 都没有时仍给出绝对路径，执行命令时会报找不到；退回程序名的话会先找工作目录，也就是项目
+    const found = [ps, ...pathDirs.map((d) => w.join(d, 'powershell.exe'))].find((p) => exists(p));
+    return { kind: 'powershell', path: found ?? ps };
   }
 
   if (exists('/bin/bash')) return { kind: 'bash', path: '/bin/bash' };

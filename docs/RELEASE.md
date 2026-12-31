@@ -37,8 +37,9 @@ CI 的 `verify` 任务在 Windows 和 macOS 上各打一个 `--dir` 包并运行
 | 平台 | 构建 | 验证 |
 | --- | --- | --- |
 | Windows x64 | 本机 `pnpm dist` | ✅ 安装包冒烟测试 4/4；真实安装、应用内升级（0.1.0→0.1.1）并自动重启、静默卸载均通过 |
-| Windows arm64 | 本机交叉产出 | ⚠️ 未在真机运行 |
-| macOS arm64 / x64 | CI `macos-latest` / `release.yml` | ⚠️ 本开发机是 Windows，无法本地构建或运行；由 CI 跑 verify、E2E 和安装包冒烟测试。mac 专属的登录 shell 环境与 spawn-helper 修正有单元测试（后者的权限用例只在 POSIX 上运行） |
+| Windows arm64 | 本机交叉产出 | ✅ CI 的 `windows-11-arm`（`platforms.yml`）在 arm64 真机上跑 verify、E2E（26 通过）、打包和安装包冒烟测试（4/4），2026-12-30 首次通过。安装包本身没有在 arm64 机器上装过；解开核对过内容：主程序和 `pty.node` 都是 arm64，只带 `win32-arm64` 的预编译产物 |
+| macOS arm64 / x64 | CI `macos-latest` / `release.yml` | ✅ 本开发机是 Windows，无法本地构建或运行；由 CI 跑 verify、E2E 和安装包冒烟测试，2026-12-30 在 Apple Silicon 机器上通过（E2E 27 通过，冒烟测试 4/4）。没有人手动用过。mac 专属的登录 shell 环境与 spawn-helper 修正有单元测试（后者的权限用例只在 POSIX 上运行） |
+| Linux x64 | CI `ubuntu-latest`（`platforms.yml`） | ✅ CI 跑 verify（含沙箱的真实 Docker 测试）、E2E（27 通过，含从界面切到 Docker 沙箱执行命令）、目录包的冒烟测试（4/4，含真实终端），再打 AppImage 并直接运行它跑同一份冒烟测试（4/4），2026-12-30 首次通过。AppImage 两种运行方式都试过：解开后运行（`APPIMAGE_EXTRACT_AND_RUN=1`），以及装上 libfuse2 后经 FUSE 挂载运行（用户双击时走这条；Ubuntu 24.04 默认没有 libfuse2，要 `sudo apt install libfuse2t64`）；没有人手动用过 |
 
 ### macOS 适配要点
 
@@ -100,6 +101,11 @@ CI 的 `verify` 任务在 Windows 和 macOS 上各打一个 `--dir` 包并运行
   - **默认：GitHub Releases，不需要服务器。** 未设置 `HUAYE_UPDATE_URL` 时，`scripts/use-github-updates.mjs` 把更新源改为本仓库的 Releases，安装包会读取其中的 `latest*.yml`。
     - 条件一：仓库是**公开**的。私有仓库需要令牌，不应打进安装包。
     - 条件二：Release 已从草稿**正式发布**，草稿对更新程序不可见。
-  - **自建服务器**：在仓库 Variables 中设置 `HUAYE_UPDATE_URL`（如 `https://updates.example.com`），`release.yml` 会以 `-c.publish.url=$HUAYE_UPDATE_URL/${os}/${arch}` 写进安装包。把 Release 中的 `latest*.yml`、安装包和 `.blockmap` 上传到对应目录即可。
+  - **自建服务器**：在仓库 Variables 中设置 `HUAYE_UPDATE_URL`（如 `https://updates.example.com`），`release.yml` 会以 `-c.publish.url=$HUAYE_UPDATE_URL/${os}` 写进安装包。把 Release 中的 `latest*.yml`、安装包和 `.blockmap` 上传到对应系统的目录（`win/`、`mac/`）即可，各架构共用一个目录。
+    - 地址里**不能带 `${arch}`**。带了之后每个架构的安装包各有一份更新配置，electron-builder 给它们各写一次 `latest*.yml`，写到同一个文件，最后写的架构胜出。2026-12-30 实测 0.3.1：清单只指向 `…-arm64-setup.exe`，x64 用户会下载到 arm64 的安装包。原来的配置就是这样，已改掉。
+    - 共用目录时清单合并成一份，列出合并安装包和各架构的安装包。更新程序（electron-updater 6.8）优先选文件名里带本机架构的那个，没有就用第一个（合并安装包）；macOS 上按架构挑 zip。
+    - `scripts/check-update-manifest.mjs` 现在会检查目录里的每个安装包（`-setup.exe`、`-mac.zip`）都被清单引用，清单被另一个架构覆盖时发布流程会失败。
+    - 2026-12-30 实测（Windows x64）：在本机起一个只监听 127.0.0.1 的更新服务器，放上重新打包的产物并把清单的版本号改高，打包出来的 x64 程序检查更新后下载的是 x64 安装包，缓存里的文件与它逐字节一致，界面显示「重启并更新」，程序没有自己安装。换回修之前的清单，同一个程序下载的是 arm64 安装包。
+    - 没有验证的：真的点「重启并更新」之后的安装；arm64 机器上的选包；macOS 的清单（同一机制，要等 CI 在 macOS 上打包时由检查脚本确认）；真实的更新服务器从来没有部署过。
   - **本地打包**（`pnpm dist`）用 `electron-builder.yml` 中的占位地址（`.invalid` 域名，永远解析不到），检查更新会显示「无法连接更新服务器」，不影响使用。
 - **联调**：设置环境变量 `HUAYE_UPDATE_URL=http://127.0.0.1:<port>/`，用任意静态文件服务器托管上述文件。

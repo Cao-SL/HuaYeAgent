@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
-import { readFile, writeFile, unlink } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { newId, type Asset, type CanonicalMessage, type ContentBlock } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
@@ -45,26 +45,43 @@ export class AssetStore {
     if (!existsSync(this.dir)) mkdirSync(this.dir, { recursive: true });
   }
 
-  async save(
+  /**
+   * 保存和删除排队执行。文件按内容命名，多条记录可以共用一个文件：不排队的话，
+   * 「删掉最后一条引用」和「存入同样内容」交错时，新记录会指向刚被删掉的文件。
+   */
+  private tail: Promise<unknown> = Promise.resolve();
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(fn, fn);
+    this.tail = run.catch(() => undefined);
+    return run;
+  }
+
+  save(
     data: Uint8Array,
     meta: { mimeType: string; name?: string; conversationId?: string; prompt?: string; kind?: Asset['kind'] },
   ): Promise<Asset> {
-    const hash = createHash('sha256').update(data).digest('hex').slice(0, 32);
-    const file = `${hash}.${extFor(meta.mimeType, meta.name)}`;
-    const abs = join(this.dir, file);
-    if (!existsSync(abs)) await writeFile(abs, data);
-    const asset: Asset = {
-      id: newId('ast'),
-      kind: meta.kind ?? kindFor(meta.mimeType),
-      mimeType: meta.mimeType,
-      path: file,
-      size: data.byteLength,
-      name: meta.name,
-      conversationId: meta.conversationId,
-      prompt: meta.prompt,
-      createdAt: Date.now(),
-    };
-    return this.store.addAsset(asset);
+    return this.exclusive(async () => {
+      const hash = createHash('sha256').update(data).digest('hex').slice(0, 32);
+      const file = `${hash}.${extFor(meta.mimeType, meta.name)}`;
+      const abs = join(this.dir, file);
+      if (!existsSync(abs)) {
+        // 目录只在启动时建过一次；运行期间被清理工具或用户删掉的话，这里补建，不让生成结果因此丢掉
+        await mkdir(this.dir, { recursive: true });
+        await writeFile(abs, data);
+      }
+      const asset: Asset = {
+        id: newId('ast'),
+        kind: meta.kind ?? kindFor(meta.mimeType),
+        mimeType: meta.mimeType,
+        path: file,
+        size: data.byteLength,
+        name: meta.name,
+        conversationId: meta.conversationId,
+        prompt: meta.prompt,
+        createdAt: Date.now(),
+      };
+      return this.store.addAsset(asset);
+    });
   }
 
   absPath(asset: Asset): string {
@@ -81,13 +98,15 @@ export class AssetStore {
     }
   }
 
-  async delete(id: string): Promise<void> {
-    const asset = this.store.getAsset(id);
-    if (!asset) return;
-    this.store.deleteAsset(id);
-    // 同一内容可能被多条记录引用，只有没有引用时才删文件
-    const stillUsed = this.store.listAssets({ limit: 100000 }).some((a) => a.path === asset.path);
-    if (!stillUsed) await unlink(this.absPath(asset)).catch(() => undefined);
+  delete(id: string): Promise<void> {
+    return this.exclusive(async () => {
+      const asset = this.store.getAsset(id);
+      if (!asset) return;
+      this.store.deleteAsset(id);
+      // 同一内容可能被多条记录引用，只有没有引用时才删文件
+      const stillUsed = this.store.listAssets({ limit: 100000 }).some((a) => a.path === asset.path);
+      if (!stillUsed) await unlink(this.absPath(asset)).catch(() => undefined);
+    });
   }
 
   /** 把消息中的 asset 引用解析为 base64，供发送给模型 */

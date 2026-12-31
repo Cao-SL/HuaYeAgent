@@ -126,6 +126,25 @@ describe('DockerExecutor（注入 spawn）', () => {
     delete process.env.HUAYE_TEST_SECRET_TOKEN;
   });
 
+  it('额外文件夹各自挂载，也可以作为 cwd', async () => {
+    const extra = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), 'huaye-extra-')));
+    await fsp.mkdir(path.join(extra, 'a'));
+    await fsp.mkdir(path.join(extra, 'b', 'sub'), { recursive: true });
+    try {
+      const ex = createExecutor('docker', { workspaceRoot: ws, extraRoots: [path.join(extra, 'a'), path.join(extra, 'b')] }) as DockerExecutor;
+      const args = await ex.buildRunArgs('ls', opts(), 'n');
+      expect(args.filter((_, i) => args[i - 1] === '-v')).toEqual([
+        `${ws}:/workspace`,
+        `${path.join(extra, 'a')}:/extra/1`,
+        `${path.join(extra, 'b')}:/extra/2`,
+      ]);
+      expect(await ex.containerCwd(path.join(extra, 'b', 'sub'))).toBe('/extra/2/sub');
+      await expect(ex.containerCwd(extra)).rejects.toThrow(PathViolationError);
+    } finally {
+      await fsp.rm(extra, { recursive: true, force: true });
+    }
+  });
+
   it('cwd 在工作区外时拒绝', async () => {
     const { spawn, calls } = fakeSpawn(() => ({}));
     const ex = new DockerExecutor({ workspaceRoot: path.join(ws, 'pkg'), spawn });
@@ -216,5 +235,22 @@ describe.skipIf(!docker.available)('DockerExecutor（真实 Docker）', () => {
     const events = await drain(ex.run('cat /workspace/hello.txt', opts({ timeoutMs: 120_000 }), new AbortController().signal));
     const out = events.filter((e) => e.type === 'stdout').map((e) => (e as { data: string }).data).join('');
     expect(out).toBe('from-host');
+  }, 180_000);
+
+  it('额外挂载的文件夹在容器里可读可写，写的内容落在宿主机上', async () => {
+    const extra = await fsp.mkdtemp(path.join(os.tmpdir(), 'huaye-docker-extra-'));
+    try {
+      await fsp.writeFile(path.join(extra, 'in.txt'), 'extra-from-host');
+      await fsp.writeFile(path.join(ws, 'hello.txt'), 'from-host');
+      const ex = new DockerExecutor({ workspaceRoot: ws, extraRoots: [extra], image: 'alpine:3', shell: 'sh' });
+      // 工作目录也可以是额外文件夹：命令在哪个挂载点里跑由 cwd 决定
+      const run = ex.run('cat in.txt && echo from-container > out.txt && cat /workspace/hello.txt', opts({ cwd: extra, timeoutMs: 120_000 }), new AbortController().signal);
+      const events = await drain(run);
+      const out = events.filter((e) => e.type === 'stdout').map((e) => (e as { data: string }).data).join('');
+      expect(out).toBe('extra-from-hostfrom-host');
+      expect((await fsp.readFile(path.join(extra, 'out.txt'), 'utf8')).trim()).toBe('from-container');
+    } finally {
+      await fsp.rm(extra, { recursive: true, force: true });
+    }
   }, 180_000);
 });

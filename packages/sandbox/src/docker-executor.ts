@@ -3,15 +3,21 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { PathViolationError, type ExecEvent, type ExecOptions, type SandboxExecutor } from '@huaye/shared';
 import { FIXED_ENV } from './env';
-import { isWithin, realpathNearest, toSlash } from './path-guard';
+import { isWithin, realpathNearest, toSlash, touchesForeignHost } from './path-guard';
 import { DEFAULT_MAX_OUTPUT_BYTES, killProcessTree, runProcess, type SpawnFn } from './process-runner';
+import { resolveProgram } from './win-program';
 
 export const DEFAULT_DOCKER_IMAGE = 'node:22-bookworm';
 export const CONTAINER_WORKSPACE = '/workspace';
 
+/** 第 index 个（从 0 起）额外文件夹在容器里的位置。不用原来的名字：可能重名，也可能含命令里不好写的字符 */
+export const containerExtraPath = (index: number): string => `/extra/${index + 1}`;
+
 export interface DockerExecutorOptions {
   /** 以 bind mount 挂载到容器 /workspace 的宿主机目录 */
   workspaceRoot: string;
+  /** 另外挂载到 containerExtraPath(i) 的宿主机目录；必须已存在，否则 Docker 会自行新建它 */
+  extraRoots?: string[];
   image?: string;
   /** CPU 核数上限，默认 2 */
   cpus?: number;
@@ -35,6 +41,9 @@ export interface DockerExecutorOptions {
   spawn?: SpawnFn;
 }
 
+/** 没指定工作目录时用的是应用的当前目录，从项目里启动应用时那就是项目，所以同样不能只给名字 */
+const spawnDocker: SpawnFn = (file, args, options) => nodeSpawn(resolveProgram(file), args, options);
+
 function defaultUser(): string | undefined {
   if (process.platform === 'win32' || process.platform === 'darwin') return undefined;
   const getuid = process.getuid?.bind(process);
@@ -56,26 +65,34 @@ export class DockerExecutor implements SandboxExecutor {
   private readonly spawnFn: SpawnFn;
 
   constructor(private readonly opts: DockerExecutorOptions) {
-    this.spawnFn = opts.spawn ?? nodeSpawn;
+    this.spawnFn = opts.spawn ?? spawnDocker;
   }
 
   get image(): string {
     return this.opts.image ?? DEFAULT_DOCKER_IMAGE;
   }
 
-  /** 宿主机 cwd → 容器内路径；cwd 必须位于工作区内。 */
+  private async mounts(): Promise<Array<{ host: string; container: string }>> {
+    const extra = (this.opts.extraRoots ?? []).map(async (r, i) => ({ host: await realpathNearest(r), container: containerExtraPath(i) }));
+    return [{ host: await realpathNearest(this.opts.workspaceRoot), container: CONTAINER_WORKSPACE }, ...(await Promise.all(extra))];
+  }
+
+  /** 宿主机 cwd → 容器内路径；cwd 必须位于工作区或额外挂载的目录内。 */
   async containerCwd(hostCwd: string): Promise<string> {
-    const root = await realpathNearest(this.opts.workspaceRoot);
+    if (await touchesForeignHost(hostCwd, [this.opts.workspaceRoot, ...(this.opts.extraRoots ?? [])])) {
+      throw new PathViolationError(hostCwd, `命令工作目录不在工作区内：${hostCwd}`);
+    }
     const cwd = await realpathNearest(hostCwd);
-    if (!isWithin(cwd, root)) throw new PathViolationError(hostCwd, `命令工作目录不在工作区内：${hostCwd}`);
-    const rel = toSlash(path.relative(root, cwd));
-    return rel ? path.posix.join(CONTAINER_WORKSPACE, rel) : CONTAINER_WORKSPACE;
+    const mount = (await this.mounts()).find((m) => isWithin(cwd, m.host));
+    if (!mount) throw new PathViolationError(hostCwd, `命令工作目录不在工作区内：${hostCwd}`);
+    const rel = toSlash(path.relative(mount.host, cwd));
+    return rel ? path.posix.join(mount.container, rel) : mount.container;
   }
 
   /** 生成 docker run 参数（导出便于测试与调试）。 */
   async buildRunArgs(command: string, opts: ExecOptions, containerName: string): Promise<string[]> {
     const workdir = await this.containerCwd(opts.cwd);
-    const hostRoot = await realpathNearest(this.opts.workspaceRoot);
+    const volumes = (await this.mounts()).flatMap((m) => ['-v', `${m.host}:${m.container}`]);
     const args = [
       'run',
       '--rm',
@@ -94,8 +111,7 @@ export class DockerExecutor implements SandboxExecutor {
       String(this.opts.pidsLimit ?? 512),
       '--security-opt',
       'no-new-privileges',
-      '-v',
-      `${hostRoot}:${CONTAINER_WORKSPACE}`,
+      ...volumes,
       '-w',
       workdir,
     ];
@@ -158,7 +174,7 @@ export async function detectDocker(opts: DetectDockerOptions = {}): Promise<{ av
       timeoutMs: opts.timeoutMs ?? 5000,
       maxOutputBytes: 64 * 1024,
       signal: ac.signal,
-      spawn: opts.spawn ?? nodeSpawn,
+      spawn: opts.spawn ?? spawnDocker,
     })) {
       if (ev.type === 'stdout') stdout += ev.data;
       else if (ev.type === 'exit') code = ev.code;

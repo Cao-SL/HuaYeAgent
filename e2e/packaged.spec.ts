@@ -2,6 +2,7 @@ import { accessSync, constants, existsSync, mkdtempSync, readdirSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
+import { closeApp } from './close-app';
 
 /**
  * 安装包冒烟测试：直接启动 electron-builder 产出的应用（不是开发版），覆盖只有打包后才会出错的部分——
@@ -24,11 +25,7 @@ test.beforeAll(async () => {
   await expect(win.locator('textarea').last()).toBeVisible({ timeout: 30_000 });
 });
 
-test.afterAll(async () => {
-  const proc = app?.process();
-  await Promise.race([app?.close(), new Promise((r) => setTimeout(r, 5_000))]).catch(() => {});
-  if (proc && proc.exitCode === null) proc.kill();
-});
+test.afterAll(() => closeApp(app));
 
 test('是打包版本，node-pty 已解包且可执行', async () => {
   const info = await app.evaluate(({ app }) => ({
@@ -40,6 +37,15 @@ test('是打包版本，node-pty 已解包且可执行', async () => {
   expect(info.packaged).toBe(true);
   const pty = join(info.resources, 'app.asar.unpacked', 'node_modules', 'node-pty');
   expect(existsSync(join(pty, 'package.json'))).toBe(true);
+  if (info.platform === 'linux') {
+    // node-pty 没有 Linux 的预编译产物，包里带的是构建机上编译出来的那份
+    const built = join(pty, 'build', 'Release');
+    // Linux 上 node-pty 直接 forkpty，没有 spawn-helper（那是 macOS 才用的）
+    expect(readdirSync(built)).toContain('pty.node');
+    const others = existsSync(join(pty, 'prebuilds')) ? readdirSync(join(pty, 'prebuilds'), { recursive: true }).filter((f) => String(f).endsWith('.node')) : [];
+    expect(others, '别的平台的预编译产物不应被打进包里').toEqual([]);
+    return;
+  }
   const prebuilt = join(pty, 'prebuilds', `${info.platform}-${info.arch}`);
   expect(readdirSync(prebuilt)).toContain('pty.node');
   // 其它平台的预编译产物不应被打进包里

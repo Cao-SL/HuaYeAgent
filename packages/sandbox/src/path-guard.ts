@@ -103,11 +103,35 @@ export function defaultSensitivePaths(homeDir: string = os.homedir()): string[] 
 }
 
 /**
+ * Windows 上 \\主机\共享\… 这类路径一碰（哪怕只是解析真实路径）就会连接那台主机，并带上当前用户的登录凭据。
+ * 路径来自模型，可能是被网页或文件里的内容诱导出来的，所以只认「允许的根目录自己就在上面」的共享；
+ * \\?\、\\.\ 这类设备写法也一并算在内。返回 true 时调用方不应解析、也不应访问这个路径。
+ * p 和 platform 只为了能在别的系统上测试。
+ */
+export function isForeignNetworkPath(abs: string, roots: readonly string[], p: Pick<typeof path, 'parse'> = path, platform: string = process.platform): boolean {
+  if (platform !== 'win32') return false;
+  const volume = (s: string): string => p.parse(s).root.replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase();
+  const own = volume(abs);
+  if (!own.startsWith('\\\\')) return false;
+  return !roots.some((r) => volume(r) === own);
+}
+
+/**
  * 预先 realpath 的根目录集合。根目录可能尚不存在（如产物目录），所以用 realpathNearest，
  * 并且每次检查时都重新计算 —— 代价很小，换来根目录被替换为链接时不会用到过期结果。
  */
 export async function realRoots(roots: string[]): Promise<string[]> {
   return Promise.all(roots.map((r) => realpathNearest(r)));
+}
+
+/**
+ * 路径是否在「允许的根目录都不在上面」的主机上。必须在解析真实路径之前问：解析本身就会连接那台主机。
+ * 根目录是用户自己配置的，解析它们没有这个问题；项目在映射的盘符上时，根的真实路径才是 \\主机\共享 的写法，所以两种写法都认。
+ */
+export async function touchesForeignHost(p: string, roots: readonly string[]): Promise<boolean> {
+  const abs = path.resolve(p);
+  if (!isForeignNetworkPath(abs, [])) return false;
+  return isForeignNetworkPath(abs, [...roots, ...(await realRoots([...roots]))]);
 }
 
 export function toSlash(p: string): string {

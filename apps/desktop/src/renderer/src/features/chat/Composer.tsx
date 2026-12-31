@@ -1,41 +1,42 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import {
   ArrowUp,
-  AtSign,
-  Clock3,
-  FileText,
-  Folder,
-  FolderOpen,
-  ImagePlus,
-  Paperclip,
-  Presentation,
-  Square,
-  Video,
-  X,
-  Zap,
-  ClipboardList,
-  MessageSquarePlus,
   Check,
+  Clock3,
   Cpu,
   Eraser,
-  Minimize2,
+  FileText,
+  Folder,
+  MessageCircleQuestion,
+  MessagesSquare,
+  Paperclip,
   Sparkles,
+  Square,
   Target,
+  X,
+  Zap,
+  type LucideIcon,
 } from 'lucide-react';
-import { Badge, IconButton, Tooltip, cn, toast, toastUndo } from '@huaye/ui';
+import { Badge, IconButton, Kbd, Tooltip, cn, formatShortcut, toast, toastUndo } from '@huaye/ui';
 import type { PermissionMode } from '@huaye/shared';
 import { QUEUE_LIMIT, TEXT_ATTACHMENT_MAX_CHARS, type Attachment, type SkillSummary } from '../../../../shared/api';
+import { startCodeReview } from '../../lib/code-review';
 import { filterByQuery, isGoalClear, matchCommands, parseSlash } from '../../lib/slash';
 import { DRAFT_GOAL, useSession } from '../../stores/session';
 import type { QueuedItem } from '../../stores/chat';
 import { api, modKey } from '../../lib/api';
-import { basename, fileToBase64, formatBytes } from '../../lib/format';
-import { useApp, useCurrentProject } from '../../stores/app';
-import { ModePicker, ModelPicker, ThinkingPicker, useModelOptions, useModelRecord, type ModelChoice } from './pickers';
+import { basename, displayTitle, fileToBase64, formatBytes } from '../../lib/format';
+import { useApp, useCurrentProject, useIsFocusedSide, useScopedConversationId } from '../../stores/app';
+import { openSideChat, useSideChat } from '../../stores/side-chat';
+import { useSuggestions } from '../../stores/suggestions';
+import { OPEN_COMPOSER_MENU_EVENT, type ComposerMenu } from '../command/use-shortcuts';
+import { COMMANDS, type ComposerCommand } from './composer/commands';
+import { EnvironmentRow } from './composer/EnvironmentRow';
+import { PlusMenu } from './composer/PlusMenu';
+import { useModelOptions, useModelRecord, type ModelChoice } from './pickers';
 import type { ThinkingLevel } from '../../lib/thinking';
 import { classifyPaste, nextPastedName, type PasteDecision } from '../../lib/paste';
-import { openProjectFolder } from '../sidebar/Sidebar';
-import { t as translate, useT, type MessageKey } from '../../i18n';
+import { t as translate, useT } from '../../i18n';
 
 export interface ComposerValue {
   text: string;
@@ -59,7 +60,7 @@ interface Props {
   onThinkingChange(level: ThinkingLevel): void;
   onSend(v: ComposerValue): Promise<boolean> | boolean;
   onStop(): void;
-  /** 发送按钮左侧的状态位（上下文用量），由会话视图提供数据 */
+  /** 环境行最右的状态位（上下文用量），由会话视图提供数据 */
   contextMeter?: ReactNode;
   /** 输入框为空时按 ↑ 编辑上一条消息 */
   onEditLast?(): void;
@@ -97,29 +98,10 @@ function toPending(a: Attachment): PendingFile {
   };
 }
 
-// 模板是发给模型的提示词起稿，跟随界面语言，让用户用自己的语言继续写
-const COMMANDS: ReadonlyArray<{
-  cmd: string;
-  label: MessageKey;
-  icon: typeof Presentation;
-  template?: MessageKey;
-}> = [
-  { cmd: '/ppt', label: 'composer.cmd.ppt', icon: Presentation, template: 'composer.cmd.ppt.template' },
-  { cmd: '/image', label: 'composer.cmd.image', icon: ImagePlus, template: 'composer.cmd.image.template' },
-  { cmd: '/video', label: 'composer.cmd.video', icon: Video, template: 'composer.cmd.video.template' },
-  { cmd: '/plan', label: 'composer.cmd.plan', icon: ClipboardList },
-  { cmd: '/new', label: 'common.newChat', icon: MessageSquarePlus },
-  { cmd: '/compact', label: 'composer.cmd.compact', icon: Minimize2 },
-  { cmd: '/clear', label: 'composer.cmd.clear', icon: Eraser },
-  { cmd: '/model', label: 'composer.cmd.model', icon: Cpu },
-  { cmd: '/goal', label: 'composer.cmd.goal', icon: Target },
-  { cmd: '/skills', label: 'composer.cmd.skills', icon: Sparkles },
-];
-
 /** 补全弹层的一行：命令名，或 /model、/skills、/goal 的参数候选 */
 interface SlashRow {
   key: string;
-  icon: typeof Presentation;
+  icon: LucideIcon;
   title: string;
   /** 命令名用等宽字体 */
   mono?: boolean;
@@ -158,7 +140,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     index: number;
   } | null>(null);
   const [cmdIndex, setCmdIndex] = useState(0);
+  const [menu, setMenu] = useState<ComposerMenu | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  // 分屏时没有焦点的一侧不能自己把键盘焦点抢过来：用户正在另一侧打字
+  const focusedSide = useRef(true);
+  focusedSide.current = useIsFocusedSide();
   const fileInput = useRef<HTMLInputElement>(null);
   const project = useCurrentProject();
   const modelRec = useModelRecord(model);
@@ -169,6 +156,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   useImperativeHandle(ref, () => ({
     focus: () => taRef.current?.focus(),
     setText: (value) => {
+      // 从旁聊、命令面板等处填入时，正在写的内容会被换掉
+      if (value !== text) offerDraftUndo();
       setText(value);
       requestAnimationFrame(() => {
         const el = taRef.current;
@@ -180,10 +169,22 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     },
   }));
 
+  // 换文件夹时置位：草稿按文件夹分开存，但写到一半去选文件夹是同一件事，内容要带过去
+  const carryDraft = useRef(false);
+  const lastKey = useRef(draftKey);
   useEffect(() => {
+    const from = lastKey.current;
+    lastKey.current = draftKey;
+    const carry = carryDraft.current && from !== draftKey && !props.conversationId;
+    carryDraft.current = false;
+    if (carry) {
+      // 新位置由下面保存草稿的 effect 写入，这里只清掉旧的，避免同一段话留在两个文件夹里
+      drafts.delete(from);
+      return;
+    }
     setText(drafts.get(draftKey) ?? '');
     setFiles([]);
-    if (props.autoFocus !== false) requestAnimationFrame(() => taRef.current?.focus());
+    if (props.autoFocus !== false && focusedSide.current) requestAnimationFrame(() => taRef.current?.focus());
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在切换会话时重置
   }, [draftKey]);
 
@@ -199,13 +200,26 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     el.style.height = `${Math.min(el.scrollHeight, 280)}px`;
   }, [text]);
 
+  const scopedId = useScopedConversationId();
+  const inputEmpty = !text && files.length === 0;
+  const inputEmptyRef = useRef(inputEmpty);
+  inputEmptyRef.current = inputEmpty;
+  const suggestion = useSuggestions((s) => (scopedId ? s.suggestions[scopedId] : undefined));
+  const suggestionsOn = useApp((s) => s.settings.inputSuggestions);
+  // 切走时注销，建议随之作废
+  useEffect(() => (scopedId ? useSuggestions.getState().watch(scopedId, () => inputEmptyRef.current) : undefined), [scopedId]);
+  useEffect(() => {
+    // 不管内容是打字、粘贴还是命令填进来的，有了内容建议就作废
+    if (scopedId && !inputEmpty) useSuggestions.getState().clear(scopedId);
+  }, [scopedId, inputEmpty]);
+
   /** 排队项放回输入框：它们先写，排在当前草稿前面 */
   const restore = (items: QueuedItem[]) => {
     if (!items.length) return;
     const texts = items.map((i) => i.text).filter((x) => x.trim());
     setText((cur) => [...texts, cur].filter((x) => x.trim()).join('\n\n'));
     setFiles((cur) => [...items.flatMap((i) => i.attachments.map(toPending)), ...cur]);
-    requestAnimationFrame(() => taRef.current?.focus());
+    if (focusedSide.current) requestAnimationFrame(() => taRef.current?.focus());
   };
 
   const { returnedCount, takeReturned } = props;
@@ -227,8 +241,41 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     if (item) toastUndo(translate('composer.queue.withdrawn'), () => restore([item]));
   };
 
+  const switchFolder = (run: () => void | Promise<unknown>) => {
+    carryDraft.current = text.trim().length > 0 || files.length > 0;
+    void run();
+  };
+
   const slash = useMemo(() => parseSlash(text), [text]);
   const modelGroups = useModelOptions();
+  const hasModels = modelGroups.length > 0;
+
+  // 快捷键打开菜单前的焦点位置，菜单关闭后还回去
+  const menuReturnFocus = useRef<HTMLElement | null>(null);
+  const menuRef = useRef(menu);
+  menuRef.current = menu;
+  useEffect(() => {
+    const onOpenMenu = (e: Event) => {
+      if (!(e instanceof CustomEvent)) return;
+      const target = (e as CustomEvent<ComposerMenu>).detail;
+      // 可能不止一个输入框：只有看得见的那个响应；设置页盖在上面时也不响应
+      if (!rootRef.current?.getClientRects().length || useApp.getState().settingsOpen || !focusedSide.current) return;
+      if (target !== 'mode' && !hasModels) return useApp.getState().openSettings('models');
+      // 菜单已开着时焦点在菜单里，那不是要还回去的位置
+      if (!menuRef.current && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+        menuReturnFocus.current = document.activeElement;
+      }
+      setMenu(target);
+    };
+    window.addEventListener(OPEN_COMPOSER_MENU_EVENT, onOpenMenu);
+    return () => window.removeEventListener(OPEN_COMPOSER_MENU_EVENT, onOpenMenu);
+  }, [hasModels]);
+
+  const changeMenu = (target: 'mode' | 'model', open: boolean) => {
+    if (open) return setMenu(target);
+    // 快捷键可以从一个菜单直接切到另一个：先开的那个随后关闭时，不能把后开的一起关掉
+    setMenu((cur) => ((cur === 'mode') === (target === 'mode') ? null : cur));
+  };
   const goal = useSession((s) => s.goals[props.conversationId ?? DRAFT_GOAL]) ?? null;
   const [skills, setSkills] = useState<SkillSummary[] | null>(null);
   const wantSkills = !!slash?.spaced && slash.name === 'skills';
@@ -291,8 +338,26 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
         title: s.name,
         detail: s.description,
         // 模型从提醒里知道有哪些技能，点名后它会自己调用 skill 工具加载正文
-        run: () => replaceText(translate('composer.cmd.skills.template', { name: s.name })),
+        run: () => applySkill(s.name),
       }));
+    }
+    if (name === 'btw') {
+      const cid = props.conversationId;
+      if (!cid) return [{ key: 'btw-chat', icon: MessageCircleQuestion, title: translate('side.needChat'), disabled: true }];
+      return [
+        {
+          key: 'btw',
+          icon: MessageCircleQuestion,
+          title: translate(arg ? 'side.btw.ask' : 'side.btw.open'),
+          detail: arg || undefined,
+          run: () => {
+            // 上一个回答还没结束时不受理，问题留在输入框里
+            if (arg && !useSideChat.getState().ask(cid, arg)) toast(translate('side.btw.busy'));
+            else setText('');
+            openSideChat();
+          },
+        },
+      ];
     }
     if (name === 'goal') {
       const setGoal = (g: string | null) => {
@@ -412,27 +477,56 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     });
   };
 
-  const applyCommand = (c: (typeof COMMANDS)[number]) => {
+  const insertMention = () => {
+    const el = taRef.current;
+    const caret = el?.selectionStart ?? text.length;
+    const next = `${text.slice(0, caret)}${caret > 0 && !/\s$/.test(text.slice(0, caret)) ? ' ' : ''}@${text.slice(caret)}`;
+    setText(next);
+    requestAnimationFrame(() => {
+      el?.focus();
+      const pos = next.indexOf('@', caret) + 1;
+      el?.setSelectionRange(pos, pos);
+      updateMention(next, pos);
+    });
+  };
+
+  /** keepText：从「+」菜单执行时输入框里是用户的草稿，不是命令本身，不该清掉 */
+  const applyCommand = (c: ComposerCommand, keepText = false) => {
+    const clear = () => {
+      if (!keepText) setText('');
+    };
     setCmdIndex(0);
     if (c.cmd === '/plan') {
       props.onModeChange('plan');
-      setText('');
+      clear();
       toast(translate('composer.switchedToPlan'));
       return;
     }
     if (c.cmd === '/new') {
-      setText('');
+      clear();
       useApp.getState().newConversation();
       return;
     }
     if (c.cmd === '/compact' || c.cmd === '/clear') {
-      setText('');
+      clear();
       const cid = props.conversationId;
       if (!cid) return void toast(translate('slash.needChat'));
       const session = useSession.getState();
       void (c.cmd === '/compact' ? session.compact(cid) : session.clearContext(cid));
       return;
     }
+    if (c.cmd === '/btw') {
+      clear();
+      openSideChat();
+      return;
+    }
+    if (c.cmd === '/code-review') {
+      clear();
+      void startCodeReview(props.conversationId ?? null, project?.id ?? null);
+      return;
+    }
+    // 从这里往下都会改写输入框
+    if (keepText) offerDraftUndo();
     if (c.cmd === '/model' || c.cmd === '/skills' || c.cmd === '/goal') {
       // 进入参数输入；/goal 带上现有目标，直接改就行
       replaceText(c.cmd === '/goal' && goal ? `/goal ${goal}` : `${c.cmd} `);
@@ -445,6 +539,13 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
       taRef.current?.setSelectionRange(caret, caret);
     });
   };
+
+  /** 菜单里的命令会换掉正在写的内容，给一次找回的机会 */
+  const offerDraftUndo = () => {
+    if (text.trim()) toastUndo(translate('composer.draftReplaced'), () => setText(text));
+  };
+
+  const applySkill = (name: string) => replaceText(translate('composer.cmd.skills.template', { name }));
 
   const send = async (steer = false) => {
     if (sending) return;
@@ -471,365 +572,391 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     }
   };
 
+  const shownSuggestion =
+    suggestionsOn && inputEmpty && !running && !sending && queued.length === 0 && rows.length === 0 && !mention?.items.length ? suggestion : undefined;
+
   const canSend = (text.trim().length > 0 || files.length > 0) && !sending;
 
   return (
-    <div
-      className={cn(
-        // @container：工具栏按输入框自身宽度收起标签，右侧面板挤压中间区时同样生效（与窗口宽度无关）
-        '@container relative rounded-2xl border bg-surface shadow-sm transition-[border-color,box-shadow] duration-fast',
-        dragOver
-          ? 'border-accent ring-4 ring-accent-soft'
-          : 'border-border focus-within:border-border-strong',
-      )}
-      onDragOver={(e) => {
-        if (e.dataTransfer.types.includes('Files')) {
+    // @container：环境行和排队条按输入框自身宽度收起，右侧面板挤压中间区时同样生效（与窗口宽度无关）
+    <div ref={rootRef} className="@container">
+      <div
+        className={cn(
+          'relative rounded-2xl border bg-surface shadow-sm transition-[border-color,box-shadow] duration-fast',
+          dragOver
+            ? 'border-accent ring-4 ring-accent-soft'
+            : 'border-border focus-within:border-border-strong',
+        )}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            setDragOver(true);
+          }
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e) => {
           e.preventDefault();
-          setDragOver(true);
-        }
-      }}
-      onDragLeave={() => setDragOver(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setDragOver(false);
-        if (e.dataTransfer.files.length) void addFiles(e.dataTransfer.files);
-      }}
-    >
-      {/* 补全弹层：/ 命令 与 @ 文件 */}
-      {(rows.length > 0 || (mention && mention.items.length > 0)) && (
-        <div
-          ref={rowsRef}
-          role="listbox"
-          className="glass absolute bottom-full left-0 z-20 mb-2 max-h-[min(360px,50vh)] w-[380px] max-w-full overflow-y-auto rounded-xl border border-border p-1 shadow-sm"
-        >
-          {rows.length > 0
-            ? rows.map((r, i) => {
-                const active = i === activeRow && !r.disabled;
-                return (
+          setDragOver(false);
+          if (e.dataTransfer.files.length) void addFiles(e.dataTransfer.files);
+        }}
+      >
+        {/* 补全弹层：/ 命令 与 @ 文件 */}
+        {(rows.length > 0 || (mention && mention.items.length > 0)) && (
+          <div
+            ref={rowsRef}
+            role="listbox"
+            className="glass absolute bottom-full left-0 z-20 mb-2 max-h-[min(360px,50vh)] w-[380px] max-w-full overflow-y-auto rounded-xl border border-border p-1 shadow-sm"
+          >
+            {rows.length > 0
+              ? rows.map((r, i) => {
+                  const active = i === activeRow && !r.disabled;
+                  return (
+                    <button
+                      key={r.key}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      data-active={active}
+                      disabled={r.disabled}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        r.run?.();
+                      }}
+                      className={cn(
+                        'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-sm',
+                        active ? 'bg-accent text-on-accent' : 'text-primary hover:bg-subtle',
+                        r.disabled && 'cursor-default text-tertiary hover:bg-transparent',
+                      )}
+                    >
+                      <r.icon className="size-4 shrink-0" strokeWidth={1.75} />
+                      <span className={cn('shrink-0', r.mono ? 'font-mono text-xs' : 'max-w-[60%] truncate')} title={r.title}>
+                        {r.title}
+                      </span>
+                      {r.detail && (
+                        <span className={cn('min-w-0 flex-1 truncate', active ? 'text-on-accent' : 'text-secondary')} title={r.detail}>
+                          {r.detail}
+                        </span>
+                      )}
+                      {r.current && (
+                        <span className={cn('ml-auto flex shrink-0 items-center gap-1 text-xs', active ? 'text-on-accent' : 'text-accent')}>
+                          <Check className="size-3.5" strokeWidth={2} />
+                          {t('slash.model.current')}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              : mention!.items.map((p, i) => (
                   <button
-                    key={r.key}
+                    key={p}
                     type="button"
                     role="option"
-                    aria-selected={active}
-                    data-active={active}
-                    disabled={r.disabled}
+                    aria-selected={i === mention!.index}
+                    title={p}
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      r.run?.();
+                      applyMention(p);
                     }}
                     className={cn(
-                      'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-sm',
-                      active ? 'bg-accent text-on-accent' : 'text-primary hover:bg-subtle',
-                      r.disabled && 'cursor-default text-tertiary hover:bg-transparent',
+                      'flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm',
+                      i === mention!.index ? 'bg-accent text-on-accent' : 'text-primary hover:bg-subtle',
                     )}
                   >
-                    <r.icon className="size-4 shrink-0" strokeWidth={1.75} />
-                    <span className={cn('shrink-0', r.mono ? 'font-mono text-xs' : 'max-w-[60%] truncate')}>{r.title}</span>
-                    {r.detail && (
-                      <span className={cn('min-w-0 flex-1 truncate', active ? 'text-on-accent' : 'text-secondary')} title={r.detail}>
-                        {r.detail}
-                      </span>
+                    {p.endsWith('/') ? (
+                      <Folder className="size-4 shrink-0" strokeWidth={1.75} />
+                    ) : (
+                      <FileText className="size-4 shrink-0" strokeWidth={1.75} />
                     )}
-                    {r.current && (
-                      <span className={cn('ml-auto flex shrink-0 items-center gap-1 text-xs', active ? 'text-on-accent' : 'text-accent')}>
-                        <Check className="size-3.5" strokeWidth={2} />
-                        {t('slash.model.current')}
-                      </span>
-                    )}
+                    <span className="max-w-[60%] shrink-0 truncate">{p.endsWith('/') ? `${basename(p)}/` : basename(p)}</span>
+                    <span
+                      className={cn(
+                        'min-w-0 truncate text-xs',
+                        i === mention!.index ? 'text-on-accent' : 'text-tertiary',
+                      )}
+                    >
+                      {p}
+                    </span>
                   </button>
-                );
-              })
-            : mention!.items.map((p, i) => (
-                <button
-                  key={p}
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    applyMention(p);
-                  }}
-                  className={cn(
-                    'flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm',
-                    i === mention!.index ? 'bg-accent text-on-accent' : 'text-primary hover:bg-subtle',
-                  )}
-                >
-                  {p.endsWith('/') ? (
-                    <Folder className="size-4 shrink-0" strokeWidth={1.75} />
-                  ) : (
-                    <FileText className="size-4 shrink-0" strokeWidth={1.75} />
-                  )}
-                  <span className="shrink-0">{p.endsWith('/') ? `${basename(p)}/` : basename(p)}</span>
-                  <span
-                    className={cn(
-                      'min-w-0 truncate text-xs',
-                      i === mention!.index ? 'text-on-accent' : 'text-tertiary',
-                    )}
-                  >
-                    {p}
-                  </span>
-                </button>
-              ))}
-        </div>
-      )}
+                ))}
+          </div>
+        )}
 
-      {queued.length > 0 && (
-        <ul aria-label={t('composer.queue.label')} className="flex flex-col gap-0.5 border-b border-border px-2 py-1.5">
-          {queued.map((q) => {
-            const label = q.text.trim() || q.attachments.map((a) => a.name).join('、');
-            return (
-              <li key={q.id} className="animate-rise-in flex h-8 items-center gap-2 rounded-md pr-1 pl-2 hover:bg-subtle">
-                <Clock3 className="size-3.5 shrink-0 text-tertiary" strokeWidth={1.75} />
-                <Tooltip content={label.slice(0, 300)}>
-                  <button
-                    type="button"
-                    aria-label={t('composer.queue.edit', { text: label.slice(0, 80) })}
-                    onClick={() => void pullBack(q.id)}
-                    className="min-w-0 flex-1 truncate rounded-sm text-left text-sm text-secondary hover:text-primary"
-                  >
-                    {label}
-                  </button>
-                </Tooltip>
-                {q.attachments.length > 0 && q.text.trim() ? (
-                  <span className="flex shrink-0 items-center gap-1 text-xs text-tertiary">
-                    <Paperclip className="size-3" strokeWidth={1.75} />
-                    <span className="@max-[36rem]:hidden">{t('composer.queue.attachments', { count: q.attachments.length })}</span>
-                  </span>
-                ) : null}
-                <Badge className="shrink-0">{t('composer.queue.badge')}</Badge>
-                {props.onSteer && (
-                  <IconButton size="xs" label={t('composer.queue.steer')} shortcut={steerKey} icon={<Zap />} onClick={props.onSteer} />
-                )}
-                <IconButton size="xs" label={t('composer.queue.withdraw')} icon={<X />} onClick={() => void withdraw(q.id)} />
-              </li>
-            );
-          })}
-        </ul>
-      )}
+        {queued.length > 0 && (
+          <ul aria-label={t('composer.queue.label')} className="flex flex-col gap-0.5 border-b border-border px-2 py-1.5">
+            {queued.map((q) => {
+              // 开头的来源说明是给模型看的，这里另外标出来源，只显示原话
+              const label = q.from ? q.from.message : q.text.trim() || q.attachments.map((a) => a.name).join('、');
+              const source = q.from && displayTitle(q.from.title);
+              return (
+                <li key={q.id} className="animate-rise-in flex h-8 items-center gap-2 rounded-md pr-1 pl-2 hover:bg-subtle">
+                  <Clock3 className="size-3.5 shrink-0 text-tertiary" strokeWidth={1.75} />
+                  <Tooltip content={label.slice(0, 300)}>
+                    <button
+                      type="button"
+                      aria-label={
+                        source
+                          ? t('cross.queue.edit', { title: source, text: label.slice(0, 80) })
+                          : t('composer.queue.edit', { text: label.slice(0, 80) })
+                      }
+                      onClick={() => void pullBack(q.id)}
+                      className="min-w-0 flex-1 truncate rounded-sm text-left text-sm text-secondary hover:text-primary"
+                    >
+                      {label}
+                    </button>
+                  </Tooltip>
+                  {source && (
+                    <Tooltip content={t('cross.queue.from', { title: source })}>
+                      <span className="flex max-w-[35%] shrink-0 items-center gap-1 text-xs text-secondary">
+                        <MessagesSquare className="size-3 shrink-0" strokeWidth={1.75} />
+                        <span className="truncate">{t('cross.queue.from', { title: source })}</span>
+                      </span>
+                    </Tooltip>
+                  )}
+                  {q.attachments.length > 0 && q.text.trim() ? (
+                    <span className="flex shrink-0 items-center gap-1 text-xs text-tertiary">
+                      <Paperclip className="size-3" strokeWidth={1.75} />
+                      <span className="@max-[36rem]:hidden">{t('composer.queue.attachments', { count: q.attachments.length })}</span>
+                    </span>
+                  ) : null}
+                  <Badge className="shrink-0">{t('composer.queue.badge')}</Badge>
+                  {props.onSteer && (
+                    <IconButton size="xs" label={t('composer.queue.steer')} shortcut={steerKey} icon={<Zap />} onClick={props.onSteer} />
+                  )}
+                  <IconButton size="xs" label={t('composer.queue.withdraw')} icon={<X />} onClick={() => void withdraw(q.id)} />
+                </li>
+              );
+            })}
+          </ul>
+        )}
 
-      {files.length > 0 && (
-        <div className="flex flex-wrap gap-2 px-3 pt-3">
-          {files.map((f, i) => (
-            <div key={i} className="group relative">
-              {f.preview ? (
-                <img
-                  src={f.preview}
-                  alt={f.name}
-                  className="size-14 rounded-lg border border-border object-cover"
-                />
-              ) : (
-                <div className="flex h-14 max-w-48 items-center gap-2 rounded-lg border border-border bg-subtle px-3">
-                  <FileText className="size-5 shrink-0 text-accent" strokeWidth={1.75} />
-                  <div className="min-w-0">
-                    <div className="truncate text-sm text-primary">{f.name}</div>
-                    <div className="text-xs text-tertiary">{formatBytes(f.size)}</div>
+        {files.length > 0 && (
+          <div className="flex flex-wrap gap-2 px-3 pt-3">
+            {files.map((f, i) => (
+              <div key={i} className="group relative">
+                {f.preview ? (
+                  <img
+                    src={f.preview}
+                    alt={f.name}
+                    className="size-14 rounded-lg border border-border object-cover"
+                  />
+                ) : (
+                  <div className="flex h-14 max-w-48 items-center gap-2 rounded-lg border border-border bg-subtle px-3">
+                    <FileText className="size-5 shrink-0 text-accent" strokeWidth={1.75} />
+                    <div className="min-w-0">
+                      <div className="truncate text-sm text-primary" title={f.name}>
+                        {f.name}
+                      </div>
+                      <div className="text-xs text-tertiary">{formatBytes(f.size)}</div>
+                    </div>
                   </div>
-                </div>
-              )}
-              <button
-                type="button"
-                aria-label={t('composer.removeFile', { name: f.name })}
-                onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}
-                className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-inverse text-on-inverse opacity-0 shadow-sm transition-opacity group-hover:opacity-100"
-              >
-                <X className="size-3" strokeWidth={2.5} />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+                )}
+                <button
+                  type="button"
+                  aria-label={t('composer.removeFile', { name: f.name })}
+                  onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}
+                  className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-inverse text-on-inverse opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                >
+                  <X className="size-3" strokeWidth={2.5} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
 
-      <textarea
-        ref={taRef}
-        rows={1}
-        value={text}
-        placeholder={
-          props.placeholder ??
-          (running
-            ? t('composer.placeholderRunning', { key: steerKey })
-            : project
-              ? t('composer.placeholderProject')
-              : t('composer.placeholder'))
-        }
-        onChange={(e) => {
-          setText(e.target.value);
-          setCmdIndex(0);
-          updateMention(e.target.value, e.target.selectionStart);
-        }}
-        onPaste={(e) => {
-          const fs = Array.from(e.clipboardData.files);
-          if (fs.length) {
-            e.preventDefault();
-            void addFiles(fs);
-            return;
+        <textarea
+          ref={taRef}
+          rows={1}
+          value={text}
+          aria-description={shownSuggestion ? t('suggest.accept') : undefined}
+          placeholder={
+            shownSuggestion ??
+            props.placeholder ??
+            (running
+              ? // 写进文字里的快捷键和快捷键表用同一种写法（macOS 上是 ⌘↩ 这类符号，不是 ⌘+Enter）
+                t('composer.placeholderRunning', { key: formatShortcut(sendOnEnter ? 'Mod+Enter' : 'Mod+Shift+Enter') })
+              : project
+                ? t('composer.prompt.project')
+                : t('composer.prompt.chat'))
           }
-          const pasted = e.clipboardData.getData('text/plain');
-          const decision = classifyPaste(pasted);
-          if (decision.kind === 'inline') return;
-          e.preventDefault();
-          const el = e.currentTarget;
-          void attachPastedText(pasted, decision, { start: el.selectionStart, end: el.selectionEnd });
-        }}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
-          if (rows.length > 0) {
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-              e.preventDefault();
-              setCmdIndex((i) => (Math.min(i, rows.length - 1) + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length);
-              return;
-            }
-            if (e.key === 'Enter' || e.key === 'Tab') {
-              // 提示行（如「输入目标后按回车」）也要吞掉回车，否则 "/goal " 会被当成消息发出去
-              e.preventDefault();
-              rows[activeRow]?.run?.();
-              return;
-            }
-            if (e.key === 'Escape') {
-              e.preventDefault();
-              setText('');
-              return;
-            }
-          }
-          if (mention && mention.items.length > 0) {
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-              e.preventDefault();
-              const n = mention.items.length;
-              setMention({ ...mention, index: (mention.index + (e.key === 'ArrowDown' ? 1 : n - 1)) % n });
-              return;
-            }
-            if (e.key === 'Enter' || e.key === 'Tab') {
-              e.preventDefault();
-              applyMention(mention.items[mention.index]!);
-              return;
-            }
-            if (e.key === 'Escape') {
-              setMention(null);
-              return;
-            }
-          }
-          if (e.key === 'Escape' && running) {
-            e.preventDefault();
-            props.onStop();
-            return;
-          }
-          if (e.key === 'ArrowUp' && !text && queued.length && files.length === 0) {
-            e.preventDefault();
-            void pullBack(queued[queued.length - 1]!.id);
-            return;
-          }
-          if (e.key === 'ArrowUp' && !text && props.onEditLast) {
-            e.preventDefault();
-            props.onEditLast();
-            return;
-          }
-          const mod = e.ctrlKey || e.metaKey;
-          // 立即插话：在「发送」的组合键上再加一个修饰键，两种发送方式下都不和换行 / 发送冲突
-          if (e.key === 'Enter' && mod && (sendOnEnter ? !e.shiftKey : e.shiftKey)) {
-            e.preventDefault();
-            if (running && !text.trim() && files.length === 0) {
-              if (queued.length) props.onSteer?.();
-            } else void send(true);
-            return;
-          }
-          if (e.key === 'Enter' && ((sendOnEnter && !e.shiftKey && !mod) || (!sendOnEnter && mod))) {
-            e.preventDefault();
-            void send();
-          }
-        }}
-        className="selectable block max-h-[280px] min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-md text-primary outline-none placeholder:truncate placeholder:text-tertiary"
-      />
-
-      <div className="flex items-center gap-0.5 px-2 pb-2">
-        <input
-          ref={fileInput}
-          type="file"
-          multiple
-          hidden
           onChange={(e) => {
-            if (e.target.files) void addFiles(e.target.files);
-            e.target.value = '';
+            setText(e.target.value);
+            setCmdIndex(0);
+            updateMention(e.target.value, e.target.selectionStart);
           }}
+          onPaste={(e) => {
+            const fs = Array.from(e.clipboardData.files);
+            if (fs.length) {
+              e.preventDefault();
+              void addFiles(fs);
+              return;
+            }
+            const pasted = e.clipboardData.getData('text/plain');
+            const decision = classifyPaste(pasted);
+            if (decision.kind === 'inline') return;
+            e.preventDefault();
+            const el = e.currentTarget;
+            void attachPastedText(pasted, decision, { start: el.selectionStart, end: el.selectionEnd });
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (rows.length > 0) {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                setCmdIndex((i) => (Math.min(i, rows.length - 1) + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length);
+                return;
+              }
+              if (e.key === 'Enter' || e.key === 'Tab') {
+                // 提示行（如「输入目标后按回车」）也要吞掉回车，否则 "/goal " 会被当成消息发出去
+                e.preventDefault();
+                rows[activeRow]?.run?.();
+                return;
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setText('');
+                return;
+              }
+            }
+            if (mention && mention.items.length > 0) {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const n = mention.items.length;
+                setMention({ ...mention, index: (mention.index + (e.key === 'ArrowDown' ? 1 : n - 1)) % n });
+                return;
+              }
+              if (e.key === 'Enter' || e.key === 'Tab') {
+                e.preventDefault();
+                applyMention(mention.items[mention.index]!);
+                return;
+              }
+              if (e.key === 'Escape') {
+                setMention(null);
+                return;
+              }
+            }
+            // 只在空输入框里有建议时拦下 Tab；Shift+Tab 不拦，键盘用户随时能移走焦点
+            if (shownSuggestion && (e.key === 'Tab' || e.key === 'ArrowRight') && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+              e.preventDefault();
+              replaceText(shownSuggestion);
+              return;
+            }
+            if (e.key === 'Escape' && running) {
+              e.preventDefault();
+              props.onStop();
+              return;
+            }
+            if (e.key === 'ArrowUp' && !text && queued.length && files.length === 0) {
+              e.preventDefault();
+              void pullBack(queued[queued.length - 1]!.id);
+              return;
+            }
+            if (e.key === 'ArrowUp' && !text && props.onEditLast) {
+              e.preventDefault();
+              props.onEditLast();
+              return;
+            }
+            const mod = e.ctrlKey || e.metaKey;
+            // 立即插话：在「发送」的组合键上再加一个修饰键，两种发送方式下都不和换行 / 发送冲突
+            if (e.key === 'Enter' && mod && (sendOnEnter ? !e.shiftKey : e.shiftKey)) {
+              e.preventDefault();
+              if (running && !text.trim() && files.length === 0) {
+                if (queued.length) props.onSteer?.();
+              } else void send(true);
+              return;
+            }
+            if (e.key === 'Enter' && ((sendOnEnter && !e.shiftKey && !mod) || (!sendOnEnter && mod))) {
+              e.preventDefault();
+              void send();
+            }
+          }}
+          className={cn(
+            'selectable block max-h-[280px] min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-md text-primary outline-none placeholder:truncate placeholder:text-tertiary',
+            shownSuggestion && 'pr-14',
+          )}
         />
-        <IconButton
-          label={t('composer.attach')}
-          icon={<Paperclip />}
-          size="sm"
-          onClick={() => fileInput.current?.click()}
-        />
-        {project && (
-          <IconButton
-            label={t('composer.mention')}
-            icon={<AtSign />}
-            size="sm"
-            onClick={() => {
-              const el = taRef.current;
-              const caret = el?.selectionStart ?? text.length;
-              const next = `${text.slice(0, caret)}${caret > 0 && !/\s$/.test(text.slice(0, caret)) ? ' ' : ''}@${text.slice(caret)}`;
-              setText(next);
-              requestAnimationFrame(() => {
-                el?.focus();
-                const pos = next.indexOf('@', caret) + 1;
-                el?.setSelectionRange(pos, pos);
-                updateMention(next, pos);
-              });
+        {/* 此时没有附件和排队条，文本区就在容器最上面，可以直接按容器定位 */}
+        {shownSuggestion && (
+          <Kbd size="sm" aria-hidden className="pointer-events-none absolute top-4 right-4">
+            Tab
+          </Kbd>
+        )}
+
+        <div className="flex items-center px-2 pb-2">
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              if (e.target.files) void addFiles(e.target.files);
+              e.target.value = '';
             }}
           />
-        )}
-        <div className="mx-1 h-4 w-px shrink-0 bg-border" />
-        <div className="flex min-w-0 items-center gap-0.5">
-          <ModelPicker value={model} onChange={props.onModelChange} />
-          <ModePicker value={mode} onChange={props.onModeChange} />
-          {modelRec?.capabilities.thinking && (
-            <ThinkingPicker value={thinking} onChange={props.onThinkingChange} />
-          )}
-        </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5 pl-1">
-          <Tooltip content={project ? project.path : t('composer.openFolderHint')}>
-            <button
-              type="button"
-              aria-label={project ? project.name : t('common.openFolder')}
-              onClick={() => void (project ? useApp.getState().openPanel('files') : openProjectFolder())}
-              className="flex h-7 max-w-[160px] items-center gap-1.5 rounded-md px-2 text-sm text-tertiary transition-colors hover:bg-subtle hover:text-secondary"
-            >
-              <FolderOpen className="size-3.5 shrink-0" strokeWidth={1.75} />
-              <span className="truncate @max-[36rem]:hidden">
-                {project ? project.name : t('common.openFolder')}
-              </span>
-            </button>
-          </Tooltip>
-          {props.contextMeter}
-          {running && (
-            <Tooltip content={t('composer.stop')} shortcut="Esc">
-              <button
-                type="button"
-                aria-label={t('composer.stop')}
-                onClick={props.onStop}
-                className="flex size-8 items-center justify-center rounded-full bg-inverse text-on-inverse transition-transform active:scale-95"
+          <PlusMenu
+            projectId={project?.id}
+            onAttach={() => fileInput.current?.click()}
+            onMention={insertMention}
+            onCommand={(c) => applyCommand(c, true)}
+            onSkill={(s) => {
+              offerDraftUndo();
+              applySkill(s.name);
+            }}
+            mode={mode}
+            onModeChange={props.onModeChange}
+            focusInput={() => taRef.current?.focus()}
+          />
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {running && (
+              <Tooltip content={t('composer.stop')} shortcut="Esc">
+                <button
+                  type="button"
+                  aria-label={t('composer.stop')}
+                  onClick={props.onStop}
+                  className="flex size-8 items-center justify-center rounded-full bg-inverse text-on-inverse transition-transform active:scale-95"
+                >
+                  <Square className="size-3 fill-current" strokeWidth={0} />
+                </button>
+              </Tooltip>
+            )}
+            {/* 运行中有内容才出现发送（排队）：空输入框时停止是唯一的主操作 */}
+            {(!running || canSend) && (
+              <Tooltip
+                content={running ? t('composer.queueSend') : t('composer.send')}
+                shortcut={sendOnEnter ? 'Enter' : `${modKey}+Enter`}
               >
-                <Square className="size-3 fill-current" strokeWidth={0} />
-              </button>
-            </Tooltip>
-          )}
-          {/* 运行中有内容才出现发送（排队）：空输入框时停止是唯一的主操作 */}
-          {(!running || canSend) && (
-            <Tooltip
-              content={running ? t('composer.queueSend') : t('composer.send')}
-              shortcut={sendOnEnter ? 'Enter' : `${modKey}+Enter`}
-            >
-              <button
-                type="button"
-                aria-label={running ? t('composer.queueSend') : t('composer.send')}
-                disabled={!canSend}
-                onClick={() => void send()}
-                className={cn(
-                  'flex size-8 items-center justify-center rounded-full transition-all duration-fast active:scale-95',
-                  canSend ? 'bg-accent text-on-accent hover:bg-accent-hover' : 'bg-muted text-tertiary',
-                )}
-              >
-                <ArrowUp className="size-4" strokeWidth={2.25} />
-              </button>
-            </Tooltip>
-          )}
+                <button
+                  type="button"
+                  aria-label={running ? t('composer.queueSend') : t('composer.send')}
+                  disabled={!canSend}
+                  onClick={() => void send()}
+                  className={cn(
+                    'flex size-8 items-center justify-center rounded-full transition-all duration-fast active:scale-95',
+                    canSend ? 'bg-accent text-on-accent hover:bg-accent-hover' : 'bg-muted text-tertiary',
+                  )}
+                >
+                  <ArrowUp className="size-4" strokeWidth={2.25} />
+                </button>
+              </Tooltip>
+            )}
+          </div>
         </div>
       </div>
+      <EnvironmentRow
+        project={project}
+        conversationId={props.conversationId}
+        mode={mode}
+        onModeChange={props.onModeChange}
+        model={model}
+        onModelChange={props.onModelChange}
+        thinking={thinking}
+        onThinkingChange={props.onThinkingChange}
+        contextMeter={props.contextMeter}
+        menu={menu}
+        onMenuChange={changeMenu}
+        returnFocus={menuReturnFocus}
+        onSwitchFolder={switchFolder}
+        focusInput={() => taRef.current?.focus()}
+      />
     </div>
   );
 });

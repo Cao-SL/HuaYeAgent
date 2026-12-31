@@ -1,14 +1,15 @@
-import { useState, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 import { Check, ChevronRight, ExternalLink, X } from 'lucide-react';
 import { CodeBlock, DiffView, Markdown, Spinner, cn } from '@huaye/ui';
 import type { ToolCallBlock, ToolResultBlock } from '@huaye/shared';
 import { formatDuration } from '../../lib/format';
 import { useApp } from '../../stores/app';
-import { asInput, toolMeta } from './tool-meta';
+import { asInput, editSegments, str, toolId, toolPath } from '../../lib/tool-call';
+import type { ToolStatus } from '../../lib/tool-summary';
+import { toolMeta } from './tool-meta';
 import { DisplayBlocks } from './DisplayBlocks';
+import { useExpanded } from './expanded';
 import { useT } from '../../i18n';
-
-export type ToolStatus = 'pending' | 'running' | 'done' | 'error' | 'waiting';
 
 interface Props {
   call: ToolCallBlock;
@@ -16,6 +17,8 @@ interface Props {
   status: ToolStatus;
   progress?: string;
   durationMs?: number;
+  /** 产物由外层统一显示 */
+  hideDisplay?: boolean;
 }
 
 function resultText(r: ToolResultBlock | undefined): string {
@@ -26,33 +29,39 @@ function resultText(r: ToolResultBlock | undefined): string {
     .join('\n');
 }
 
-const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-
 function Detail({ call, result, progress }: Pick<Props, 'call' | 'result' | 'progress'>): ReactElement {
   const input = asInput(call.input);
   const text = resultText(result);
   const t = useT();
-  const path = str(input.path);
+  const id = toolId(call.name);
+  const path = toolPath(input);
   const openFile = path
     ? () => useApp.getState().openPanel('files', { filePath: path })
     : undefined;
 
   let body: ReactElement;
-  switch (call.name) {
+  switch (id) {
     case 'edit_file':
+    case 'multi_edit':
       body = (
-        <DiffView
-          original={str(input.old_string)}
-          modified={str(input.new_string)}
-          language={path}
-          className="max-h-80 overflow-auto rounded-md border border-border"
-        />
+        <div className="space-y-2">
+          {editSegments(call).map((s, i) => (
+            <DiffView
+              key={i}
+              original={s.before}
+              modified={s.after}
+              language={path}
+              className="max-h-80 overflow-auto rounded-md border border-border"
+            />
+          ))}
+        </div>
       );
       break;
     case 'write_file':
       body = <CodeBlock code={str(input.content)} lang={path.split('.').pop()} collapseAfter={16} />;
       break;
     case 'shell':
+    case 'shell_background':
       body = <CodeBlock code={`$ ${str(input.command)}\n${text || progress || ''}`} lang="shell" collapseAfter={20} />;
       break;
     case 'apply_patch':
@@ -61,13 +70,13 @@ function Detail({ call, result, progress }: Pick<Props, 'call' | 'result' | 'pro
     case 'task':
       body = (
         <div className="space-y-2">
-          <div className="rounded-md bg-subtle px-3 py-2 text-xs whitespace-pre-wrap text-secondary">{str(input.prompt)}</div>
+          <div className="rounded-md bg-subtle px-3 py-2 text-xs break-words whitespace-pre-wrap text-secondary">{str(input.prompt)}</div>
           {text ? (
             <div className="rounded-md border border-border px-3 py-2 text-sm">
               <Markdown content={text} />
             </div>
           ) : (
-            progress && <div className="font-mono text-xs text-tertiary">{progress}</div>
+            progress && <div className="font-mono text-xs break-words text-tertiary">{progress}</div>
           )}
         </div>
       );
@@ -90,8 +99,8 @@ function Detail({ call, result, progress }: Pick<Props, 'call' | 'result' | 'pro
   return (
     <div className="selectable mt-1.5 mb-1 space-y-2 pl-6">
       {body}
-      {call.name !== 'shell' && call.name !== 'read_file' && result?.isError && text && (
-        <div className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">{text}</div>
+      {id !== 'shell' && id !== 'read_file' && result?.isError && text && (
+        <div className="rounded-md bg-danger-soft px-3 py-2 text-sm break-words text-danger">{text}</div>
       )}
       {openFile && (
         <button type="button" onClick={openFile} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
@@ -104,8 +113,8 @@ function Detail({ call, result, progress }: Pick<Props, 'call' | 'result' | 'pro
 }
 
 /** 紧凑的单行工具调用条目（DESIGN 4.3），点击展开参数与结果 */
-export function ToolCallItem({ call, result, status, progress, durationMs }: Props): ReactElement {
-  const [open, setOpen] = useState(false);
+export function ToolCallItem({ call, result, status, progress, durationMs, hideDisplay }: Props): ReactElement {
+  const [open, toggle] = useExpanded(call.id);
   // toolMeta 内部用模块级 t()，这里订阅语言让切换后重新计算
   const t = useT();
   const meta = toolMeta(call.name);
@@ -119,8 +128,9 @@ export function ToolCallItem({ call, result, status, progress, durationMs }: Pro
     <div className="msg-in">
       <button
         type="button"
-        onClick={() => setOpen(!open)}
-        className="group flex max-w-full items-center gap-2 rounded-md py-1 pr-2 text-left text-sm text-secondary transition-colors hover:text-primary"
+        onClick={toggle}
+        aria-expanded={open}
+        className="group flex max-w-full items-center gap-2 rounded-md py-1 pr-2 text-left text-sm text-secondary outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-accent"
       >
         <span
           className={cn(
@@ -131,7 +141,7 @@ export function ToolCallItem({ call, result, status, progress, durationMs }: Pro
           {meta.icon}
         </span>
         <span className="shrink-0">{verb}</span>
-        {target && <span className="min-w-0 truncate font-mono text-xs text-tertiary group-hover:text-secondary">{target}</span>}
+        {target && <span className="min-w-0 truncate font-mono text-xs text-tertiary group-hover:text-secondary" title={target}>{target}</span>}
         <span className="ml-1 flex shrink-0 items-center gap-1 text-xs text-tertiary">
           {status === 'running' && <Spinner size="xs" />}
           {status === 'waiting' && <span className="text-warning">{t('tool.waiting')}</span>}
@@ -148,7 +158,7 @@ export function ToolCallItem({ call, result, status, progress, durationMs }: Pro
         <div className="truncate pl-7 font-mono text-xs text-tertiary">{lastLine}</div>
       )}
       {open && <Detail call={call} result={result} progress={progress} />}
-      {result?.display && result.display.length > 0 && <DisplayBlocks blocks={result.display} />}
+      {!hideDisplay && result?.display && result.display.length > 0 && <DisplayBlocks blocks={result.display} />}
     </div>
   );
 }
