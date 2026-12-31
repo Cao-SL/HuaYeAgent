@@ -128,7 +128,8 @@ describe('DevServers', () => {
   });
   afterEach(async () => {
     await servers.stopProject('p');
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    // 进程被结束后，Windows 还要过一会儿才放开它的工作目录；慢的机器上 3 秒不够（arm64 的 CI 上出过 EBUSY），所以多等几轮，共约 11 秒
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
   it('没有配置、配置有错、名字不对', () => {
