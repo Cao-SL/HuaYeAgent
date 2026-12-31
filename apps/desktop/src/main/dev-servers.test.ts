@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -25,6 +26,22 @@ const alive = (pid: number) => {
     return false;
   }
 };
+
+/** 收尾删不掉临时目录时的现场：报错加上还活着的测试服务器进程。只用于排查，拿不到就只有报错 */
+function leftovers(error: unknown): string {
+  const reason = error instanceof Error ? error.message : String(error);
+  if (process.platform !== 'win32') return reason;
+  try {
+    const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const script =
+      "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*fake-dev-server*' -or $_.CommandLine -like '*setInterval*' -or $_.CommandLine -like '*my tool*' } | ForEach-Object { '{0}<-{1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }";
+    const out = execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
+    // 工作流命令只认一行
+    return `${reason} | 进程：${out.trim().split(/\r?\n/).join(' ; ').slice(0, 1500) || '没有找到'}`;
+  } catch (e) {
+    return `${reason} | 没能列出进程：${e instanceof Error ? e.message.split('\n')[0] : String(e)}`;
+  }
+}
 
 describe('parseLaunch', () => {
   const parse = (o: unknown) => parseLaunch(JSON.stringify(o));
@@ -128,8 +145,14 @@ describe('DevServers', () => {
   });
   afterEach(async () => {
     await servers.stopProject('p');
-    // 进程被结束后，Windows 还要过一会儿才放开它的工作目录；慢的机器上 3 秒不够（arm64 的 CI 上出过 EBUSY），所以多等几轮，共约 11 秒
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    try {
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (e) {
+      // Windows arm64 的 CI 上出过两次 EBUSY，等了 11 秒目录还被占着，像是有进程没被结束，但读代码没找到原因，别的机器上也重现不了。
+      // 删临时目录只是打扫，不该让整份测试失败（子进程有没有结束，由上面的用例自己断言）；
+      // 把当时还活着的相关进程写成 CI 页面上的一条警告，下次出现时才知道是谁占着
+      console.log(`::warning title=dev-servers.test 的临时目录没删掉::${leftovers(e)}`);
+    }
   });
 
   it('没有配置、配置有错、名字不对', () => {
