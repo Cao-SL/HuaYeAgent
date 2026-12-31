@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { PrInfo } from '../shared/api';
-import { logsForFailed, status } from './gh';
+import { create, logsForFailed, merge, status } from './gh';
 
 // 用真实的 gh 对真实的仓库只做读取。应用里的 PR 功能平时只用假的 gh 测，
 // 这里核对的是真 gh 的输出能不能被认出来。只在 CI 的一次性机器上跑（.github/workflows/platforms.yml）。
@@ -119,4 +119,70 @@ describe.skipIf(!LIVE)('live: 真实的 gh 和真实仓库', () => {
     git('remote', 'add', 'origin', 'https://gitlab.com/example/example.git');
     expect((await status(dir)).availability).toBe('not-github');
   }, 60_000);
+});
+
+// 会改动真实仓库：建两个临时分支和一个测试 PR，把它合并进临时分支（不是默认分支），再删掉分支。
+// 已合并的 PR 会作为记录留在仓库里，所以另设开关，只在明确要求时跑（platforms.yml 的 live-pr 任务）。
+const WRITE = process.env.HUAYE_LIVE_GH_WRITE === '1';
+
+describe.skipIf(!WRITE)('live: 真实的 gh 创建并合并 PR', () => {
+  it('推送分支并创建 PR，拒绝不会等待的自动合并，合并后状态变为已合并', async () => {
+    const id = `${process.env.GITHUB_RUN_ID ?? Date.now()}-${process.env.GITHUB_RUN_ATTEMPT ?? 1}`;
+    const base = `live-test/base-${id}`;
+    const head = `live-test/head-${id}`;
+    const git = (...args: string[]): string => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: 'pipe' }).trim();
+    const tryRun = (file: string, args: string[]): void => {
+      try {
+        execFileSync(file, args, { cwd: repo, stdio: 'pipe' });
+      } catch {
+        // 收尾尽力而为：前面没走到的步骤（分支没推上去、PR 没建成）在这里失败是正常的
+      }
+    };
+    const original = git('rev-parse', '--abbrev-ref', 'HEAD');
+
+    try {
+      git('push', 'origin', `HEAD:refs/heads/${base}`);
+      const baseSha = git('rev-parse', 'HEAD');
+      git('checkout', '-b', head);
+      writeFileSync(join(repo, 'live-test.txt'), `${id}\n`);
+      git('add', 'live-test.txt');
+      // 一次性机器上没有配置过提交身份
+      git('-c', 'user.name=live-test', '-c', 'user.email=live-test@example.com', 'commit', '-m', `test: 真实 gh 的创建与合并 ${id}`);
+      // gh 默认把 PR 开到仓库的默认分支；这个配置让它开到临时分支
+      git('config', `branch.${head}.gh-merge-base`, base);
+
+      const created = await create(repo, {
+        title: `[live-test] 真实 gh 的创建与合并 ${id}`,
+        body: '自动化测试创建的 PR：验证应用里「创建 PR」和「合并」对真实 gh 的调用。合并进临时分支后两个分支都会删除，不影响任何正式分支。',
+      });
+      expect(created.availability).toBe('ok');
+      // 目标不是临时分支就不能往下走：下面的合并不可撤销
+      expect(created.pr).toMatchObject({ state: 'open', branch: head, base });
+      const number = created.pr?.number;
+      expect(number).toBeGreaterThan(0);
+      // 应用自己把分支推了上去
+      expect(git('ls-remote', 'origin', `refs/heads/${head}`)).toContain(git('rev-parse', 'HEAD'));
+
+      // 临时分支没有必需检查，gh 的 --auto 会立刻合并而不是等；应用应该拒绝，PR 保持打开
+      await expect(merge(repo, { auto: true, number })).rejects.toThrow();
+      expect((await status(repo)).pr).toMatchObject({ number, state: 'open' });
+
+      const merged = await merge(repo, { number });
+      expect(merged.pr).toMatchObject({ number, state: 'merged' });
+      expect(git('ls-remote', 'origin', `refs/heads/${base}`)).not.toContain(baseSha);
+    } finally {
+      const open = (() => {
+        try {
+          return ghJson(z.array(z.object({ number: z.number() })), ['pr', 'list', '--head', head, '--state', 'open', '--json', 'number']);
+        } catch {
+          return [];
+        }
+      })();
+      for (const pr of open) tryRun('gh', ['pr', 'close', String(pr.number)]);
+      tryRun('git', ['push', 'origin', '--delete', head]);
+      tryRun('git', ['push', 'origin', '--delete', base]);
+      tryRun('git', ['checkout', '-f', original]);
+      tryRun('git', ['branch', '-D', head]);
+    }
+  }, 5 * 60_000);
 });

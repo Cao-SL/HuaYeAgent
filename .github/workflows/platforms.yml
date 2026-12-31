@@ -119,3 +119,36 @@ jobs:
           HUAYE_LIVE_CLI_UPDATE: '1'
           HUAYE_LIVE_CLI_METHOD: ${{ matrix.install }}
         run: pnpm exec vitest run --config vitest.live.config.ts apps/desktop/src/main
+
+  # 用真实的 gh 创建并合并一个测试 PR（合并进临时分支，不动默认分支），会在仓库里留下一条已合并的 PR 记录，
+  # 所以不随每次推送跑：只有最新提交的说明里带 [live-pr]，或者手动触发时才跑。
+  # 还要先在仓库设置里打开「Allow GitHub Actions to create and approve pull requests」，跑完记得关回去
+  live-pr:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+      - id: gate
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || git log -1 --format=%B | grep -qF '[live-pr]'; then
+            echo "run=1" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.gate.outputs.run == '1'
+        uses: pnpm/action-setup@v4
+      - if: steps.gate.outputs.run == '1'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - if: steps.gate.outputs.run == '1'
+        run: pnpm install --frozen-lockfile
+      - name: Create and merge a test PR with real gh
+        if: steps.gate.outputs.run == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HUAYE_LIVE_GH_WRITE: '1'
+        run: pnpm exec vitest run --config vitest.live.config.ts apps/desktop/src/main/gh.live.test.ts
