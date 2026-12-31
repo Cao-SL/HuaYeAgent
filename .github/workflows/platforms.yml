@@ -267,11 +267,12 @@ jobs:
         run: pnpm install --frozen-lockfile
       - if: steps.gate.outputs.run == '1'
         run: |
-          # 单独跑这一份、另外占满 CPU，30 遍都没重现；两次真实失败都出在全量测试里，所以这里反复跑全量
-          fails=0; warned=0; n=10
+          # 单独跑这一份 30 遍（另外占满 CPU）、全量测试 10 遍都没重现；两次真实失败都出在 pnpm verify 里
+          #（先类型检查和 lint、紧接着测试），所以这里照原样反复跑 verify
+          fails=0; warned=0; n=6
           for i in $(seq 1 $n); do
             start=$(date +%s)
-            pnpm test > run.log 2>&1 || { fails=$((fails+1)); echo "--- run $i failed"; grep -a "FAIL\|Error:" run.log | head -20; }
+            pnpm verify > run.log 2>&1 || { fails=$((fails+1)); echo "--- run $i failed"; grep -a "FAIL\|Error:" run.log | head -20; }
             if grep -a "::warning" run.log; then warned=$((warned+1)); fi
             echo "run $i: $(( $(date +%s) - start ))s"
           done
