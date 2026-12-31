@@ -3,7 +3,7 @@ import { createReadStream, existsSync, mkdirSync } from 'node:fs';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { realpathNearest } from '@huaye/sandbox';
+import { realpathNearest, touchesForeignHost } from '@huaye/sandbox';
 import { newId, type CheckpointRecord, type GuardedFs } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
 import type { ChangeSummary, ChangeSummaryFile, CheckpointInfo } from '../shared/api';
@@ -30,6 +30,8 @@ async function relPathOf(root: string, p: string): Promise<string> {
   // 文件路径在快照前解析成了真实路径，项目根却是用户添加时的写法：
   // 根是 Windows 短路径（RUNNER~1）、映射的盘符或在链接之下时，字面上对不上，都解析成真实路径再比
   try {
+    // 别的主机上的网络路径不解析：解析就会连过去，而它反正不在项目里
+    if (await touchesForeignHost(p, [root])) return p;
     return relInside(await realpathNearest(root), await realpathNearest(p)) ?? p;
   } catch {
     // 目录没权限、盘已断开时解析不了；只是显示用，不该让整个列表失败

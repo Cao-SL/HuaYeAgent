@@ -1,6 +1,7 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { realpathNearest, touchesForeignHost } from '@huaye/sandbox';
 import type { ApprovalRequest } from '@huaye/shared';
 import type { FileNode } from '../shared/api';
 
@@ -30,12 +31,41 @@ export const IGNORED_DIRS = new Set([
   '.DS_Store',
 ]);
 
-/** 解析项目内的相对路径，越界时抛错 */
+/** 相对 root 的路径，就是 root 时为空串，不在里面时为 null。只比较写法；名字以 .. 开头的文件（..notes.txt）算在里面 */
+function relInside(root: string, abs: string): string | null {
+  const rel = relative(root, abs);
+  return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? null : rel;
+}
+
+/** 解析项目内的相对路径，越界时抛错。只比较写法；绝对路径可能是另一种写法时用 locateInProject */
 export function resolveInProject(root: string, rel: string): string {
   const abs = isAbsolute(rel) ? resolve(rel) : resolve(root, rel);
-  const r = relative(resolve(root), abs);
-  if (r.startsWith('..') || isAbsolute(r)) throw new Error(`路径不在项目内：${rel}`);
+  if (relInside(resolve(root), abs) === null) throw new Error(`路径不在项目内：${rel}`);
   return abs;
+}
+
+/**
+ * 绝对路径相对项目根的路径，不在项目内时为 null。项目根是用户添加时的写法，模型和 CLI 给的常是真实路径：
+ * 根是 Windows 短路径（RUNNER~1）或在链接之下时，字面上对不上，都解析成真实路径再比。
+ * 解析后仍在项目外的（包括经项目里的链接指到外面的）不算；解析不了也不算。
+ */
+export async function relInProject(root: string, file: string): Promise<string | null> {
+  const abs = resolve(file);
+  const literal = relInside(resolve(root), abs);
+  if (literal !== null) return literal;
+  try {
+    // 解析网络路径会连接那台主机，Windows 还会带上当前用户的登录凭据；路径可能来自模型，只有项目自己就在那个共享上才解析
+    if (await touchesForeignHost(abs, [root])) return null;
+    return relInside(await realpathNearest(root), await realpathNearest(abs));
+  } catch {
+    return null;
+  }
+}
+
+/** 同 resolveInProject，另外认得指向项目内同一位置的其他写法；返回的路径总在 root 这种写法之下 */
+export async function locateInProject(root: string, p: string): Promise<string> {
+  const rel = isAbsolute(p) ? await relInProject(root, p) : null;
+  return rel === null ? resolveInProject(root, p) : join(resolve(root), rel);
 }
 
 export function toRel(root: string, abs: string): string {
@@ -43,7 +73,7 @@ export function toRel(root: string, abs: string): string {
 }
 
 export async function listDir(root: string, dir: string): Promise<FileNode[]> {
-  const abs = resolveInProject(root, dir || '.');
+  const abs = await locateInProject(root, dir || '.');
   const entries = await readdir(abs, { withFileTypes: true });
   const nodes: FileNode[] = [];
   for (const e of entries) {
@@ -65,7 +95,7 @@ export async function readProjectFile(
   root: string,
   rel: string,
 ): Promise<{ content: string; binary: boolean; size: number }> {
-  return readTextFile(resolveInProject(root, rel));
+  return readTextFile(await locateInProject(root, rel));
 }
 
 /**
@@ -93,13 +123,13 @@ async function readTextFile(abs: string): Promise<{ content: string; binary: boo
 }
 
 export async function writeProjectFile(root: string, rel: string, content: string): Promise<void> {
-  const abs = resolveInProject(root, rel);
+  const abs = await locateInProject(root, rel);
   await mkdir(dirname(abs), { recursive: true });
   await writeFile(abs, content, 'utf8');
 }
 
 export async function createEntry(root: string, rel: string, type: 'file' | 'dir'): Promise<void> {
-  const abs = resolveInProject(root, rel);
+  const abs = await locateInProject(root, rel);
   if (type === 'dir') await mkdir(abs, { recursive: true });
   else {
     await mkdir(dirname(abs), { recursive: true });
@@ -108,8 +138,8 @@ export async function createEntry(root: string, rel: string, type: 'file' | 'dir
 }
 
 export async function renameEntry(root: string, from: string, to: string): Promise<void> {
-  const a = resolveInProject(root, from);
-  const b = resolveInProject(root, to);
+  const a = await locateInProject(root, from);
+  const b = await locateInProject(root, to);
   await mkdir(dirname(b), { recursive: true });
   await rename(a, b);
 }
@@ -250,7 +280,7 @@ export const MAX_PDF_BYTES = 100 * 1024 * 1024;
 
 export async function readProjectPdf(root: string, rel: string): Promise<Uint8Array> {
   if (!/\.pdf$/i.test(rel)) throw new Error(`不是 PDF 文件：${rel}`);
-  const abs = resolveInProject(root, rel);
+  const abs = await locateInProject(root, rel);
   const s = await stat(abs);
   if (s.size > MAX_PDF_BYTES) throw new Error(`PDF 超过 ${MAX_PDF_BYTES / 1024 / 1024} MB，无法预览`);
   return new Uint8Array(await readFile(abs));

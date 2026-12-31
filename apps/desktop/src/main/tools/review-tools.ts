@@ -1,8 +1,9 @@
-import { isAbsolute, relative } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { defineTool, textResult } from '@huaye/agent-core';
 import { newId, summaryOf, type ReviewFinding } from '@huaye/shared';
 import type { ToolServices } from '@huaye/tools';
+import { relInProject } from '../files';
 import type { HostTool, HostToolFactory } from './index';
 
 const MAX_FINDINGS = 50;
@@ -21,9 +22,9 @@ export const ReviewInput = z.object({
 });
 
 /** 界面按相对路径打开文件，模型有时会给绝对路径 */
-function projectPath(file: string, root: string | null): string {
-  const rel = root && isAbsolute(file) ? relative(root, file) : file;
-  return (rel.startsWith('..') ? file : rel).replace(/\\/g, '/').replace(/^\.\//, '');
+async function projectPath(file: string, root: string): Promise<string> {
+  const rel = isAbsolute(file) ? await relInProject(root, file) : null;
+  return (rel || file).replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
 /** 代码审查：把问题列成卡片，修不修由用户逐条决定 */
@@ -42,7 +43,9 @@ export const reviewTools: HostToolFactory = ({ projectRoot }) =>
           readOnly: true,
           describe: (i) => ({ tool: 'report_review', kind: 'meta', ...summaryOf('action.reportReview', { count: i.findings.length }) }),
           async execute(i) {
-            const findings: ReviewFinding[] = i.findings.map((f) => ({ ...f, id: newId('rvw'), file: projectPath(f.file, projectRoot) }));
+            const findings: ReviewFinding[] = await Promise.all(
+              i.findings.map(async (f) => ({ ...f, id: newId('rvw'), file: await projectPath(f.file, projectRoot) })),
+            );
             const text = findings.length ? `已向用户展示 ${findings.length} 个问题，等待用户决定处理哪些。` : '已告诉用户没有发现问题。';
             return { ...textResult(text), display: [{ type: 'review', ...(i.summary ? { summary: i.summary } : {}), findings }] };
           },
