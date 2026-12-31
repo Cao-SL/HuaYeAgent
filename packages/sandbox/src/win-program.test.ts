@@ -66,6 +66,38 @@ describe.runIf(process.platform === 'win32')('实际启动时用的程序（不�
     expect(spawn.mock.calls[0]?.[0]).toBe('D:\\Win\\System32\\taskkill.exe');
   });
 
+  it('taskkill 报失败而进程还活着：再试一次，仍失败就结束直接子进程', () => {
+    const killers: EventEmitter[] = [];
+    const spawn = vi.fn<SpawnFn>(() => {
+      const k = new EventEmitter();
+      killers.push(k);
+      return k as unknown as ChildProcess;
+    });
+    const kill = vi.fn(() => true);
+    killProcessTree({ pid: 1, exitCode: null, signalCode: null, kill } as unknown as ChildProcess, spawn);
+    killers[0]?.emit('exit', 1);
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(kill).not.toHaveBeenCalled();
+    killers[1]?.emit('exit', 1);
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(kill).toHaveBeenCalledWith('SIGKILL');
+  });
+
+  it('taskkill 成功，或失败时进程已经退出：不重试', () => {
+    for (const [code, exitCode] of [
+      [0, null],
+      [128, 1],
+    ] as const) {
+      const killer = new EventEmitter();
+      const spawn = vi.fn<SpawnFn>(() => killer as unknown as ChildProcess);
+      const kill = vi.fn(() => true);
+      killProcessTree({ pid: 1, exitCode, signalCode: null, kill } as unknown as ChildProcess, spawn);
+      killer.emit('exit', code);
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(kill).not.toHaveBeenCalled();
+    }
+  });
+
   it('PATH 里没有 docker 时不启动任何程序，当作不可用', async () => {
     vi.stubEnv('PATH', '.');
     expect(await detectDocker()).toEqual({ available: false });
