@@ -146,6 +146,25 @@ describe('resolveRealPaths', () => {
     expect((await resolveRealPaths([other], 'read', guarded, project, [extra])).check).toEqual([other]);
   });
 
+  it('项目根是链接、CLI 给的是真实路径：仍算项目内的文件，只按项目的写法判断和显示', async () => {
+    const alias = join(dir, 'alias');
+    const real = join(project, 'src', 'a.ts');
+    const guarded = createGuardedFs({ cwd: alias, readRoots: [], writeRoots: [alias] });
+    const r = await resolveRealPaths([real], 'write', guarded, alias);
+    expect(r).toEqual({ check: [join(alias, 'src', 'a.ts')], real: [real] });
+    const decision = createPermissionChecker().check({ tool: 'write_file', kind: 'write', summary: '', paths: r.check }, { mode: 'auto', projectRoot: alias, rules: [] });
+    expect(decision.verdict).toBe('allow');
+    // 两种写法都交过去的话，真实路径那条字面上不在项目里，自动模式下每次写文件都要问
+    const literal = createPermissionChecker().check({ tool: 'write_file', kind: 'write', summary: '', paths: [real, ...r.check] }, { mode: 'auto', projectRoot: alias, rules: [] });
+    expect(literal.verdict).toBe('ask');
+  });
+
+  it('项目里的链接指向项目里的另一处：两种写法都交给权限层', async () => {
+    await symlink(join(project, 'src'), join(project, 'inner'), 'junction');
+    const viaLink = join(project, 'inner', 'a.ts');
+    expect((await resolveRealPaths([viaLink], 'write', fs(), project)).check).toEqual([viaLink, join(project, 'src', 'a.ts')]);
+  });
+
   it('项目根目录本身是链接时不误判为外部', async () => {
     const alias = join(dir, 'alias');
     const f = join(alias, 'src', 'a.ts');

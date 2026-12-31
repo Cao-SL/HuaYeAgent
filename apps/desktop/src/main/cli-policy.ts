@@ -98,7 +98,10 @@ export function describeCliCall(
 }
 
 export interface RealPaths {
-  /** 交给权限层判断的路径：字面路径，加上与之不同的真实路径 */
+  /**
+   * 交给权限层判断、也是审批卡上列出的路径：字面路径，加上与之不同的真实路径。
+   * 字面路径只是项目内文件的另一种写法时（根在链接之下，CLI 给的是真实路径），只留项目的写法
+   */
   check: string[];
   /** 真实路径，用于快照 */
   real: string[];
@@ -124,14 +127,24 @@ export async function resolveRealPaths(
   for (const p of paths) {
     const r = await fs.resolve(p, mode);
     real.push(r);
+    const within = (dir: string, target: string): string | null => {
+      const rel = relative(dir, target);
+      return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? null : rel;
+    };
     let logical = r;
+    let inRoot = false;
     for (const root of roots) {
-      const rel = relative(root.real, r);
-      if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) continue;
+      const rel = within(root.real, r);
+      if (rel === null) continue;
       logical = join(root.dir, rel);
+      inRoot = true;
       break;
     }
-    check.push(p);
+    // 真实位置在项目里，字面上却不在任何根目录下：p 只是同一个文件的另一种写法（macOS 上 CLI 把 /tmp 报成 /private/tmp，
+    // Windows 上根是短路径或在联接之下）。照字面交给权限层会被当成项目外的文件，每次都要问，审批卡上还把同一个文件列两遍。
+    // 字面上就在根目录下的（经项目里的链接）不算：那种要让权限层和人都看到两头
+    const alias = inRoot && !same(resolve(p), logical) && roots.every((root) => within(root.dir, resolve(p)) === null);
+    if (!alias) check.push(p);
     if (!same(resolve(p), logical)) check.push(logical);
   }
   return { check, real };
