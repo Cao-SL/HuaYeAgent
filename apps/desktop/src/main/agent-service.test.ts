@@ -10,8 +10,11 @@ import { AssetStore } from './assets';
 import { CheckpointManager } from './checkpoints';
 import { ClaudeCliService } from './claude-cli-service';
 import { MediaService } from './media-service';
+import { PendingQuestions } from './pending-questions';
 import { ProviderService } from './provider-service';
 import { SkillsService } from './skills-service';
+import type { HostToolFactory } from './tools';
+import { askTools } from './tools/ask-tools';
 import type { WebService } from './web-service';
 import { wire } from '../../../../packages/claude-cli/src/testing/wire';
 
@@ -26,9 +29,11 @@ let onEvent: (e: AgentEvent & { conversationId: string }) => void;
 let composer: InboundMessage[] | null;
 /** CLI 忙闲的每次变化：设置里据此禁用「更新」 */
 let cliBusy: boolean[];
+let hostTools: HostToolFactory | null;
 
 beforeEach(async () => {
   cliBusy = [];
+  hostTools = null;
   dir = await mkdtemp(join(tmpdir(), 'huaye-agent-'));
   store = new Store(':memory:');
   updates = [];
@@ -52,6 +57,7 @@ beforeEach(async () => {
     conversationUpdated: (c) => updates.push(c),
     returnToComposer: (_cid, items) => !!composer?.push(...items),
     notify: () => undefined,
+    hostTools: (scope) => hostTools?.(scope) ?? [],
   });
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -265,6 +271,49 @@ function projectChat(root: string, extra: Partial<ConversationRecord> = {}) {
   };
   return { project, open, callTool };
 }
+
+describe('提问', () => {
+  vi.setConfig({ testTimeout: 30_000 });
+  const ask = { questions: [{ question: '用哪个库？', options: [{ label: 'A' }, { label: 'B' }] }] };
+  const answers = [{ selected: ['B'] }];
+  const useQuestions = (onWaiting: (id: string) => void) => {
+    const q = new PendingQuestions(onWaiting);
+    hostTools = askTools(q);
+    onEvent = (e) => q.track(e);
+    return q;
+  };
+
+  it('等待期间调用已经落库，后来打开的窗口读得到；回答后在同一轮里继续', async () => {
+    const { project, open, callTool } = projectChat(dir, { mode: 'plan' });
+    const c = open(project.id);
+    let shown: unknown;
+    const q: PendingQuestions = useQuestions((id) => {
+      shown = store.listMessages(id).at(-1)?.content.find((b) => b.type === 'tool_call');
+      setTimeout(() => q.answer({ conversationId: id, callId: q.current(id)!.callId, answers }));
+    });
+    const r = await callTool(c.id, 'ask_user', ask);
+    expect(shown).toMatchObject({ name: 'ask_user', input: ask });
+    expect(r).toMatchObject({ isError: false, text: expect.stringContaining('用哪个库？ → B') as string });
+    expect(store.listMessages(c.id).at(-1)?.meta?.runEnd?.reason).toBe('done');
+  });
+
+  it('等待时停止：这一轮正常结束，提问没有回答', async () => {
+    const { project, open, callTool } = projectChat(dir);
+    const c = open(project.id);
+    const q = useQuestions((id) => setTimeout(() => agent.stop(id)));
+    expect(await callTool(c.id, 'ask_user', ask)).toMatchObject({ isError: true, text: '用户中断了操作。' });
+    expect(store.listMessages(c.id).findLast((m) => m.role === 'assistant')?.meta?.runEnd?.reason).toBe('cancelled');
+    expect(q.current(c.id)).toBeUndefined();
+  });
+
+  it('子代理没有这个工具', async () => {
+    const { project, open, callTool } = projectChat(dir);
+    const onWaiting = vi.fn();
+    useQuestions(onWaiting);
+    await callTool(open(project.id).id, 'task', { description: '调研', prompt: `/tool ask_user ${JSON.stringify(ask)}` });
+    expect(onWaiting).not.toHaveBeenCalled();
+  });
+});
 
 describe('一个会话多个文件夹', () => {
   vi.setConfig({ testTimeout: 30_000 });

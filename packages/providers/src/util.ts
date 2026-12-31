@@ -86,6 +86,8 @@ export function placeholderText(block: DisplayBlock): string {
   if (block.type === 'deck') return `[已生成演示文稿：${block.title}]`;
   if (block.type === 'review') return `[已给出代码审查结果：${block.findings.length} 个问题]`;
   if (block.type === 'task_suggestion') return `[已建议任务：${block.title}]`;
+  // 回答的内容已经在工具结果的文字里，这里只留个记号
+  if (block.type === 'question_result') return '[用户已回答提问]';
   const what = block.kind === 'image' ? '图片' : '视频';
   return block.prompt ? `[已生成${what}：${block.prompt}]` : `[已生成${what}]`;
 }

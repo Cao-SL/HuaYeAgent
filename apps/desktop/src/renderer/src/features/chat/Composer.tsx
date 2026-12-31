@@ -765,6 +765,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
 
         <textarea
           ref={taRef}
+          // 提问卡靠它认出输入框：空着时才能接过焦点
+          data-composer
           rows={1}
           value={text}
           aria-description={shownSuggestion ? t('suggest.accept') : undefined}

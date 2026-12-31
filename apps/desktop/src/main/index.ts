@@ -13,6 +13,7 @@ import { hostToolsFor, registerHostTools } from './tools';
 import { sessionTools } from './tools/session-tools';
 import { reviewTools } from './tools/review-tools';
 import { taskTools } from './tools/task-tools';
+import { askTools } from './tools/ask-tools';
 import { browserTools } from './tools/browser-tools';
 import { BrowserService } from './browser-service';
 import { createBrowserView } from './browser-view';
@@ -37,6 +38,7 @@ import { initMainI18n, mt } from './i18n';
 import { mergeLoginEnv, readLoginShellEnv } from './login-env';
 import { createPrWatcher } from './pr-watch';
 import { PendingApprovals } from './pending-approvals';
+import { PendingQuestions } from './pending-questions';
 import { QuickAskService } from './quick-ask';
 
 // 允许测试 / 便携模式指定数据目录，避免污染真实用户数据
@@ -171,6 +173,9 @@ async function bootstrap(): Promise<void> {
   });
   const backgroundTasks = new BackgroundTasks((conversationId) => send('tasks:changed', { conversationId }));
   const approvals = new PendingApprovals();
+  const questions = new PendingQuestions((_cid, { questions: [first] }) => {
+    if (first && store.getSettings().notifications) notify(mt('notify.question'), first.question);
+  });
   const agent = new AgentService({
     store,
     providers,
@@ -183,6 +188,7 @@ async function bootstrap(): Promise<void> {
     dataDir,
     broadcast: (e) => {
       approvals.track(e);
+      questions.track(e);
       send('agent:event', e);
     },
     conversationUpdated: (c) => send('conversation:updated', c),
@@ -207,6 +213,7 @@ async function bootstrap(): Promise<void> {
       store,
       isRunning: (cid) => agent.activeRuns().some((r) => r.conversationId === cid),
       isAwaitingApproval: (cid) => agent.awaitingApproval().includes(cid),
+      isAwaitingAnswer: (cid) => !!questions.current(cid),
       send: async (cid, text, from) => {
         const s = store.getSettings();
         const r = await agent.send({ conversationId: cid, text, thinking: s.thinkingEnabled, thinkingEffort: s.thinkingEffort }, from);
@@ -218,6 +225,7 @@ async function bootstrap(): Promise<void> {
     }),
   );
   registerHostTools(taskTools());
+  registerHostTools(askTools(questions));
   registerHostTools(reviewTools);
 
   const language = () => {
@@ -413,6 +421,8 @@ async function bootstrap(): Promise<void> {
     dataDir,
     getWindow: () => win,
     pendingApprovals: (cid) => approvals.of(cid),
+    answerQuestion: (resp) => questions.answer(resp),
+    askingQuestion: (cid) => questions.current(cid)?.callId,
     windowOf: (sender) => liveWindows().find((w) => w.webContents === sender) ?? null,
     openConversationWindow,
     systemInfo: () => ({

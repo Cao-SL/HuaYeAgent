@@ -320,6 +320,38 @@ describe('runAgent', () => {
     expect(r.messages.map((m) => m.role)).toEqual(['assistant', 'tool']);
   });
 
+  it('timeoutMs 为 0 的工具不限时，其他工具默认 120 秒超时', async () => {
+    vi.useFakeTimers();
+    try {
+      const run = async (timeoutMs?: number) => {
+        let finish = () => undefined as void;
+        const wait = defineTool({
+          name: 'wait',
+          title: '等',
+          description: 'wait',
+          inputSchema: z.object({}),
+          kind: 'meta',
+          ...(timeoutMs === undefined ? {} : { timeoutMs }),
+          describe: () => ({ tool: 'wait', kind: 'meta', summary: 'wait' }),
+          execute: () => new Promise((resolve) => (finish = () => resolve(textResult('等到了')))),
+        });
+        const p = fakeProvider((_r, n) =>
+          n === 0 ? [...toolCall('t1', 'wait', '{}'), { type: 'done', stopReason: 'tool_use' }] : [{ type: 'text_delta', text: '好' }, { type: 'done', stopReason: 'end' }],
+        );
+        const { deps } = makeDeps(p, () => 'allow');
+        deps.tools.register(wait);
+        const running = runAgent(deps, { conversationId: 'c', model: 'm', history: [user('问')], signal: new AbortController().signal });
+        await vi.advanceTimersByTimeAsync(60 * 60_000);
+        finish();
+        return JSON.stringify((await running).messages[1]);
+      };
+      expect(await run(0)).toContain('等到了');
+      expect(await run()).toContain('工具执行超时（120 秒）');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   describe('steer (立即插话)', () => {
     it('interrupts streaming output, keeps the partial text and drops unfinished tool calls', async () => {
       const interrupter = new StepInterrupter();

@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as realSleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +13,8 @@ import { createBuiltinTools, type ToolServices } from '@huaye/tools';
 import { buildCliSystemPrompt, hasUnsupportedAttachments, runCliTurn, withTurnContext } from './cli-engine';
 import { wire } from '../../../../packages/claude-cli/src/testing/wire';
 import { hostTools, startHostTools } from './cli-host-tools';
+import { PendingQuestions } from './pending-questions';
+import { askTools } from './tools/ask-tools';
 
 const FAKE = fileURLToPath(new URL('../../../../packages/claude-cli/src/testing/fake-cli.mjs', import.meta.url));
 const user = (id: string, text: string): CanonicalMessage => ({ id, role: 'user', content: [{ type: 'text', text }], createdAt: 0 });
@@ -85,7 +88,7 @@ const slowPicture = defineTool<{ prompt: string }, ToolServices>({
   },
 });
 
-async function turn(steps: object[], o: { mode?: PermissionMode; answer?: ApprovalResponse['choice']; stopOnApproval?: AbortController; steerOnApproval?: boolean; steerOnProgress?: boolean; projectRoot?: string | null } = {}) {
+async function turn(steps: object[], o: { mode?: PermissionMode; answer?: ApprovalResponse['choice']; stopOnApproval?: AbortController; steerOnApproval?: boolean; steerOnProgress?: boolean; projectRoot?: string | null; questions?: PendingQuestions; interrupter?: StepInterrupter; env?: NodeJS.ProcessEnv } = {}) {
   pictureRuns.mockClear();
   const scenario = join(dir, 'scenario.json');
   const dump = join(dir, 'dump.jsonl');
@@ -94,7 +97,8 @@ async function turn(steps: object[], o: { mode?: PermissionMode; answer?: Approv
   tools.register(picture);
   tools.register(slowPicture);
   tools.register(report);
-  const interrupter = new StepInterrupter();
+  if (o.questions) for (const t of askTools(o.questions)({ conversationId: 'c1', projectRoot: project })) tools.register(t);
+  const interrupter = o.interrupter ?? new StepInterrupter();
   const events: AgentEvent[] = [];
   const outcomes: string[] = [];
   const verdicts: string[] = [];
@@ -111,12 +115,13 @@ async function turn(steps: object[], o: { mode?: PermissionMode; answer?: Approv
         o.stopOnApproval?.abort();
         if (o.steerOnApproval) interrupter.interrupt();
       }),
-    toolContext: (c: { id: string }, signal: AbortSignal, progress: (t: string) => void) => ({ callId: c.id, signal, progress, readState: new FileReadState() }),
+    toolContext: (c: { id: string }, signal: AbortSignal, progress: (t: string) => void) => ({ runId: 'r1', callId: c.id, signal, progress, readState: new FileReadState() }),
     describeContext: () => ({ cwd: project, projectRoot: project, resolvePath: (p: string) => join(project, p) }),
     audit: (_a: unknown, d: { verdict: string }) => verdicts.push(d.verdict),
     auditOutcome: (_id: number, outcome: string) => outcomes.push(outcome),
     emit: (e: AgentEvent) => {
       events.push(e);
+      o.questions?.track({ ...e, conversationId: 'c1' });
       if (o.steerOnProgress && e.type === 'tool_progress') interrupter.interrupt();
     },
   } as unknown as AgentDeps<ToolServices>;
@@ -141,7 +146,7 @@ async function turn(steps: object[], o: { mode?: PermissionMode; answer?: Approv
     signal: (o.stopOnApproval ?? new AbortController()).signal,
     fs,
     snapshot,
-    baseEnv: { ...process.env, FAKE_CLI_SCENARIO: scenario, FAKE_CLI_DUMP: dump },
+    baseEnv: { ...process.env, FAKE_CLI_SCENARIO: scenario, FAKE_CLI_DUMP: dump, ...o.env },
   });
   const toolResults = result.messages.flatMap((m) => m.content).filter((b): b is ToolResultBlock => b.type === 'tool_result');
   const args = (JSON.parse((await readFile(dump, 'utf8')).trim().split('\n').at(-1)!) as { args: string[] }).args;
@@ -227,6 +232,69 @@ describe('runCliTurn', () => {
     const tools = (args: string[]) => args[args.indexOf('--tools') + 1];
     expect(tools(withProject.args)).toContain('Edit');
     expect(tools(without.args)).toBe('');
+  });
+});
+
+describe('提问', () => {
+  const ask = { questions: [{ question: '用哪个库？', options: [{ label: 'A' }, { label: 'B' }] }] };
+  const name = 'mcp__huaye__ask_user';
+  const answers = [{ selected: ['B'] }];
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each<PermissionMode>(['ask', 'plan'])('%s 模式：不出审批，等了很久才回答也有效', async (mode) => {
+    // 只假造本进程的计时器；子进程和网络照常。AbortSignal.timeout 不受假计时器控制，换成等价的写法
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const c = new AbortController();
+      setTimeout(() => c.abort(), ms);
+      return c.signal;
+    });
+    const onWaiting = vi.fn(async () => {
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      // 真实地等过假 CLI 的 MCP 上限：在 MCP 调用里等的话会被中断
+      await realSleep(2_600);
+      expect(questions.answer({ conversationId: 'c1', callId: 't1', answers })).toBe(true);
+    });
+    const questions: PendingQuestions = new PendingQuestions(() => void onWaiting());
+    const r = await turn([...call('t1', name, ask), ...done], { mode, questions, env: { FAKE_CLI_MCP_TIMEOUT_MS: '2000' } });
+    expect(onWaiting).toHaveBeenCalledTimes(1);
+    expect(r.result.reason).toBe('done');
+    expect(r.events.some((e) => e.type === 'approval_request')).toBe(false);
+    expect(r.toolResults).toHaveLength(1);
+    expect(r.toolResults[0]).toMatchObject({ callId: 't1', name: 'ask_user', content: [{ text: expect.stringContaining('用哪个库？ → B') as string }], display: [{ type: 'question_result', answers }] });
+    expect(r.toolResults[0]?.isError).toBeUndefined();
+    expect(r.outcomes).toEqual(['ok']);
+  });
+
+  it('等待时停止：提问作废，按取消记审计', async () => {
+    const stop = new AbortController();
+    const questions = new PendingQuestions(() => stop.abort());
+    const r = await turn(call('t1', name, ask), { questions, stopOnApproval: stop });
+    expect(r.result.reason).toBe('cancelled');
+    expect(r.outcomes).toEqual(['cancelled']);
+    expect(r.toolResults[0]?.isError).toBe(true);
+    expect(questions.answer({ conversationId: 'c1', callId: 't1', answers })).toBe(false);
+  });
+
+  it('等待时插话：提问作废，运行继续', async () => {
+    const interrupter = new StepInterrupter();
+    const questions = new PendingQuestions(() => interrupter.interrupt());
+    const r = await turn([...call('t1', name, ask), { turn: true }, ...done], { questions, interrupter });
+    expect(r.result.reason).toBe('done');
+    expect(r.outcomes).toEqual(['cancelled']);
+    expect(r.result.messages.map((m) => m.role)).toEqual(['assistant', 'tool', 'user', 'assistant']);
+    expect(questions.current('c1')).toBeUndefined();
+  });
+
+  it('子代理不能提问', async () => {
+    const onWaiting = vi.fn();
+    const steps = call('t1', name, ask).map((s) => ('gate' in s ? { gate: { ...s.gate, agent_id: 'a1' } } : s));
+    const r = await turn([...steps, ...done], { questions: new PendingQuestions(onWaiting) });
+    expect(onWaiting).not.toHaveBeenCalled();
+    expect(r.toolResults[0]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('子代理') as string }] });
   });
 });
 

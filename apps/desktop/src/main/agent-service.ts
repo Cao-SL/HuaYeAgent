@@ -789,7 +789,8 @@ export class AgentService {
       const general = input.subagent_type === 'general';
       const sub = new ToolRegistry<ToolServices>();
       for (const t of tools.list()) {
-        if (t.name === 'task' || t.name === 'todo_write') continue;
+        // 等用户操作的工具也不给：子代理的调用不在界面上显示，用户看不到，会一直等下去
+        if (t.name === 'task' || t.name === 'todo_write' || t.awaitsUser) continue;
         if (!general && !t.readOnly) continue;
         sub.register(t);
       }

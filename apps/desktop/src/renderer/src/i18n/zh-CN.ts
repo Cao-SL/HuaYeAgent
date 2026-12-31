@@ -15,6 +15,7 @@ import { crossZh } from './parts/cross';
 import { splitZh } from './parts/split';
 import { sideZh } from './parts/side';
 import { cliZh } from './parts/cli';
+import { questionsZh } from './parts/questions';
 
 /**
  * 简体中文文案，是所有界面文案的唯一来源：新增 key 先加在这里，en-US 缺 key 会直接编译失败。
@@ -51,7 +52,7 @@ export const zhCN = {
   'mode.full': '跳过权限',
   'mode.full.desc': '不再询问，危险命令仍会拦截',
   'sidebar.deleted': '已删除「{title}」',
-  'sidebar.waitingApproval': '等待你的批准',
+  'sidebar.waitingApproval': '等待你的回应',
   'sidebar.running': '正在运行',
   'sidebar.pin': '置顶',
   'sidebar.unpin': '取消置顶',
@@ -874,4 +875,5 @@ export const zhCN = {
   ...splitZh,
   ...sideZh,
   ...cliZh,
+  ...questionsZh,
 } as const;

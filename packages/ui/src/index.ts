@@ -13,6 +13,7 @@ export { Textarea, type TextareaProps } from './components/textarea';
 export { Select, type SelectProps, type SelectOption } from './components/select';
 export { Switch, type SwitchProps } from './components/switch';
 export { Checkbox, type CheckboxProps } from './components/checkbox';
+export { ChoiceItem, type ChoiceItemProps } from './components/choice-item';
 export { Tooltip, TooltipProvider, TooltipContent, type TooltipProps } from './components/tooltip';
 export {
   Dialog,

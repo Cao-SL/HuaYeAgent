@@ -8,6 +8,7 @@ import type {
   AppSettings,
   ApprovalRequest,
   ApprovalResponse,
+  QuestionResponse,
   Asset,
   AuditEntry,
   CanonicalMessage,
@@ -208,6 +209,8 @@ export interface RunState {
   runId: string;
   /** 正在等批准的请求，只在 chat.activeRuns 里给：后打开的窗口没收到过对应的事件 */
   approvals?: ApprovalRequest[];
+  /** 正停下来等用户回答的提问（调用 id），理由同上；侧栏据此显示「等你回应」 */
+  asking?: string;
   /** 别的会话送来、还在排队的消息，理由同上 */
   inbound?: InboundMessage[];
 }
@@ -488,6 +491,8 @@ export interface HuayeApi {
     /** 切换回复分支，返回切换后的消息；运行中或无效时返回 null */
     switchBranch(conversationId: string, anchor: string, index: number): Promise<CanonicalMessage[] | null>;
     respondApproval(resp: ApprovalResponse): Promise<void>;
+    /** 回答 AI 用提问卡提出的问题；提问已经作废（运行停了）时返回 false */
+    answerQuestion(resp: QuestionResponse): Promise<boolean>;
     activeRuns(): Promise<RunState[]>;
     /** 用户最可能发的下一条消息，显示在空输入框里；没有合适的、关闭了设置或请求失败时为 null */
     suggestNext(conversationId: string): Promise<string | null>;
@@ -765,7 +770,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   settings: ['get', 'update', 'setSecret', 'getKv', 'setKv'],
   providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelCapabilities', 'setModelEngine', 'cliStatus', 'setModelLimits', 'catalog', 'addModels', 'addModel', 'deleteModel'],
   conversations: ['list', 'get', 'create', 'update', 'setArchived', 'setUnread', 'addDir', 'removeDir', 'delete', 'undoDelete', 'finalizeDelete', 'finishDeletes', 'messages', 'exportMarkdown', 'branches', 'compact', 'goal', 'setGoal', 'contextStart', 'setContextStart'],
-  chat: ['send', 'unqueue', 'steer', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'activeRuns', 'suggestNext'],
+  chat: ['send', 'unqueue', 'steer', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'answerQuestion', 'activeRuns', 'suggestNext'],
   side: ['ask', 'cancel'],
   projects: ['list', 'add', 'update', 'remove', 'pickDir'],
   files: ['list', 'read', 'readForApproval', 'readPdf', 'write', 'create', 'rename', 'delete', 'reveal', 'open', 'search', 'openLink'],

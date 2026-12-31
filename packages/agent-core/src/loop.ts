@@ -285,6 +285,7 @@ async function streamAssistant<S>(
   return { message, stopReason, error };
 }
 
+/** ms 为 0 时不限时，只响应 signal */
 async function withTimeout<T>(p: Promise<T>, ms: number, signal: AbortSignal): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
@@ -292,7 +293,7 @@ async function withTimeout<T>(p: Promise<T>, ms: number, signal: AbortSignal): P
     return await Promise.race([
       p,
       new Promise<T>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`工具执行超时（${Math.round(ms / 1000)} 秒）`)), ms);
+        if (ms > 0) timer = setTimeout(() => reject(new Error(`工具执行超时（${Math.round(ms / 1000)} 秒）`)), ms);
       }),
       new Promise<T>((_, reject) => {
         onAbort = () => reject(cancelledError());

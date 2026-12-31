@@ -12,11 +12,13 @@ import {
   compactionConfigSchema,
   modelLimitOverridesSchema,
   taskScheduleSchema,
+  QuestionResponseSchema,
   type AppSettings,
   type ApprovalRequest,
   type CanonicalMessage,
   type ConversationRecord,
   type PermissionMode,
+  type QuestionResponse,
   type ThinkingEffort,
 } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
@@ -69,6 +71,10 @@ export interface IpcDeps {
   getWindow(): BrowserWindow | null;
   /** 会话里还在等批准的请求 */
   pendingApprovals(conversationId: string): ApprovalRequest[];
+  /** 提问已作废、已回答过或回答不合规时返回 false */
+  answerQuestion(resp: QuestionResponse): boolean;
+  /** 会话正停下来等用户回答的提问的调用 id */
+  askingQuestion(conversationId: string): string | undefined;
   /** 发起调用的窗口；不是本应用的窗口时返回 null */
   windowOf(sender: WebContents): BrowserWindow | null;
   /** 在新窗口显示一个会话；已经有窗口显示着它时提到前面 */
@@ -277,6 +283,7 @@ const SCHEMAS: Schemas = {
         feedback: z.string().max(5000).optional(),
       }),
     ),
+    answerQuestion: t(QuestionResponseSchema),
     activeRuns: none,
     suggestNext: t(id),
   },
@@ -769,7 +776,12 @@ export function registerIpc(d: IpcDeps): void {
         return messages;
       },
       respondApproval: async (resp) => d.agent.respondApproval(resp),
-      activeRuns: async () => d.agent.activeRuns().map((r) => ({ ...r, approvals: d.pendingApprovals(r.conversationId) })),
+      answerQuestion: async (resp) => d.answerQuestion(resp),
+      activeRuns: async () =>
+        d.agent.activeRuns().map((r) => {
+          const asking = d.askingQuestion(r.conversationId);
+          return { ...r, approvals: d.pendingApprovals(r.conversationId), ...(asking ? { asking } : {}) };
+        }),
       suggestNext: (cid) => d.quickAsk.suggestNext(cid),
     },
     side: {

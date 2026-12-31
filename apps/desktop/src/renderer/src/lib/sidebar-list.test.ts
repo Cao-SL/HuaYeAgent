@@ -55,6 +55,8 @@ describe('session status', () => {
     expect(runStatus(undefined)).toBeUndefined();
     expect(runStatus({ approvals: [] })).toBe('running');
     expect(runStatus({ approvals: [{}] })).toBe('waiting');
+    expect(runStatus({ approvals: [], asking: ['c1'] })).toBe('waiting');
+    expect(runStatus({ approvals: [], asking: [] })).toBe('running');
     expect(sessionStatus(true, 'running', false)).toBe('running');
     expect(sessionStatus(true, undefined, false)).toBe('unread');
     expect(sessionStatus(true, undefined, true)).toBe('idle');
@@ -214,7 +216,7 @@ describe('currentSessionOrder', () => {
     expect(currentSessionOrder()).toEqual(['chat']);
 
     useApp.setState({ sidebar: { ...PREFS, filter: 'running' } });
-    useChat.setState({ runs: { s3: { runId: 'r', startedAt: 0, live: null, progress: {}, approvals: [], running: {} } } });
+    useChat.setState({ runs: { s3: { runId: 'r', startedAt: 0, live: null, progress: {}, approvals: [], asking: [], running: {} } } });
     expect(currentSessionOrder()).toEqual(['s3']);
   });
 });

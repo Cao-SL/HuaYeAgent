@@ -49,7 +49,7 @@ function dump(content) {
   appendFileSync(process.env.FAKE_CLI_DUMP, `${JSON.stringify({ args, prompt, content, settings, system, env: process.env })}\n`);
 }
 
-/** 与真实 CLI 一样，把调用 ID 放在 _meta 里 */
+/** 与真实 CLI 一样，把调用 ID 放在 _meta 里；FAKE_CLI_MCP_TIMEOUT_MS 模拟它对迟迟没有响应的调用的中断 */
 async function callMcp(name, args, id) {
   const [, server, ...rest] = name.split('__');
   const cfg = opt('--mcp-config') && JSON.parse(readFileSync(opt('--mcp-config'), 'utf8')).mcpServers[server];
@@ -58,6 +58,7 @@ async function callMcp(name, args, id) {
     method: 'POST',
     headers: { ...cfg.headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: rest.join('__'), arguments: args, _meta: { 'claudecode/toolUseId': id } } }),
+    ...(process.env.FAKE_CLI_MCP_TIMEOUT_MS ? { signal: AbortSignal.timeout(Number(process.env.FAKE_CLI_MCP_TIMEOUT_MS)) } : {}),
   }).catch(() => null);
   if (!res?.ok) return { content: `MCP HTTP ${res?.status ?? '无法连接'}` };
   const text = await res.text();
