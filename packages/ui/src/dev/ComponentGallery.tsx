@@ -17,10 +17,12 @@ import {
   Terminal,
   Trash,
 } from 'lucide-react';
+import type { ChartSpec } from '@huaye/shared';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Badge } from '../components/badge';
 import { ToggleChip } from '../components/toggle-chip';
 import { Button } from '../components/button';
+import { Chart } from '../components/chart';
 import { CodeEditor } from '../components/code-editor';
 import { CommandPalette, type CommandActionGroup } from '../components/command-palette';
 import {
@@ -166,6 +168,97 @@ const DIFF_MODIFIED = `function greet(name: string): void {
 
 greet("HuaYe");
 `;
+
+const MONTHS = ['1 月', '2 月', '3 月', '4 月', '5 月', '6 月'];
+/** 四种图各一个，加上容易画坏的几种数据 */
+const CHART_SAMPLES: ChartSpec[] = [
+  {
+    type: 'bar',
+    title: '各季度收入',
+    labels: ['一季度', '二季度', '三季度', '四季度'],
+    series: [
+      { name: '国内', values: [12800, 15200, 14900, 18600] },
+      { name: '海外', values: [6400, 7100, 9800, 11200] },
+    ],
+    unit: '元',
+  },
+  {
+    type: 'line',
+    title: '接口响应时间',
+    labels: MONTHS,
+    series: [
+      { name: '登录', values: [320, 302, 280, 265, 240, 228] },
+      { name: '搜索', values: [410, 430, 398, 372, 360, 341] },
+      { name: '下单', values: [505, 498, 470, 488, 450, 432] },
+    ],
+    unit: 'ms',
+    xLabel: '月份',
+    yLabel: '平均耗时',
+  },
+  {
+    type: 'area',
+    title: '各渠道访问量（堆叠）',
+    labels: MONTHS,
+    series: [
+      { name: '搜索引擎', values: [820000, 932000, 901000, 1234000, 1290000, 1330000] },
+      { name: '直接访问', values: [320000, 332000, 301000, 434000, 490000, 530000] },
+      { name: '社交媒体', values: [150000, 232000, 201000, 154000, 190000, 330000] },
+    ],
+    stacked: true,
+  },
+  {
+    type: 'pie',
+    title: '磁盘占用',
+    labels: ['图片', '视频', '文档', '缓存', '其他应用'],
+    series: [{ name: '占用', values: [48.2, 120.5, 12.3, 30.1, 0.1] }],
+    unit: 'GB',
+  },
+  {
+    type: 'bar',
+    title: '堆叠柱：六个系列',
+    labels: MONTHS,
+    series: ['甲', '乙', '丙', '丁', '戊', '己'].map((name, s) => ({ name, values: MONTHS.map((_, i) => 10 + ((i * 7 + s * 5) % 23)) })),
+    stacked: true,
+  },
+  {
+    type: 'bar',
+    title: '横向柱：类别名很长',
+    labels: ['安装依赖并编译原生模块', '类型检查', '单元测试与覆盖率统计', '打包 Windows 安装程序', '上传发布'],
+    series: [{ name: '耗时', values: [184, 42, 96, 233, 18] }],
+    unit: '秒',
+    horizontal: true,
+  },
+  {
+    type: 'bar',
+    title: '带负值',
+    labels: MONTHS,
+    series: [
+      { name: '利润', values: [120, -45, 80, -130, 20, 160] },
+      { name: '现金流', values: [60, 30, -70, -20, 90, 40] },
+    ],
+    unit: '万元',
+  },
+  {
+    type: 'line',
+    title: '带 null：缺数据的地方断开',
+    labels: MONTHS,
+    series: [
+      { name: '实际', values: [22, 25, null, 31, null, 38] },
+      { name: '计划', values: [20, 24, 28, 32, 36, 40] },
+    ],
+    unit: '%',
+  },
+  {
+    type: 'line',
+    title: '60 个类别',
+    labels: Array.from({ length: 60 }, (_, i) => `第 ${i + 1} 天`),
+    series: [
+      { name: '活跃', values: Array.from({ length: 60 }, (_, i) => Math.round(500 + 200 * Math.sin(i / 6) + i * 5)) },
+      { name: '新增', values: Array.from({ length: 60 }, (_, i) => Math.round(200 + 90 * Math.cos(i / 5))) },
+    ],
+  },
+  { type: 'bar', title: '单个类别', labels: ['合计'], series: [{ name: '数量', values: [42] }] },
+];
 
 function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   return (
@@ -954,6 +1047,14 @@ export function ComponentGallery() {
                 </>
               }
             />
+          </Section>
+
+          <Section title="Chart" description="柱状、折线、面积、饼图；悬停或聚焦后按方向键看数值，可切到数据表">
+            <div className="grid gap-8 lg:grid-cols-2">
+              {CHART_SAMPLES.map((spec) => (
+                <Chart key={spec.title} spec={spec} />
+              ))}
+            </div>
           </Section>
 
           <Section title="Markdown" description="标题、列表、任务、表格、代码（Shiki）、公式（KaTeX）、Mermaid、HTML 预览">

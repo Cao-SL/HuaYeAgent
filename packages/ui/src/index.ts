@@ -95,6 +95,7 @@ export {
 } from './components/command-palette';
 
 // 展示组件
+export { Chart, type ChartProps } from './components/chart';
 export { CodeEditor, type CodeEditorProps } from './components/code-editor';
 export { DiffView, type DiffComment, type DiffViewProps } from './components/diff-view';
 export { findLanguage } from './components/codemirror-shared';

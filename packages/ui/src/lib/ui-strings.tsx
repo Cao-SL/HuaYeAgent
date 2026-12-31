@@ -1,3 +1,4 @@
+import type { ChartType } from '@huaye/shared';
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react';
 
 /**
@@ -44,6 +45,24 @@ export interface UiStrings {
   diffCommentOnOriginal: (line: number) => string;
   /** 差异里折叠起来的未改动部分 */
   diffUnchangedLines: (lines: number) => string;
+  /** 图表：切到表格 / 切回图的按钮，表格里的列名和合计 */
+  chartShowTable: string;
+  chartShowChart: string;
+  chartCategory: string;
+  chartShare: string;
+  chartTotal: string;
+  chartNoData: string;
+  /** 饼图块数太多时，较小的几块合在一起的名字 */
+  chartOther: (items: number) => string;
+  chartKeyboardHint: string;
+  /** 坐标轴名称后面带单位 */
+  chartAxisUnit: (name: string, unit: string) => string;
+  /** 读屏用的一句概括：图的类型和类别数 */
+  chartSummary: (type: ChartType, categories: number) => string;
+  /** 读屏用：最高和最低的一项，名字和数值已经拼好 */
+  chartExtremes: (highest: string, lowest: string) => string;
+  /** 刻度上大数字的缩写，「起始值:后缀」用逗号隔开。中文按万、亿进位，英文按千进位，所以由文案决定 */
+  chartCompactUnits: string;
 }
 
 export const DEFAULT_UI_STRINGS: UiStrings = {
@@ -82,6 +101,18 @@ export const DEFAULT_UI_STRINGS: UiStrings = {
   diffCommentOnLine: (line) => `第 ${line} 行的评论`,
   diffCommentOnOriginal: (line) => `原第 ${line} 行的评论`,
   diffUnchangedLines: (lines) => `${lines} 行没有改动`,
+  chartShowTable: '数据表',
+  chartShowChart: '图表',
+  chartCategory: '类别',
+  chartShare: '占比',
+  chartTotal: '合计',
+  chartNoData: '没有数据',
+  chartOther: (items) => `其他（${items} 项）`,
+  chartKeyboardHint: '按方向键逐项查看数值',
+  chartAxisUnit: (name, unit) => `${name}（${unit}）`,
+  chartSummary: (type, categories) => `${{ bar: '柱状图', line: '折线图', area: '面积图', pie: '饼图' }[type]}，${categories} 个类别`,
+  chartExtremes: (highest, lowest) => `最高是 ${highest}，最低是 ${lowest}`,
+  chartCompactUnits: '1e4:万,1e8:亿,1e12:万亿',
 };
 
 const UiStringsContext = createContext<UiStrings>(DEFAULT_UI_STRINGS);

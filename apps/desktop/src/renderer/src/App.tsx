@@ -76,6 +76,18 @@ function buildUiStrings(t: Translator): UiStrings {
     diffCommentOnLine: (line) => t('review.onLine', { line }),
     diffCommentOnOriginal: (line) => t('review.onOriginal', { line }),
     diffUnchangedLines: (lines) => t('review.unchangedLines', { count: lines }),
+    chartShowTable: t('chart.showTable'),
+    chartShowChart: t('chart.showChart'),
+    chartCategory: t('chart.category'),
+    chartShare: t('chart.share'),
+    chartTotal: t('chart.total'),
+    chartNoData: t('chart.noData'),
+    chartOther: (items) => t('chart.other', { count: items }),
+    chartKeyboardHint: t('chart.keyboardHint'),
+    chartAxisUnit: (name, unit) => t('chart.axisUnit', { name, unit }),
+    chartSummary: (type, categories) => t(`chart.summary.${type}`, { count: categories }),
+    chartExtremes: (highest, lowest) => t('chart.extremes', { highest, lowest }),
+    chartCompactUnits: t('chart.compactUnits'),
   };
 }
 

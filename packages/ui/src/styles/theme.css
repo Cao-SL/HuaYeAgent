@@ -108,6 +108,15 @@
   --warning-soft: color-mix(in srgb, var(--warning) 12%, transparent);
   --danger-soft: color-mix(in srgb, var(--danger) 10%, transparent);
 
+  /* 图表的分类色：顺序固定，相邻两色在红绿色觉异常下也分得开，与底色至少 3:1。
+     不跟随用户选的主色：换主色时，同一张图里各系列的颜色不能变 */
+  --chart-1: #5b5bd6;
+  --chart-2: #de6210;
+  --chart-3: #0c9a6c;
+  --chart-4: #a84790;
+  --chart-5: #616c10;
+  --chart-6: #0f94c6;
+
   --overlay: rgb(20 20 24 / 0.32);
   --overlay-strong: rgb(12 12 14 / 0.84);
   --selection: color-mix(in srgb, var(--accent) 22%, transparent);
@@ -155,6 +164,13 @@
   --warning-soft: color-mix(in srgb, var(--warning) 14%, transparent);
   --danger-soft: color-mix(in srgb, var(--danger) 14%, transparent);
 
+  --chart-1: #7c7cf0;
+  --chart-2: #e06f26;
+  --chart-3: #18b086;
+  --chart-4: #c04a98;
+  --chart-5: #8a9626;
+  --chart-6: #22abe0;
+
   --overlay: rgb(0 0 0 / 0.5);
   --overlay-strong: rgb(0 0 0 / 0.88);
   --selection: color-mix(in srgb, var(--accent) 32%, transparent);
@@ -201,6 +217,13 @@
     --success-soft: color-mix(in srgb, var(--success) 14%, transparent);
     --warning-soft: color-mix(in srgb, var(--warning) 14%, transparent);
     --danger-soft: color-mix(in srgb, var(--danger) 14%, transparent);
+
+    --chart-1: #7c7cf0;
+    --chart-2: #e06f26;
+    --chart-3: #18b086;
+    --chart-4: #c04a98;
+    --chart-5: #8a9626;
+    --chart-6: #22abe0;
 
     --overlay: rgb(0 0 0 / 0.5);
     --overlay-strong: rgb(0 0 0 / 0.88);
@@ -257,6 +280,13 @@
   --color-danger: var(--danger);
   --color-danger-hover: var(--danger-hover);
   --color-danger-soft: var(--danger-soft);
+  /* 只用于图表：fill-chart-1、stroke-chart-1 … */
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
   --color-overlay: var(--overlay);
   --color-overlay-strong: var(--overlay-strong);
   --color-popover: var(--bg-popover);

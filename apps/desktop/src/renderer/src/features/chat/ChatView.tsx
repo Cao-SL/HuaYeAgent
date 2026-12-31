@@ -12,6 +12,7 @@ import { Header } from './Header';
 import { useChanges } from '../../stores/changes';
 import { ApprovalCard } from './ApprovalCard';
 import { Composer, type ComposerHandle, type ComposerValue } from './Composer';
+import { APPEND_TO_COMPOSER_EVENT, type ComposerAppend } from './composer/append-text';
 import { ContextMeter } from './ContextMeter';
 import { AssistantMessage, LiveAssistant, UserMessage, WorkingIndicator, type BranchControl } from './Messages';
 import type { ToolContextInfo } from './tool-status';
@@ -194,10 +195,12 @@ function MessageList({
   // 不显示思考内容时，思考期间也只有这一行提示
   const idle = run && (!live || liveBlank) && run.approvals.length === 0 && Object.keys(run.running).length === 0 && !toolActive;
 
+  // 小页面的高度要等它自己报告，打开会话或刚画完时会把后面的内容顶出屏幕
+  const widgets = useMemo(() => [...results.values()].filter((r) => r.display?.some((d) => d.type === 'widget')).map((r) => r.callId), [results]);
   const content = useFollowGrowth(
     scroll.ref,
     scroll.atBottom,
-    [...(run?.approvals.map((a) => a.id) ?? []), ...[...changes.values()].map((c) => c.runId)].join(),
+    [...(run?.approvals.map((a) => a.id) ?? []), ...[...changes.values()].map((c) => c.runId), ...widgets].join(),
   );
 
   return (
@@ -412,6 +415,17 @@ export function ChatView(): ReactElement {
       window.removeEventListener('huaye:compose', compose);
     };
   }, [focused]);
+
+  // 小页面里的 sendPrompt：按会话认，不看这一侧有没有焦点
+  useEffect(() => {
+    const append = (e: Event) => {
+      if (!(e instanceof CustomEvent)) return;
+      const { conversationId, text } = (e as CustomEvent<ComposerAppend>).detail;
+      if (conversationId === activeId) composer.current?.appendText(text);
+    };
+    window.addEventListener(APPEND_TO_COMPOSER_EVENT, append);
+    return () => window.removeEventListener(APPEND_TO_COMPOSER_EVENT, append);
+  }, [activeId]);
 
   if (!conv) {
     return (

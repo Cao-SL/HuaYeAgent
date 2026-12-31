@@ -338,3 +338,34 @@ for (const engine of ['cli', 'builtin'] as const) {
     expect(reply).toContain('kiwi-5823');
   });
 }
+
+const displayed = (turn: Message[], type: string) =>
+  turn.flatMap((m) => m.content).flatMap((b) => (b.type === 'tool_result' ? (b.display ?? []) : [])).filter((d) => d.type === type);
+
+test('官方端点，回复内可视化（Claude CLI 引擎）：按给出的数据画一张柱状图', async () => {
+  test.setTimeout(TEST_TIMEOUT);
+  const conversationId = await open();
+  await expectOpened();
+  const turn = await askTurn(conversationId, '把这组数据画成柱状图，标题叫「季度收入」，单位万元：一季度 12，二季度 18，三季度 9。画完只回复一句话。');
+  const charts = displayed(turn, 'chart');
+  expect(charts, '没有画出图表').toHaveLength(1);
+  expect(charts[0]).toMatchObject({ spec: { type: 'bar', series: [{ values: [12, 18, 9] }] } });
+  await expect(win.locator('main').getByRole('figure', { name: /季度收入/ })).toBeVisible();
+});
+
+// 小页面的工具是按需加载的：模型要先从提醒里看到它、加载，再调用
+test('官方端点，回复内可视化（自研引擎）：做一个带滑块的小演示', async () => {
+  test.setTimeout(LONG_TEST_TIMEOUT);
+  const conversationId = await open();
+  await expectOpened();
+  const conv = await call('conversations', 'get', conversationId);
+  expectedEngine = 'builtin';
+  await call('providers', 'setModelEngine', conv!.providerId!, model, 'builtin');
+  const turn = await askTurn(conversationId, '在回复里直接做一个可以动手试的小演示：拖动滑块改变一个圆的半径，旁边显示当前的面积。不要写文件。');
+  const widgets = displayed(turn, 'widget');
+  expect(widgets.length, '没有显示小页面').toBeGreaterThan(0);
+  const frame = win.locator('main iframe[sandbox="allow-scripts"]').first();
+  await expect(frame).toBeVisible();
+  // 框里真的有可以拖的滑块
+  await expect(win.frameLocator('main iframe[sandbox="allow-scripts"]').first().locator('input[type="range"]').first()).toBeVisible();
+});
