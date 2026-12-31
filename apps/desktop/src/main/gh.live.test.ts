@@ -123,14 +123,126 @@ describe.skipIf(!LIVE)('live: 真实的 gh 和真实仓库', () => {
 
 // 会改动真实仓库：建两个临时分支和一个测试 PR，把它合并进临时分支（不是默认分支），再删掉分支。
 // 已合并的 PR 会作为记录留在仓库里，所以另设开关，只在明确要求时跑（platforms.yml 的 live-pr 任务）。
-const WRITE = process.env.HUAYE_LIVE_GH_WRITE === '1';
+// 每条用例各留一条记录，所以开关的值是要跑的用例：all（或 1），或者 squash、rebase、merge、auto 里的几个，用逗号分开。
+const CASES = (process.env.HUAYE_LIVE_GH_WRITE ?? '')
+  .split(',')
+  .map((c) => c.trim())
+  .filter(Boolean);
+const wants = (c: string): boolean => CASES.includes('all') || CASES.includes('1') || CASES.includes(c);
+const runId = `${process.env.GITHUB_RUN_ID ?? Date.now()}-${process.env.GITHUB_RUN_ATTEMPT ?? 1}`;
 
-describe.skipIf(!WRITE)('live: 真实的 gh 创建并合并 PR', () => {
-  it('推送分支并创建 PR，拒绝不会等待的自动合并，合并后状态变为已合并', async () => {
+const git = (...args: string[]): string => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: 'pipe' }).trim();
+
+interface TestPr {
+  number: number;
+  base: string;
+  baseSha: string;
+  headSha: string;
+}
+
+/** 建两个临时分支和一个开到临时分支上的 PR 交给 body 用；无论成败，结束时关掉没合并的 PR 并删掉分支 */
+async function withTestPr(name: string, base: string, commits: number, body: (pr: TestPr) => Promise<void>): Promise<void> {
+  const head = `live-test/head-${name}-${runId}`;
+  const tryRun = (file: string, args: string[]): void => {
+    try {
+      execFileSync(file, args, { cwd: repo, stdio: 'pipe' });
+    } catch {
+      // 收尾尽力而为：前面没走到的步骤（分支没推上去、PR 没建成）在这里失败是正常的
+    }
+  };
+  const original = git('rev-parse', '--abbrev-ref', 'HEAD');
+  try {
+    git('push', 'origin', `HEAD:refs/heads/${base}`);
+    const baseSha = git('rev-parse', 'HEAD');
+    git('checkout', '-b', head);
+    for (let i = 1; i <= commits; i++) {
+      writeFileSync(join(repo, `live-test-${i}.txt`), `${name} ${runId}\n`);
+      git('add', `live-test-${i}.txt`);
+      // 一次性机器上没有配置过提交身份
+      git('-c', 'user.name=live-test', '-c', 'user.email=live-test@example.com', 'commit', '-m', `test: 真实 gh 的合并（${name}）${runId} ${i}/${commits}`);
+    }
+    // gh 默认把 PR 开到仓库的默认分支；这个配置让它开到临时分支
+    git('config', `branch.${head}.gh-merge-base`, base);
+    const created = await create(repo, {
+      title: `[live-test] 真实 gh 的合并（${name}）${runId}`,
+      body: '自动化测试创建的 PR：验证应用里「合并」对真实 gh 的调用。合并进临时分支后两个分支都会删除，不影响任何正式分支。',
+    });
+    // 目标不是临时分支就不能往下走：合并不可撤销
+    expect(created.pr).toMatchObject({ state: 'open', branch: head, base });
+    const number = created.pr?.number;
+    if (number === undefined) throw new Error('没有建出 PR');
+    await body({ number, base, baseSha, headSha: git('rev-parse', 'HEAD') });
+  } finally {
+    const open = (() => {
+      try {
+        return ghJson(z.array(z.object({ number: z.number() })), ['pr', 'list', '--head', head, '--state', 'open', '--json', 'number']);
+      } catch {
+        return [];
+      }
+    })();
+    for (const pr of open) tryRun('gh', ['pr', 'close', String(pr.number)]);
+    tryRun('git', ['push', 'origin', '--delete', head]);
+    tryRun('git', ['push', 'origin', '--delete', base]);
+    tryRun('git', ['checkout', '-f', original]);
+    tryRun('git', ['branch', '-D', head]);
+  }
+}
+
+/** 合并给临时分支带来了几个提交、最新一个有几个父提交：三种合并方式靠这两个数区分 */
+function landed(pr: TestPr): { commits: number; parents: number } {
+  git('fetch', 'origin', `refs/heads/${pr.base}`);
+  return {
+    commits: Number(git('rev-list', '--count', `${pr.baseSha}..FETCH_HEAD`)),
+    parents: git('rev-list', '--parents', '-1', 'FETCH_HEAD').split(' ').length - 1,
+  };
+}
+
+describe.skipIf(CASES.length === 0)('live: 真实的 gh 创建并合并 PR', () => {
+  it.skipIf(!wants('rebase'))('rebase 合并：两个提交逐个落到目标分支上，没有合并提交', async () => {
+    await withTestPr('rebase', `live-test/base-rebase-${runId}`, 2, async (pr) => {
+      const merged = await merge(repo, { number: pr.number, method: 'rebase' });
+      expect(merged.pr).toMatchObject({ number: pr.number, state: 'merged' });
+      expect(landed(pr)).toEqual({ commits: 2, parents: 1 });
+    });
+  }, 5 * 60_000);
+
+  it.skipIf(!wants('merge'))('merge 合并：目标分支上多出一个有两个父提交的合并提交', async () => {
+    await withTestPr('merge', `live-test/base-merge-${runId}`, 2, async (pr) => {
+      const merged = await merge(repo, { number: pr.number, method: 'merge' });
+      expect(merged.pr).toMatchObject({ number: pr.number, state: 'merged' });
+      expect(landed(pr)).toEqual({ commits: 3, parents: 2 });
+    });
+  }, 5 * 60_000);
+
+  // 前提（仓库设置，测试自己建不了）：打开 Allow auto-merge，并有一条分支规则要求 live-test/auto-* 通过名为 live-test 的检查
+  it.skipIf(!wants('auto'))('必需的检查还没过时开启自动合并，PR 保持打开；检查通过后由 GitHub 合并', async () => {
+    await withTestPr('auto', `live-test/auto-${runId}`, 1, async (pr) => {
+      const report = (state: 'pending' | 'success'): void => {
+        execFileSync('gh', ['api', `repos/{owner}/{repo}/statuses/${pr.headSha}`, '-f', `state=${state}`, '-f', 'context=live-test'], { cwd: repo, stdio: 'pipe' });
+      };
+      report('pending');
+
+      const waiting = await merge(repo, { auto: true, number: pr.number });
+      expect(waiting.pr).toMatchObject({ number: pr.number, state: 'open', autoMerge: true });
+      expect(waiting.pr?.checks).toContainEqual(expect.objectContaining({ name: 'live-test', state: 'pending' }));
+      // 开启自动合并本身不应该动目标分支
+      expect(landed(pr).commits).toBe(0);
+
+      report('success');
+      let state: string | undefined;
+      for (let i = 0; i < 36 && state !== 'merged'; i++) {
+        await new Promise((r) => setTimeout(r, 5_000));
+        state = (await status(repo)).pr?.state;
+      }
+      expect(state).toBe('merged');
+      expect(landed(pr)).toEqual({ commits: 1, parents: 1 });
+    });
+  }, 8 * 60_000);
+
+  it.skipIf(!wants('squash'))('推送分支并创建 PR，拒绝不会等待的自动合并，合并后状态变为已合并', async () => {
     const id = `${process.env.GITHUB_RUN_ID ?? Date.now()}-${process.env.GITHUB_RUN_ATTEMPT ?? 1}`;
     const base = `live-test/base-${id}`;
     const head = `live-test/head-${id}`;
-    const git = (...args: string[]): string => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: 'pipe' }).trim();
     const tryRun = (file: string, args: string[]): void => {
       try {
         execFileSync(file, args, { cwd: repo, stdio: 'pipe' });
