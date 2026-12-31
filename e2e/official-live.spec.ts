@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -178,8 +179,9 @@ test.afterEach(async () => {
   await closeApp(app);
   app = undefined;
   try {
-    // 数据目录里存着 key（通常已加密），Windows 上刚退出时文件可能仍被占用，所以多试几次
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    // 数据目录里存着 key（通常已加密），Windows 上刚退出时文件可能仍被占用，所以多试几次。
+    // rmSync 的 maxRetries 在 Windows 上遇到「被占用」不重试（Node 22 实测 1 毫秒就报错），异步的 rm 才会等
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   } catch {
     console.warn(`临时目录没能删除，里面存有 key，请手动删除：${dir}`);
   }

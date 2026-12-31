@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,10 +31,11 @@ describe.runIf(process.platform === 'win32')('Windows', () => {
     put(bin);
     process.chdir(project);
   });
-  afterEach(() => {
+  afterEach(async () => {
     process.chdir(cwd);
     vi.unstubAllEnvs();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    // rmSync 的 maxRetries 在 Windows 上遇到「被占用」不重试（Node 22 实测 1 毫秒就报错），异步的 rm 才会等
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   });
 
   it('不用当前目录里的同名程序，PATH 里的空条目和相对路径也不算', () => {

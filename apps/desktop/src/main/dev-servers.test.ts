@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -147,11 +148,13 @@ describe('DevServers', () => {
   afterEach(async () => {
     await servers.stopProject('p');
     try {
-      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      // 进程树被结束、输出管道关闭之后，Windows 还要一小会儿才放开它们的工作目录。这里原来用 rmSync，
+      // 它的 maxRetries 在 Windows 上遇到「被占用」并不重试（Node 22 实测 1 毫秒就报错），所以一次都没等过：
+      // Windows arm64 的 CI 上因此出过两次 EBUSY，失败那次整份测试只用了 3 秒。异步的 rm 才会真的重试
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     } catch (e) {
-      // Windows arm64 的 CI 上出过两次 EBUSY，等了 11 秒目录还被占着，像是有进程没被结束，但读代码没找到原因，别的机器上也重现不了。
-      // 删临时目录只是打扫，不该让整份测试失败（子进程有没有结束，由上面的用例自己断言）；
-      // 把当时还活着的相关进程写成 CI 页面上的一条警告，下次出现时才知道是谁占着
+      // 等了十来秒还删不掉，才是真有进程没被结束。删临时目录只是打扫，不让整份测试失败（子进程有没有结束，由上面的用例自己断言）；
+      // 把当时还活着的相关进程写成 CI 页面上的一条警告，才知道是谁占着
       console.log(`::warning title=dev-servers.test 的临时目录没删掉::${leftovers(e)}`);
     }
   });

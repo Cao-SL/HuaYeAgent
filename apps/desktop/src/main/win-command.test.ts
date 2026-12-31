@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -33,9 +34,10 @@ describe.runIf(process.platform === 'win32')('Windows', () => {
     put(join(windows, 'System32'), 'cmd.exe');
     process.chdir(project);
   });
-  afterEach(() => {
+  afterEach(async () => {
     process.chdir(cwd);
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    // rmSync 的 maxRetries 在 Windows 上遇到「被占用」不重试（Node 22 实测 1 毫秒就报错），异步的 rm 才会等
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   });
 
   it('批处理用系统目录里的 cmd.exe，项目配置改不了它', () => {

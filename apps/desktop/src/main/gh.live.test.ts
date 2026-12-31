@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,10 +35,10 @@ function stubLogin(token: string | undefined): void {
 }
 
 describe.skipIf(!LIVE)('live: 真实的 gh 和真实仓库', () => {
-  afterEach(() => {
+  afterEach(async () => {
     vi.unstubAllEnvs();
-    // Windows 上刚退出的 git / gh 可能还占着文件，删除要能重试
-    for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    // Windows 上刚退出的 git / gh 可能还占着文件，删除要能重试。rmSync 的 maxRetries 在 Windows 上遇到「被占用」不重试（Node 22 实测 1 毫秒就报错），异步的 rm 才会等
+    for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   });
 
   it('读出当前分支的 PR 和它的检查', async () => {

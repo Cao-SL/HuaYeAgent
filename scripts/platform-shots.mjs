@@ -12,7 +12,8 @@
 //       report.json                 平台信息、每个场景的结果、页面报错
 // 场景失败只写进报告，不影响退出码；应用起不来或一张图都没截到时才以非 0 退出。
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -557,8 +558,9 @@ await closeApp();
 server?.close();
 server?.closeAllConnections();
 try {
-  // 进程刚退出时数据库文件可能还被占着；实在删不掉就留给系统清理
-  if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  // 进程刚退出时数据库文件可能还被占着；实在删不掉就留给系统清理。
+  // rmSync 的 maxRetries 在 Windows 上遇到「被占用」不重试（Node 22 实测 1 毫秒就报错），异步的 rm 才会等
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 } catch (e) {
   console.log('临时目录没有删掉：', dir, firstLine(e));
 }
