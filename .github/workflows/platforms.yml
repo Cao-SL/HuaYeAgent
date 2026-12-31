@@ -238,3 +238,42 @@ jobs:
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "screenshots from ${{ matrix.os }}"
           git push -q origin "HEAD:refs/heads/$branch"
           echo "pushed $branch"
+
+  # 临时：查 dev-servers.test.ts 在 Windows arm64 上偶发删不掉临时目录（EBUSY）的原因。
+  # 在有负载的情况下反复跑这一份测试，删不掉时用例会把还活着的进程写成一条警告。查明后删掉这个任务。
+  flaky-probe:
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+      - id: gate
+        run: |
+          run=0
+          if git log -1 --format=%B | grep -qF '[flaky-probe]'; then run=1; fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - if: steps.gate.outputs.run == '1'
+        uses: pnpm/action-setup@v4
+      - if: steps.gate.outputs.run == '1'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - if: steps.gate.outputs.run == '1'
+        run: pnpm install --frozen-lockfile
+      - if: steps.gate.outputs.run == '1'
+        run: |
+          # 全量测试时所有核都在忙，单独跑这一份重现不了，所以另起几个空转的进程占住 CPU
+          for i in 1 2 3 4; do node -e "const t=Date.now();while(Date.now()-t<1500000){}" & done
+          fails=0; warned=0
+          for i in $(seq 1 30); do
+            pnpm exec vitest run apps/desktop/src/main/dev-servers.test.ts > run.log 2>&1 || { fails=$((fails+1)); echo "--- run $i failed"; tail -40 run.log; }
+            if grep -a "::warning" run.log; then warned=$((warned+1)); fi
+          done
+          echo "runs: 30, failed: $fails, cleanup warnings: $warned"
+          echo "::notice title=flaky-probe::runs 30, failed $fails, cleanup warnings $warned"
+          kill $(jobs -p) 2>/dev/null || true

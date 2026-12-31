@@ -63,7 +63,27 @@ export function appMenuTemplate({ mt, appName, isPackaged, cmd }: AppMenuOptions
         { role: 'paste', label: mt('menu.paste') },
         // editMenu 原来就带这一项；去掉的话 ⌥⇧⌘V 会失效
         { role: 'pasteAndMatchStyle', label: mt('menu.pasteAndMatchStyle') },
+        { role: 'delete', label: mt('menu.delete') },
         { role: 'selectAll', label: mt('menu.selectAll') },
+        // 下面两个子菜单 editMenu 原来也带，macOS 用户在别的应用里用得到，照样留着
+        { type: 'separator' },
+        {
+          label: mt('menu.substitutions'),
+          submenu: [
+            { role: 'showSubstitutions', label: mt('menu.showSubstitutions') },
+            { type: 'separator' },
+            { role: 'toggleSmartQuotes', label: mt('menu.smartQuotes') },
+            { role: 'toggleSmartDashes', label: mt('menu.smartDashes') },
+            { role: 'toggleTextReplacement', label: mt('menu.textReplacement') },
+          ],
+        },
+        {
+          label: mt('menu.speech'),
+          submenu: [
+            { role: 'startSpeaking', label: mt('menu.startSpeaking') },
+            { role: 'stopSpeaking', label: mt('menu.stopSpeaking') },
+          ],
+        },
       ],
     },
     {

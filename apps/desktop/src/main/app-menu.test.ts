@@ -67,7 +67,10 @@ describe('appMenuTemplate', () => {
     expect(items.map((i) => i.role)).toEqual([undefined, undefined, undefined, undefined, 'window', 'help']);
     expect(submenuRoles(items, APP_NAME)).toEqual(['about', undefined, 'services', 'hide', 'hideOthers', 'unhide', 'quit']);
     expect(submenuRoles(items, '文件')).toEqual([undefined, undefined, undefined, 'close']);
-    expect(submenuRoles(items, '编辑')).toEqual(['undo', 'redo', 'cut', 'copy', 'paste', 'pasteAndMatchStyle', 'selectAll']);
+    expect(submenuRoles(items, '编辑')).toEqual(['undo', 'redo', 'cut', 'copy', 'paste', 'pasteAndMatchStyle', 'delete', 'selectAll', undefined, undefined]);
+    const edit = items.find((i) => i.label === '编辑')?.submenu;
+    expect(submenuRoles(Array.isArray(edit) ? edit : [], '替换')).toEqual(['showSubstitutions', 'toggleSmartQuotes', 'toggleSmartDashes', 'toggleTextReplacement']);
+    expect(submenuRoles(Array.isArray(edit) ? edit : [], '语音')).toEqual(['startSpeaking', 'stopSpeaking']);
     expect(submenuRoles(items, '显示')).toEqual([
       undefined,
       undefined,
