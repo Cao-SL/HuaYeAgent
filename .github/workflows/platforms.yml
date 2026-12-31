@@ -267,13 +267,12 @@ jobs:
         run: pnpm install --frozen-lockfile
       - if: steps.gate.outputs.run == '1'
         run: |
-          # 全量测试时所有核都在忙，单独跑这一份重现不了，所以另起几个空转的进程占住 CPU
-          for i in 1 2 3 4; do node -e "const t=Date.now();while(Date.now()-t<1500000){}" & done
-          fails=0; warned=0
-          for i in $(seq 1 30); do
-            pnpm exec vitest run apps/desktop/src/main/dev-servers.test.ts > run.log 2>&1 || { fails=$((fails+1)); echo "--- run $i failed"; tail -40 run.log; }
+          # 单独跑这一份、另外占满 CPU，30 遍都没重现；两次真实失败都出在全量测试里，所以这里反复跑全量
+          fails=0; warned=0; n=10
+          for i in $(seq 1 $n); do
+            start=$(date +%s)
+            pnpm test > run.log 2>&1 || { fails=$((fails+1)); echo "--- run $i failed"; grep -a "FAIL\|Error:" run.log | head -20; }
             if grep -a "::warning" run.log; then warned=$((warned+1)); fi
+            echo "run $i: $(( $(date +%s) - start ))s"
           done
-          echo "runs: 30, failed: $fails, cleanup warnings: $warned"
-          echo "::notice title=flaky-probe::runs 30, failed $fails, cleanup warnings $warned"
-          kill $(jobs -p) 2>/dev/null || true
+          echo "::notice title=flaky-probe::full runs $n, failed $fails, cleanup warnings $warned"

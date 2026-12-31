@@ -34,7 +34,8 @@ function leftovers(error: unknown): string {
   try {
     const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const script =
-      "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*fake-dev-server*' -or $_.CommandLine -like '*setInterval*' -or $_.CommandLine -like '*my tool*' } | ForEach-Object { '{0}<-{1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }";
+      // taskkill 也列出来，带上各自已经跑了多久：结束进程树靠它，它自己卡住时子进程就一直活着
+      "$now = Get-Date; Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'taskkill.exe' -or $_.CommandLine -like '*fake-dev-server*' -or $_.CommandLine -like '*setInterval*' -or $_.CommandLine -like '*my tool*' } | ForEach-Object { '{0}<-{1} {2}s {3}' -f $_.ProcessId, $_.ParentProcessId, [int]($now - $_.CreationDate).TotalSeconds, $_.CommandLine }";
     const out = execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
     // 工作流命令只认一行
     return `${reason} | 进程：${out.trim().split(/\r?\n/).join(' ; ').slice(0, 1500) || '没有找到'}`;
