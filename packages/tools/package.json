@@ -15,7 +15,8 @@
     "@huaye/pptx": "workspace:*",
     "@huaye/media": "workspace:*",
     "zod": "^4",
-    "@huaye/agent-core": "workspace:*"
+    "@huaye/agent-core": "workspace:*",
+    "jszip": "^3.10.1"
   },
   "devDependencies": {
     "@types/turndown": "^5.0.6",

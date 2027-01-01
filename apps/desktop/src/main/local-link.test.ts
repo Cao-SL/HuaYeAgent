@@ -73,6 +73,16 @@ describe('planLocalLink', () => {
     expect(await planLocalLink(join(project, 'run.bat'), { projectRoot: project, workspace })).toMatchObject({ kind: 'panel', rel: 'run.bat' });
   });
 
+  it('opens Word and Excel files of the project in the panel, which previews their content', async () => {
+    for (const name of ['合同.docx', 'sales.XLSX']) {
+      writeFileSync(join(project, name), Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]));
+      expect(await planLocalLink(join(project, name), { projectRoot: project, workspace })).toMatchObject({ kind: 'panel', rel: name });
+    }
+    // 项目之外的面板打不开，照旧交给默认程序
+    writeFileSync(join(workspace, 'a.docx'), Buffer.from([0x50, 0x4b, 0x00]));
+    expect(await planLocalLink('a.docx', { workspace })).toMatchObject({ kind: 'open' });
+  });
+
   it('hands documents and binaries to the default app', async () => {
     expect(await planLocalLink('report.pdf', { projectRoot: project, workspace })).toMatchObject({ kind: 'open' });
     expect(await planLocalLink('deck.pptx', { projectRoot: project, workspace })).toMatchObject({ kind: 'open' });

@@ -38,6 +38,8 @@ import { UpdateService } from './updater';
 import { SchedulerService } from './scheduler';
 import { LoopService } from './loops';
 import { WebService } from './web-service';
+// 必须静态导入：它按 __dirname 找 pdf.js 的字符映射文件，动态导入会被拆到另一个目录
+import { createDocumentService } from './documents';
 import { applyThemeSource, createConversationWindow, createMainWindow } from './window';
 import { appMenuTemplate } from './app-menu';
 import { initMainI18n, mt } from './i18n';
@@ -190,6 +192,7 @@ async function bootstrap(): Promise<void> {
     checkpoints,
     media,
     web,
+    documents: createDocumentService(),
     skills,
     cli,
     dataDir,
@@ -542,7 +545,8 @@ async function bootstrap(): Promise<void> {
     win.focus();
   });
   app.on('activate', () => {
-    if (!BrowserWindow.getAllWindows().length) open();
+    // 只数应用自己的窗口：打印 PDF 时有一个不显示的窗口，不能因为它而不重新打开主窗口
+    if (!liveWindows().length) open();
   });
   app.on('before-quit', () => {
     updates.stop();

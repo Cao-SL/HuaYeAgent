@@ -517,6 +517,55 @@ for (const engine of ['cli', 'builtin'] as const) {
   });
 }
 
+// 文档读写：模型自己生成 Excel 和 Word，再读回来。Claude CLI 引擎下这两个工具是宿主经 MCP 提供的
+for (const engine of ['cli', 'builtin'] as const) {
+  test(`官方端点，文档（${engine === 'cli' ? 'Claude CLI 引擎' : '自研引擎'}）：生成 Excel 和 Word 文件，再读回来，内容对得上`, async () => {
+    test.setTimeout(LONG_TEST_TIMEOUT);
+    const conversationId = await open();
+    await expectOpened();
+    if (engine === 'builtin') {
+      const conv = await call('conversations', 'get', conversationId);
+      expectedEngine = 'builtin';
+      await call('providers', 'setModelEngine', conv!.providerId!, model, 'builtin');
+    }
+    const calls = (turn: Message[]): string[] => turn.flatMap((m) => m.content.flatMap((b) => (b.type === 'tool_call' ? [b.name] : [])));
+    const named = (names: string[], tool: string): boolean => names.some((n) => n === tool || n.endsWith(`__${tool}`));
+    // docx 和 xlsx 都是 zip，开头是 PK
+    const isZip = (file: string): boolean => existsSync(join(project, file)) && readFileSync(join(project, file)).subarray(0, 2).toString('latin1') === 'PK';
+
+    const first = await askTurn(
+      conversationId,
+      '请在项目根目录生成一个 Excel 文件 sales.xlsx：一个工作表，名叫「销售」，表头是「月份」「金额」，三行数据：一月 1200、二月 1850、三月 975，' +
+        '最后再加一行「合计」，金额用公式 =SUM(B2:B4)。生成之后把这个文件读回来，告诉我二月的金额。',
+      REPLY_TIMEOUT,
+    );
+    const firstCalls = calls(first);
+    const firstResults = toolResults(first).join('\n');
+    const detail = scrub(`调用：${firstCalls.join(', ')}；结果：${firstResults.slice(0, 900)}`);
+    expect(named(firstCalls, 'write_document'), detail).toBe(true);
+    expect(named(firstCalls, 'read_document'), detail).toBe(true);
+    expect(isZip('sales.xlsx'), detail).toBe(true);
+    expect(firstResults, detail).toContain('销售');
+    expect(firstResults, detail).toContain('1850');
+    expect(firstResults, detail).toContain('=SUM(B2:B4)');
+    expect(replyText(first)).toContain('1850');
+
+    const second = await askTurn(
+      conversationId,
+      '再根据这三个月的数据写一份 Word 报告 report.docx：标题是「一季度销售」，正文里用一个表格列出三个月的金额，并写出三个月的合计金额。写完读回来确认一下内容。',
+      REPLY_TIMEOUT,
+    );
+    const secondCalls = calls(second);
+    const secondResults = toolResults(second).join('\n');
+    const detail2 = scrub(`调用：${secondCalls.join(', ')}；结果：${secondResults.slice(0, 900)}`);
+    expect(named(secondCalls, 'write_document'), detail2).toBe(true);
+    expect(isZip('report.docx'), detail2).toBe(true);
+    expect(secondResults, detail2).toContain('一季度销售');
+    expect(secondResults.replace(/[,，]/g, ''), detail2).toContain('4025');
+    expect(secondResults, detail2).toMatch(/\|.*1850.*\|/);
+  });
+}
+
 // 深度研究：搜索结果固定指向本机的几个网页（内容是虚构的，模型没法凭记忆回答），不访问真实的搜索服务。
 // 两种情形：问题很小，模型自己读（规程允许）；用户点名要用编排，模型派子代理去读。
 // 后一种点名是因为语料只有三个网页：只说「分头调查」时模型有时仍然自己读，那样测不到子代理读的网页进没进账本

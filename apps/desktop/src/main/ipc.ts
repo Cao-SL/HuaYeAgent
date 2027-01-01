@@ -42,7 +42,8 @@ import { API_SHAPE, EXTRA_DIRS_MAX, SIDE_HISTORY_LIMIT, SIDE_HISTORY_MAX_CHARS, 
 import type { AgentService } from './agent-service';
 import type { AssetStore } from './assets';
 import type { CheckpointManager } from './checkpoints';
-import { createEntry, listDir, locateInProject, readApprovalTarget, readProjectFile, readProjectPdf, renameEntry, searchFiles, writeProjectFile } from './files';
+import { createEntry, listDir, locateInProject, readApprovalTarget, readProjectFile, previewProjectDocument,
+  readProjectPdf, renameEntry, searchFiles, writeProjectFile } from './files';
 import { planLocalLink } from './local-link';
 import { memoryOwnerId } from './memory-context';
 import { gitBranches, gitCheckout, gitCommit, gitInit, gitShow, gitStage, gitStatus, gitUnstage } from './git';
@@ -376,6 +377,7 @@ const SCHEMAS: Schemas = {
     read: t(id, relPath),
     readForApproval: t(id, id),
     readPdf: t(id, relPath),
+    previewDocument: t(id, relPath),
     write: t(id, relPath, z.string().max(20_000_000)),
     create: t(id, relPath, z.enum(['file', 'dir'])),
     rename: t(id, relPath, relPath),
@@ -921,6 +923,7 @@ export function registerIpc(d: IpcDeps): void {
       read: async (pid, p) => readProjectFile(projectRoot(pid), p),
       readForApproval: async (cid, requestId) => readApprovalTarget(d.pendingApprovals(cid).find((r) => r.id === requestId)),
       readPdf: async (pid, p) => readProjectPdf(projectRoot(pid), p),
+      previewDocument: async (pid, p) => previewProjectDocument(projectRoot(pid), p),
       write: async (pid, p, content) => writeProjectFile(projectRoot(pid), p, content),
       create: async (pid, p, type) => createEntry(projectRoot(pid), p, type),
       rename: async (pid, from, to) => renameEntry(projectRoot(pid), from, to),

@@ -4,8 +4,9 @@ import { Button, CodeEditor, EmptyState, IconButton, SegmentedControl, Skeleton,
 import { api, isMac, onEvent } from '../../lib/api';
 import { useApp } from '../../stores/app';
 import { DetailHeader, FileIcon, attempt, baseName, errMsg, formatSize } from './shared';
+import { DocumentViewer } from './DocumentViewer';
 import { HtmlFilePreview, ImagePreview, MarkdownPreview } from './FilePreview';
-import { hasSourceView, previewKind } from './preview-kind';
+import { hasSourceView, isOfficeKind, previewKind, samePath } from './preview-kind';
 import { revealLine } from './reveal-line';
 import { t as translate } from '../../i18n/core';
 import { useT } from '../../i18n';
@@ -59,23 +60,20 @@ type LoadState =
   | { status: 'error'; message: string }
   | { status: 'ready'; binary: boolean; size: number };
 
-function samePath(changed: string, path: string): boolean {
-  const c = changed.replace(/\\/g, '/');
-  return c === path || c.endsWith(`/${path}`);
-}
-
-export function FileEditor({
-  projectId,
-  path,
-  onBack,
-  onDraftChange,
-}: {
+interface FileEditorProps {
   projectId: string;
   path: string;
   onBack: () => void;
   /** 草稿增删时通知文件树刷新“未保存”圆点 */
   onDraftChange: () => void;
-}): ReactElement {
+}
+
+export function FileEditor(props: FileEditorProps): ReactElement {
+  if (isOfficeKind(previewKind(props.path))) return <DocumentViewer projectId={props.projectId} path={props.path} onBack={props.onBack} />;
+  return <TextOrMediaFile {...props} />;
+}
+
+function TextOrMediaFile({ projectId, path, onBack, onDraftChange }: FileEditorProps): ReactElement {
   const key = draftKey(projectId, path);
   const t = useT();
   const [load, setLoad] = useState<LoadState>({ status: 'loading' });

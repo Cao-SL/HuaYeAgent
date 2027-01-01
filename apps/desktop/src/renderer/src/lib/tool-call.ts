@@ -47,10 +47,12 @@ export type ToolCategory = 'read' | 'search' | 'edit' | 'run' | 'web' | 'other';
 
 const CATEGORIES: Record<string, ToolCategory> = {
   read_file: 'read',
+  read_document: 'read',
   list_dir: 'search',
   glob: 'search',
   grep: 'search',
   write_file: 'edit',
+  write_document: 'edit',
   edit_file: 'edit',
   multi_edit: 'edit',
   notebook_edit: 'edit',
@@ -68,6 +70,26 @@ export function toolCategory(name: string): ToolCategory {
 /** 补丁里涉及的文件，按出现顺序 */
 export function patchFiles(patch: string): string[] {
   return [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((m) => m[1]!.trim());
+}
+
+/** 展示表格参数时每个工作表最多几行：一次可以写几万行，批准前扫一眼用不着全部 */
+const SHEET_TEXT_ROWS = 200;
+
+/** write_document 要写进文件的内容，给人看的样子：正文原样，表格一行一行、单元格用制表符隔开 */
+export function documentSource(input: ToolInput): { code: string; lang: string } | null {
+  if (Array.isArray(input.sheets)) {
+    const code = input.sheets
+      .map(asInput)
+      .map((s) => {
+        const rows: unknown[] = Array.isArray(s.rows) ? s.rows : [];
+        const lines = rows.slice(0, SHEET_TEXT_ROWS).map((r) => (Array.isArray(r) ? r.map((v) => (v === null ? '' : String(v))).join('\t') : ''));
+        if (rows.length > SHEET_TEXT_ROWS) lines.push(`… +${rows.length - SHEET_TEXT_ROWS}`);
+        return [`[${str(s.name)}]`, ...lines].join('\n');
+      })
+      .join('\n\n');
+    return { code, lang: 'text' };
+  }
+  return typeof input.content === 'string' ? { code: input.content, lang: 'markdown' } : null;
 }
 
 export interface EditSegment {

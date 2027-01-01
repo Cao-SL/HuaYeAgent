@@ -25,6 +25,7 @@ import { autoModeEn } from './parts/auto-mode';
 import { hooksEn } from './parts/hooks';
 import { orchestrationEn } from './parts/orchestration';
 import { researchEn } from './parts/research';
+import { documentsEn } from './parts/documents';
 import { visualsEn } from './parts/visuals';
 import type { Messages } from './types';
 
@@ -909,4 +910,5 @@ export const enUS: Messages = {
   ...hooksEn,
   ...orchestrationEn,
   ...researchEn,
+  ...documentsEn,
 };

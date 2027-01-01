@@ -26,6 +26,11 @@ describe('approvalPreview', () => {
     expect(approvalPreview(write, unknown)).toMatchObject({ kind: 'code', lines: null });
   });
 
+  it('生成文档显示要写的内容，不给行数', () => {
+    expect(approvalPreview(call('write_document', { path: 'a.docx', content: '# 标题' }), unknown)).toEqual({ kind: 'code', code: '# 标题', lang: 'markdown', lines: null });
+    expect(approvalPreview(call('write_document', { path: 'a.docx' }), unknown)).toBeNull();
+  });
+
   it('补丁按 diff 显示；命令、参数残缺、找不到调用时没有预览', () => {
     expect(approvalPreview(call('apply_patch', { patch: '*** Update File: a\n+x' }), unknown)).toMatchObject({ kind: 'code', lang: 'diff', lines: { added: 1, removed: 0 } });
     expect(approvalPreview(call('shell', { command: 'ls' }), unknown)).toBeNull();

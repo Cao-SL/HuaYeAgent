@@ -5,9 +5,12 @@ import { shellTool, webFetchTool, webSearchTool } from './exec-tools';
 import { generateImageTool, generateVideoTool } from './media-tools';
 import { createDeckTool, updateSlideTool } from './deck-tools';
 import { applyPatchTool } from './apply-patch';
+import { readDocumentTool, writeDocumentTool } from './document-tools';
 
 export type { ToolServices } from './services';
 export * from './fs-tools';
+export * from './office';
+export * from './document-tools';
 export * from './exec-tools';
 export * from './media-tools';
 export * from './deck-tools';
@@ -30,6 +33,7 @@ export function createBuiltinTools(opts: BuiltinToolOptions): ToolRegistry<ToolS
     r.register(readFileTool).register(writeFileTool).register(editFileTool).register(listDirTool).register(globTool).register(grepTool);
     // apply_patch 只对 codex 风格 profile 暴露（见 HarnessProfile.enabledTools）
     r.register(applyPatchTool);
+    r.register(readDocumentTool).register(writeDocumentTool);
   }
   if (opts.shell) r.register(shellTool);
   if (opts.web) r.register(webFetchTool);

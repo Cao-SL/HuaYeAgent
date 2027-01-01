@@ -2,7 +2,16 @@ import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { realpathNearest, touchesForeignHost } from '@huaye/sandbox';
-import type { ApprovalRequest } from '@huaye/shared';
+import {
+  DOCUMENT_MAX_BYTES,
+  DOCUMENT_PREVIEW_MAX_CHARS,
+  SHEET_PREVIEW_COLS,
+  SHEET_PREVIEW_ROWS,
+  documentKindOf,
+  type ApprovalRequest,
+  type DocumentPreview,
+} from '@huaye/shared';
+import { readDocx, readXlsx } from '@huaye/tools';
 import type { FileNode } from '../shared/api';
 
 /** 独立副本放在项目的 .huaye/worktrees 下，是整个项目的另一份拷贝：文件树和 @ 搜索里出现只会带来重复结果 */
@@ -284,4 +293,17 @@ export async function readProjectPdf(root: string, rel: string): Promise<Uint8Ar
   const s = await stat(abs);
   if (s.size > MAX_PDF_BYTES) throw new Error(`PDF 超过 ${MAX_PDF_BYTES / 1024 / 1024} MB，无法预览`);
   return new Uint8Array(await readFile(abs));
+}
+
+/** Word / Excel 的只读预览：解析在主进程做，界面只拿结果 */
+export async function previewProjectDocument(root: string, rel: string): Promise<DocumentPreview> {
+  const kind = documentKindOf(rel);
+  if (kind !== 'docx' && kind !== 'xlsx') throw new Error(`不是 Word 或 Excel 文件：${rel}`);
+  const abs = await locateInProject(root, rel);
+  const s = await stat(abs);
+  if (s.size > DOCUMENT_MAX_BYTES) throw new Error(`文件超过 ${DOCUMENT_MAX_BYTES / 1024 / 1024} MB，无法预览`);
+  const bytes = new Uint8Array(await readFile(abs));
+  if (kind === 'docx') return { kind, ...(await readDocx(bytes, { maxChars: DOCUMENT_PREVIEW_MAX_CHARS })) };
+  const { sheets } = await readXlsx(bytes, { maxRows: SHEET_PREVIEW_ROWS, maxCols: SHEET_PREVIEW_COLS });
+  return { kind, sheets };
 }

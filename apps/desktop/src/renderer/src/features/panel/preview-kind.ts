@@ -1,5 +1,10 @@
-/** 文件面板能渲染的预览类型。md / html / svg 有源码视图，image / pdf 只有预览。 */
-export type PreviewKind = 'markdown' | 'html' | 'svg' | 'image' | 'pdf';
+import { documentKindOf, isLegacyOffice } from '@huaye/shared';
+
+/**
+ * 文件面板能渲染的预览类型。md / html / svg 有源码视图，image / pdf / docx / xlsx 只有预览。
+ * legacy 是老格式的 Office 文件：看不了，只给说明。
+ */
+export type PreviewKind = 'markdown' | 'html' | 'svg' | 'image' | 'pdf' | 'docx' | 'xlsx' | 'legacy';
 
 const BY_EXT: Record<string, PreviewKind> = {
   md: 'markdown',
@@ -16,12 +21,28 @@ const BY_EXT: Record<string, PreviewKind> = {
   bmp: 'image',
   ico: 'image',
   avif: 'image',
-  pdf: 'pdf',
 };
 
 export function previewKind(path: string): PreviewKind | null {
+  const doc = documentKindOf(path) ?? (isLegacyOffice(path) ? 'legacy' : null);
+  if (doc) return doc;
   const m = /\.([^./\\]+)$/.exec(path);
   return m ? (BY_EXT[m[1]!.toLowerCase()] ?? null) : null;
+}
+
+/** 由 DocumentViewer 显示的类型：内容由主进程解析，不走文本编辑器那一套读取、草稿、保存 */
+export function isOfficeKind(kind: PreviewKind | null): kind is 'docx' | 'xlsx' | 'legacy' {
+  return kind === 'docx' || kind === 'xlsx' || kind === 'legacy';
+}
+
+/**
+ * 文件监听报告的路径是不是面板里打开的这个文件。监听给的是相对项目根的路径，
+ * 而从对话的工具行打开时可能是绝对路径，所以两头都要比。偶尔多认一个只是多读一次，漏掉则会显示旧内容。
+ */
+export function samePath(changed: string, path: string): boolean {
+  const c = changed.replace(/\\/g, '/');
+  const p = path.replace(/\\/g, '/');
+  return c === p || c.endsWith(`/${p}`) || p.endsWith(`/${c}`);
 }
 
 export function hasSourceView(kind: PreviewKind | null): kind is 'markdown' | 'html' | 'svg' {

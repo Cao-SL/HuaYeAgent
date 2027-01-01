@@ -1,5 +1,5 @@
 import type { ToolCallBlock } from '@huaye/shared';
-import { asInput, callLineChange, diffLines, editSegments, str, toolId, toolPath, type LineChange } from './tool-call';
+import { asInput, callLineChange, diffLines, documentSource, editSegments, str, toolId, toolPath, type LineChange } from './tool-call';
 
 /** 写文件前磁盘上的内容：文件不存在，或读不到（在项目外、二进制、太大） */
 export type ExistingFile = { kind: 'text'; content: string } | { kind: 'missing' } | { kind: 'unknown' };
@@ -32,6 +32,11 @@ export function approvalPreview(call: ToolCallBlock | undefined, existing: Exist
       const lang = /\.([^./\\]+)$/.exec(path)?.[1] ?? '';
       // 不知道原来有没有内容时，全算成新增会误导
       return { kind: 'code', code: content, lang, lines: existing.kind === 'missing' ? callLineChange(call) : null };
+    }
+    case 'write_document': {
+      const source = documentSource(input);
+      // 生成的是二进制文件，没有「增删了几行」可说
+      return source && { kind: 'code', ...source, lines: null };
     }
     case 'apply_patch': {
       const patch = str(input.patch);
