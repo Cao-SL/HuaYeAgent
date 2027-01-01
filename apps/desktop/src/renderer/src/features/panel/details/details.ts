@@ -1,3 +1,4 @@
+import { MEMORY_FILES, NEW_MEMORY_FILE, findMemoryFiles } from '../../../lib/project-instructions';
 import { routeEngine, type CanonicalMessage, type EngineRoute, type EngineRouteInput } from '@huaye/shared';
 import { parseTodos, type TodoView } from '../../../lib/todo-plan';
 
@@ -32,15 +33,7 @@ export function currentEngine(messages: readonly CanonicalMessage[], input: Omit
   return routeEngine({ ...input, unsupportedAttachments: last?.meta?.engineFallback === 'attachments' });
 }
 
-/** AI 会读的项目说明文件，顺序与主进程 loadProjectMemory 相同：只读第一个存在的 */
-export const MEMORY_FILES = ['AGENTS.md', 'CLAUDE.md', '.huaye/instructions.md'] as const;
-export const NEW_MEMORY_FILE = MEMORY_FILES[0];
-
-/** 从目录列表里挑出说明文件。Windows 和 macOS 的文件名不分大小写，agents.md 也会被读到 */
-export function findMemoryFiles(paths: readonly string[]): string[] {
-  const actual = new Map(paths.map((p) => [p.toLowerCase(), p]));
-  return MEMORY_FILES.flatMap((name) => actual.get(name.toLowerCase()) ?? []);
-}
+export { MEMORY_FILES, NEW_MEMORY_FILE, findMemoryFiles };
 
 export function affectsMemory(paths: readonly string[]): boolean {
   return paths.some((p) => p.toLowerCase() === '.huaye' || findMemoryFiles([p]).length > 0);

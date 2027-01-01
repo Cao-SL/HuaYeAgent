@@ -38,6 +38,7 @@ import {
   ImagePlus,
   Languages,
   Eraser,
+  FileCog,
   Minimize2,
   Sparkles,
   Target,
@@ -52,6 +53,7 @@ import { THINKING_LEVELS, thinkingLevelPatch } from '../../lib/thinking';
 import { displayTitle } from '../../lib/format';
 import { api } from '../../lib/api';
 import { startCodeReview } from '../../lib/code-review';
+import { startInitInstructions } from '../../lib/init-instructions';
 import { steerQueued } from '../../lib/steer';
 import { topProjects } from '../../lib/worktree';
 import { useActiveConversation, useApp } from '../../stores/app';
@@ -217,6 +219,7 @@ export function CommandMenu(): ReactElement {
         // 等命令面板关闭、焦点归还后再聚焦旁聊输入框
         { id: 'side-chat', label: t('side.cmd'), icon: <MessageCircleQuestion {...ICON} />, shortcut: 'Mod+;', keywords: ['/btw', 'side', 'ask', 'panliao', '旁聊', '提问'], onSelect: () => setTimeout(() => runCommand('side-chat'), 50) },
         { id: 'slash-code-review', label: t('review.command'), icon: <ScanSearch {...ICON} />, keywords: ['/code-review', 'review', 'shencha', '审查', '代码审查'], onSelect: () => void startCodeReview(conv?.id ?? null, app().currentProjectId()) },
+        { id: 'slash-init', label: t('init.command'), icon: <FileCog {...ICON} />, keywords: ['/init', 'init', 'agents', 'claude.md', 'shuoming', '项目说明', '生成'], onSelect: () => void startInitInstructions(conv?.id ?? null, app().currentProjectId()) },
         { id: 'slash-skills', label: t('composer.cmd.skills'), icon: <Sparkles {...ICON} />, keywords: ['/skills', 'skill', 'jineng', '技能'], onSelect: () => compose('/skills ') },
         ...(conv
           ? [

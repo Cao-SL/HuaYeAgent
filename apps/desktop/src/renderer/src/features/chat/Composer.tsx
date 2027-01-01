@@ -24,6 +24,7 @@ import { Badge, IconButton, Kbd, Tooltip, cn, formatShortcut, toast, toastUndo }
 import { RESEARCH_COMMAND, type PermissionMode } from '@huaye/shared';
 import { QUEUE_LIMIT, TEXT_ATTACHMENT_MAX_CHARS, type Attachment, type SkillSummary } from '../../../../shared/api';
 import { startCodeReview } from '../../lib/code-review';
+import { startInitInstructions } from '../../lib/init-instructions';
 import { filterByQuery, isGoalClear, matchCommands, parseSlash } from '../../lib/slash';
 import { DRAFT_GOAL, useSession } from '../../stores/session';
 import { useLoops } from '../../stores/loops';
@@ -599,6 +600,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     if (c.cmd === '/code-review') {
       clear();
       void startCodeReview(props.conversationId ?? null, project?.id ?? null);
+      return;
+    }
+    if (c.cmd === '/init') {
+      clear();
+      void startInitInstructions(props.conversationId ?? null, project?.id ?? null);
       return;
     }
     if (c.cmd === '/memory') {

@@ -1,6 +1,7 @@
 import {
   ClipboardList,
   Cpu,
+  FileCog,
   Eraser,
   ImagePlus,
   MessageCircleQuestion,
@@ -34,6 +35,7 @@ export const COMMANDS: readonly ComposerCommand[] = [
   { cmd: RESEARCH_COMMAND, label: 'research.label', icon: Telescope },
   { cmd: '/plan', label: 'composer.cmd.plan', icon: ClipboardList },
   { cmd: '/code-review', label: 'review.command', icon: ScanSearch },
+  { cmd: '/init', label: 'init.command', icon: FileCog },
   { cmd: '/new', label: 'common.newChat', icon: MessageSquarePlus },
   { cmd: '/compact', label: 'composer.cmd.compact', icon: Minimize2 },
   { cmd: '/clear', label: 'composer.cmd.clear', icon: Eraser },

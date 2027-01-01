@@ -517,6 +517,62 @@ for (const engine of ['cli', 'builtin'] as const) {
   });
 }
 
+// 生成项目说明：从输入框的 /init 发起。示例项目里的命令名是特意起的，模型没法凭习惯猜中
+for (const engine of ['cli', 'builtin'] as const) {
+  test(`官方端点，项目说明（${engine === 'cli' ? 'Claude CLI 引擎' : '自研引擎'}）：/init 写出 AGENTS.md，命令都是项目里有的；再来一次是改进而不是重写`, async () => {
+    test.setTimeout(LONG_TEST_TIMEOUT * 2);
+    const conversationId = await open();
+    await expectOpened();
+    if (engine === 'builtin') {
+      const conv = await call('conversations', 'get', conversationId);
+      expectedEngine = 'builtin';
+      await call('providers', 'setModelEngine', conv!.providerId!, model, 'builtin');
+    }
+    const pkg = (scripts: Record<string, string>): string => JSON.stringify({ name: 'qinglan-tiles', version: '0.3.0', type: 'module', scripts }, null, 2) + '\n';
+    const scripts = { build: 'node scripts/make-bundle.mjs', test: 'node --test test/', 'check:style': 'node scripts/check-style.mjs' };
+    mkdirSync(join(project, 'src'));
+    mkdirSync(join(project, 'scripts'));
+    mkdirSync(join(project, 'test'));
+    writeFileSync(join(project, 'package.json'), pkg(scripts));
+    writeFileSync(join(project, 'README.md'), '# 青岚瓦片\n\n把地图切成瓦片的小工具。入口在 src/index.mjs，切片逻辑在 src/slicer.mjs，输出格式在 src/writer.mjs。\n');
+    writeFileSync(join(project, 'src/index.mjs'), "import { slice } from './slicer.mjs';\nimport { write } from './writer.mjs';\nexport const run = (map, out) => write(slice(map, 256), out);\n");
+    writeFileSync(join(project, 'src/slicer.mjs'), '// 瓦片的边长必须是 2 的幂\nexport const slice = (map, size) => ({ map, size, tiles: [] });\n');
+    writeFileSync(join(project, 'src/writer.mjs'), 'export const write = (tiles, out) => ({ tiles, out });\n');
+    writeFileSync(join(project, 'scripts/make-bundle.mjs'), "console.log('bundle');\n");
+    writeFileSync(join(project, 'scripts/check-style.mjs'), "console.log('style ok');\n");
+    writeFileSync(join(project, 'test/slicer.test.mjs'), "import test from 'node:test';\ntest('slice', () => {});\n");
+    const agents = join(project, 'AGENTS.md');
+
+    const first = await askTurn(conversationId, '/init', REPLY_TIMEOUT * 2);
+    const said = replyText(first).slice(0, 600);
+    expect(existsSync(agents), scrub(`没有生成 AGENTS.md；回答：${said}`)).toBe(true);
+    const doc = readFileSync(agents, 'utf8');
+    const detail = scrub(`AGENTS.md：\n${doc.slice(0, 1500)}`);
+    expect(doc, detail).toMatch(/check:style|check-style/);
+    expect(doc, detail).toMatch(/make-bundle|npm run build/);
+    expect(doc, detail).toMatch(/node --test|npm test|npm run test/);
+    expect(doc, detail).toContain('slicer');
+    // 项目里没有的命令不该被写成能用的命令。只认调用的写法：「没有配置 eslint」这种查得到的事实是可以写的
+    expect(doc, detail).not.toMatch(/npm run (?:dev|start|lint|format)\b|npm start|\byarn \w|\bpnpm \w|npx (?:eslint|prettier|jest|vitest)/i);
+    expect(doc.split('\n').length, detail).toBeLessThanOrEqual(130);
+    expect(readFileSync(join(project, 'package.json'), 'utf8')).toBe(pkg(scripts));
+    expect(existsSync(join(project, 'CLAUDE.md'))).toBe(false);
+
+    // 项目变了，用户自己也加了一条约定：再来一次应该补上新命令、保留这条约定
+    writeFileSync(join(project, 'package.json'), pkg({ ...scripts, 'verify:tiles': 'node scripts/verify-tiles.mjs' }));
+    writeFileSync(join(project, 'scripts/verify-tiles.mjs'), "console.log('tiles ok');\n");
+    const kept = '- 提交之前必须先让青岚组的同事看过。';
+    writeFileSync(agents, `${doc.trimEnd()}\n\n## 团队约定\n\n${kept}\n`);
+    const second = await askTurn(conversationId, '/init', REPLY_TIMEOUT * 2);
+    const doc2 = readFileSync(agents, 'utf8');
+    const detail2 = scrub(`回答：${replyText(second).slice(0, 500)}\nAGENTS.md：\n${doc2.slice(0, 1800)}`);
+    expect(doc2, detail2).toMatch(/verify:tiles|verify-tiles/);
+    expect(doc2, detail2).toContain('青岚组的同事');
+    expect(doc2, detail2).toMatch(/check:style|check-style/);
+    expect(existsSync(join(project, 'CLAUDE.md'))).toBe(false);
+  });
+}
+
 // 文档读写：模型自己生成 Excel 和 Word，再读回来。Claude CLI 引擎下这两个工具是宿主经 MCP 提供的
 for (const engine of ['cli', 'builtin'] as const) {
   test(`官方端点，文档（${engine === 'cli' ? 'Claude CLI 引擎' : '自研引擎'}）：生成 Excel 和 Word 文件，再读回来，内容对得上`, async () => {
