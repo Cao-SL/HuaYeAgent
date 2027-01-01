@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
+import { effectiveBindings, KEY_COMMANDS, type KeybindingOverrides, type KeyCommand } from '@huaye/shared';
 import { isMac, onEvent } from '../../lib/api';
+import { commandOfEvent } from '../../lib/keybindings';
 import { toast } from '@huaye/ui';
 import { useApp, type TranscriptMode } from '../../stores/app';
 import { openSideChat } from '../../stores/side-chat';
@@ -19,6 +21,8 @@ export interface ShortcutDef {
  * 会话、面板、菜单这几组键位与 Claude Desktop 相同，方便它的用户直接上手（ADR 0002 第 7 节）。
  * 写 Mod 的在 macOS 上是 ⌘；写 Control 的两个平台都是物理 Ctrl（⌘Tab、⌘` 被系统占用），macOS 上显示为 ⌃。
  * 不能写成 Ctrl：显示时 Ctrl 会被当作主修饰键换成 ⌘，照着按就切走了应用。
+ * 这里是默认键位。其中经 runCommand 执行的那些可以由用户改（清单和默认组合在 @huaye/shared 的 KEY_COMMANDS，两边要一致，有测试守着）；
+ * 显示时用 shortcutRows 套上用户的改动。
  */
 export const SHORTCUTS: ShortcutDef[] = [
   { keys: 'Mod+K', label: 'shortcuts.palette', group: 'general' },
@@ -158,61 +162,13 @@ export function runCommand(command: string): void {
   }
 }
 
-/** 主修饰键（Win 的 Ctrl / mac 的 ⌘）+ 键 */
-const KEYMAP: Record<string, string> = {
-  k: 'palette',
-  n: 'new',
-  w: 'close-session',
-  ',': 'settings',
-  '/': 'shortcuts',
-  b: 'toggle-sidebar',
-  j: 'toggle-panel',
-  l: 'focus',
-  '\\': 'close-pane',
-  ';': 'side-chat',
-};
-
-/** 主修饰键 + Shift + 键。用 e.code 判断括号：按住 Shift 后 e.key 会变成 { } */
-const SHIFT_KEYMAP: Record<string, string> = {
-  f: 'search',
-  o: 'open-folder',
-  d: 'changes',
-  b: 'browser',
-  s: 'voice-input',
-  m: 'mode-menu',
-  i: 'model-menu',
-  e: 'effort-menu',
-};
-const SHIFT_CODEMAP: Record<string, string> = {
-  BracketRight: 'next-session',
-  BracketLeft: 'prev-session',
-};
-
-/** 两个平台都用 Ctrl 的键（macOS 上 ⌘Tab、⌘` 归系统，⌘O 留给「打开」的习惯） */
-function ctrlCommand(e: KeyboardEvent): string | undefined {
-  if (!e.ctrlKey || e.metaKey || e.altKey) return undefined;
-  if (e.key === 'Tab') return e.shiftKey ? 'prev-session' : 'next-session';
-  if (e.key === '`' && !e.shiftKey) return 'terminal';
-  if (e.key.toLowerCase() === 'o' && !e.shiftKey) return 'transcript';
-  return undefined;
+/** 这次按键对应的应用命令；不是快捷键时返回 undefined。键位取用户的设置，没改过的用默认（M7-16） */
+export function shortcutCommand(e: KeyboardEvent): KeyCommand | undefined {
+  return commandOfEvent(e, useApp.getState().settings.keybindings);
 }
 
-/** 这次按键对应的应用命令；不是快捷键时返回 undefined */
-export function shortcutCommand(e: KeyboardEvent): string | undefined {
-  const ctrl = ctrlCommand(e);
-  if (ctrl) return ctrl;
-  // macOS 用 ⌘，Windows 用 Ctrl；另一修饰键不触发，避免与系统 / 输入法组合键冲突
-  const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-  // 带 Alt 的组合只认这一个，其余留给输入法和系统。AltGr 在 Windows 上也报成 Ctrl+Alt，但它是用来打字的；
-  // 用 e.code：macOS 上按住 ⌥ 后 e.key 会变成 ∑
-  if (mod && e.altKey && !e.shiftKey && e.code === 'KeyW' && !e.getModifierState('AltGraph')) return 'close-split';
-  if (!mod || e.altKey) return undefined;
-  const key = e.key.toLowerCase();
-  return e.shiftKey ? (SHIFT_KEYMAP[key] ?? SHIFT_CODEMAP[e.code]) : KEYMAP[key];
-}
-
-/** Windows / Linux 上这些 Ctrl 组合是 shell 自己的编辑键（清屏、删词、翻历史…），终端有焦点时留给它 */
-const SHELL_KEYS = new Set(['palette', 'new', 'close-session', 'toggle-sidebar', 'focus', 'transcript']);
+/** Windows / Linux 上这些命令默认的 Ctrl 组合是 shell 自己的编辑键（清屏、删词、翻历史…），终端有焦点时留给它 */
+const SHELL_KEYS = new Set<KeyCommand>(['palette', 'new', 'close-session', 'toggle-sidebar', 'focus', 'transcript']);
 
 /**
  * 终端有焦点时，这次按键该不该交给应用。xterm 处理过的按键不再冒泡，
@@ -223,7 +179,44 @@ export function isTerminalPassthrough(e: KeyboardEvent): boolean {
   if (!command) return false;
   // ⌘ 组合从来不是 shell 的键
   if (isMac && e.metaKey) return true;
-  return e.shiftKey || !SHELL_KEYS.has(command);
+  if (e.shiftKey || e.altKey) return true;
+  const overrides = useApp.getState().settings.keybindings;
+  // 用户自己改的键位：Ctrl 加一个字母都可能是 shell 的编辑键，留给终端；其余的交给应用
+  if (overrides && Object.hasOwn(overrides, command)) return !/^Key[A-Z]$/.test(e.code);
+  return !SHELL_KEYS.has(command);
+}
+
+export interface ShortcutRow extends ShortcutDef {
+  /** 能改键位的命令；没有的是只在特定位置有效的键，不能改 */
+  command?: KeyCommand;
+  /** 现在的组合；用户把它关掉了为 null */
+  current: string | null;
+  /** 用户改过 */
+  custom: boolean;
+}
+
+const DEFAULT_OWNER = new Map<string, KeyCommand>(KEY_COMMANDS.flatMap((c) => c.defaults.map((combo): [string, KeyCommand] => [combo, c.id])));
+
+/**
+ * 快捷键表套上用户的改动，给帮助页用。
+ * 有两个默认组合的命令（上一个 / 下一个会话）改过之后只剩一个，第二行不再出现。
+ */
+export function shortcutRows(overrides: KeybindingOverrides | undefined): ShortcutRow[] {
+  const bindings = effectiveBindings(overrides);
+  const seen = new Set<KeyCommand>();
+  const rows: ShortcutRow[] = [];
+  for (const def of SHORTCUTS) {
+    const command = DEFAULT_OWNER.get(def.keys);
+    if (!command) {
+      rows.push({ ...def, current: def.keys, custom: false });
+      continue;
+    }
+    const custom = !!overrides && Object.hasOwn(overrides, command) && bindings[command] !== KEY_COMMANDS.find((c) => c.id === command)!.defaults;
+    if (!custom) rows.push({ ...def, command, current: def.keys, custom: false });
+    else if (!seen.has(command)) rows.push({ ...def, command, current: bindings[command][0] ?? null, custom: true });
+    seen.add(command);
+  }
+  return rows;
 }
 
 export function useGlobalShortcuts(): void {

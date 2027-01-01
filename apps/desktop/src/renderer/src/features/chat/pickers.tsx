@@ -15,6 +15,7 @@ import {
 } from '@huaye/ui';
 import type { ModelRecord, PermissionMode } from '@huaye/shared';
 import { MODES, modeMeta } from '../../lib/modes';
+import { useKeys } from '../../lib/keybindings';
 import { THINKING_LEVELS, thinkingLevelMeta, type ThinkingLevel } from '../../lib/thinking';
 import { useApp } from '../../stores/app';
 import { useT } from '../../i18n';
@@ -143,11 +144,12 @@ export function ModePicker({
   onChange(m: PermissionMode): void;
 } & MenuControl): ReactElement {
   const meta = modeMeta(value);
+  const keys = useKeys('mode-menu');
   const t = useT();
   const label = t('composer.env.mode', { name: t(meta.label) });
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <MenuTooltip menuOpen={open} content={label} shortcut="Mod+Shift+M">
+      <MenuTooltip menuOpen={open} content={label} shortcut={keys}>
         <DropdownMenuTrigger className={cn(triggerClass, 'shrink-0')} aria-label={label}>
           <span className={cn('size-2 shrink-0 rounded-full', meta.dot)} />
           <span className={cn('whitespace-nowrap @max-[28rem]:hidden', meta.text)}>{t(meta.label)}</span>
@@ -225,6 +227,7 @@ export function ModelPicker({
 } & MenuControl): ReactElement {
   const groups = useModelOptions();
   const current = useModelRecord(value);
+  const keys = useKeys('model-menu');
   const t = useT();
   const name = current?.displayName ?? value.model;
   const canThink = !!current?.capabilities.thinking;
@@ -250,7 +253,7 @@ export function ModelPicker({
 
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <MenuTooltip menuOpen={open} content={label} shortcut="Mod+Shift+I">
+      <MenuTooltip menuOpen={open} content={label} shortcut={keys}>
         <DropdownMenuTrigger aria-label={label} className={cn(triggerClass, 'max-w-[240px] @max-[28rem]:max-w-[160px]')}>
           <span className="flex min-w-0">
             <span className="truncate">{name ?? t('picker.chooseModel')}</span>

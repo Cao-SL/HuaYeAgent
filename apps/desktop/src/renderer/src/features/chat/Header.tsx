@@ -16,9 +16,10 @@ import {
   Tooltip,
   cn,
 } from '@huaye/ui';
-import type { ConversationRecord } from '@huaye/shared';
-import { api, isMac, modKey } from '../../lib/api';
+import type { ConversationRecord, KeybindingOverrides } from '@huaye/shared';
+import { api, isMac } from '../../lib/api';
 import { displayTitle } from '../../lib/format';
+import { keysOf, useKeys } from '../../lib/keybindings';
 import { TRANSCRIPT_MODES, useApp, useIsFocusedSide, useScopedConversationId, type PaneId, type TranscriptMode } from '../../stores/app';
 import { TRANSCRIPT_LABELS } from '../command/use-shortcuts';
 import { useChanges } from '../../stores/changes';
@@ -32,9 +33,16 @@ import { chaptersOf } from './chapters';
 import { SPLIT_CLOSE_ATTR } from './split-close';
 import { useT } from '../../i18n';
 
+/** 面板开关现在的快捷键；没有对应命令或被用户关掉了就没有 */
+function paneKeys(id: PaneId, overrides: KeybindingOverrides | undefined): string | undefined {
+  const { command } = PANES[id];
+  return command && keysOf(command, overrides);
+}
+
 /** 标题栏右侧的面板开关：点一下开，再点一下关；几个面板可以同时开着 */
-function PaneToggle({ id, label, shortcut, icon, children }: { id: PaneId; label: string; shortcut?: string; icon: ReactNode; children?: ReactNode }): ReactElement {
+function PaneToggle({ id, label, icon, children }: { id: PaneId; label: string; icon: ReactNode; children?: ReactNode }): ReactElement {
   const open = useApp((s) => s.panel.panes.includes(id));
+  const shortcut = useApp((s) => paneKeys(id, s.settings.keybindings));
   return (
     <Tooltip content={label} shortcut={shortcut} side="bottom">
       <button
@@ -58,6 +66,7 @@ function PaneToggle({ id, label, shortcut, icon, children }: { id: PaneId; label
 /** 顶栏窄到放不下一排开关时（多半是分屏），收成一个菜单 */
 function PaneMenu({ ids }: { ids: PaneId[] }): ReactElement {
   const panes = useApp((s) => s.panel.panes);
+  const keybindings = useApp((s) => s.settings.keybindings);
   const t = useT();
   return (
     <DropdownMenu>
@@ -69,7 +78,7 @@ function PaneMenu({ ids }: { ids: PaneId[] }): ReactElement {
           <DropdownMenuCheckboxItem
             key={id}
             checked={panes.includes(id)}
-            shortcut={PANES[id].shortcut}
+            shortcut={paneKeys(id, keybindings)}
             onCheckedChange={() => useApp.getState().togglePanel(id)}
           >
             {t(PANES[id].label)}
@@ -83,6 +92,7 @@ function PaneMenu({ ids }: { ids: PaneId[] }): ReactElement {
 /** 分屏时每一侧顶栏最右边的按钮 */
 function SplitControls({ isRight, single, focused }: { isRight: boolean; single: boolean; focused: boolean }): ReactElement {
   const otherTitle = useApp((s) => s.conversations.find((c) => c.id === (isRight ? s.mainId : s.splitId))?.title ?? '');
+  const closeKeys = useKeys('close-split');
   const t = useT();
   return (
     <>
@@ -98,7 +108,7 @@ function SplitControls({ isRight, single, focused }: { isRight: boolean; single:
         {...{ [SPLIT_CLOSE_ATTR]: '' }}
         label={t('split.closeSide')}
         // 快捷键关的是有焦点的一侧
-        shortcut={focused ? 'Mod+Alt+W' : undefined}
+        shortcut={focused ? closeKeys : undefined}
         icon={<X />}
         tooltipSide="bottom"
         onClick={() => useApp.getState().closeSplit(isRight ? 'split' : 'main')}
@@ -209,6 +219,8 @@ export function Header({ conv, title, transcript }: { conv?: ConversationRecord;
   const single = useApp((s) => s.splitSingle);
   const isRight = useApp((s) => s.splitId === id);
   const focused = useIsFocusedSide();
+  const sidebarKeys = useKeys('toggle-sidebar');
+  const newKeys = useKeys('new');
   // 只有最左 / 最右的顶栏才需要给折叠侧栏的按钮、系统窗口按钮让位置
   const alone = !inSplit || single;
   const leftmost = alone || !isRight;
@@ -244,8 +256,8 @@ export function Header({ conv, title, transcript }: { conv?: ConversationRecord;
     >
       {collapsed && leftmost && (
         <div className="no-drag flex items-center gap-0.5">
-          <IconButton label={t('chat.showSidebar')} shortcut={`${modKey}+B`} icon={<PanelLeft />} size="sm" onClick={() => useApp.getState().toggleSidebar()} />
-          <IconButton label={t('common.newChat')} shortcut={`${modKey}+N`} icon={<SquarePen />} size="sm" onClick={() => useApp.getState().newConversation()} />
+          <IconButton label={t('chat.showSidebar')} shortcut={sidebarKeys} icon={<PanelLeft />} size="sm" onClick={() => useApp.getState().toggleSidebar()} />
+          <IconButton label={t('common.newChat')} shortcut={newKeys} icon={<SquarePen />} size="sm" onClick={() => useApp.getState().newConversation()} />
         </div>
       )}
       <div className="flex min-w-0 flex-1 items-center">
@@ -275,7 +287,7 @@ export function Header({ conv, title, transcript }: { conv?: ConversationRecord;
             {/* 多了目录按钮，要早一点收成菜单，否则标题被挤没 */}
             <div className={cn('flex items-center gap-0.5', hasChapters ? '@max-[24rem]/header:hidden' : '@max-[22rem]/header:hidden')}>
               {toggles.map((p) => (
-                <PaneToggle key={p} id={p} label={t(PANES[p].label)} shortcut={PANES[p].shortcut} icon={PANES[p].icon}>
+                <PaneToggle key={p} id={p} label={t(PANES[p].label)} icon={PANES[p].icon}>
                   {p === 'changes' && conv && <ChangeCount conversationId={conv.id} />}
                   {p === 'tasks' && conv && <RunningCount conversationId={conv.id} />}
                 </PaneToggle>

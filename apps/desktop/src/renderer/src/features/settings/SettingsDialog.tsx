@@ -1,6 +1,7 @@
 import { BarChart3, BookOpen, Cpu, Image as ImageIcon, Info, NotebookPen, Plug, Puzzle, Settings2, ShieldCheck, Webhook, X } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 import { cn, Dialog, DialogContent, formatShortcut, IconButton } from '@huaye/ui';
+import { useKeys } from '../../lib/keybindings';
 import { useApp, type SettingsTab } from '../../stores/app';
 import { AboutPane } from './AboutPane';
 import { GeneralPane } from './GeneralPane';
@@ -63,6 +64,7 @@ function Pane({ tab }: { tab: SettingsTab }): ReactElement {
 export function SettingsDialog(): ReactElement {
   const open = useApp((s) => s.settingsOpen);
   const tab = useApp((s) => s.settingsTab);
+  const keys = useKeys('settings');
   const t = useT();
 
   return (
@@ -83,7 +85,7 @@ export function SettingsDialog(): ReactElement {
           >
             <div className="flex items-center justify-between px-2 pb-3">
               <span className="text-md font-semibold text-primary">{t('common.settings')}</span>
-              <span className="text-xs text-tertiary">{formatShortcut('Mod+,')}</span>
+              <span className="text-xs text-tertiary">{keys && formatShortcut(keys)}</span>
             </div>
             {TABS.map((item) => {
               const active = item.id === tab;

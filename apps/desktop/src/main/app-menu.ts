@@ -1,4 +1,5 @@
 import type { MenuItemConstructorOptions } from 'electron';
+import { effectiveBindings, toAccelerator, type KeybindingOverrides, type KeyCommand } from '@huaye/shared';
 import type { mt } from './i18n';
 
 export interface AppMenuOptions {
@@ -8,6 +9,8 @@ export interface AppMenuOptions {
   isPackaged: boolean;
   /** 生成点击回调：把命令转发给用户正看着的窗口 */
   cmd: (command: string) => () => void;
+  /** 用户改过的快捷键。菜单的加速键先于页面收到按键，所以必须和页面用同一份 */
+  keybindings?: KeybindingOverrides;
 }
 
 /**
@@ -15,7 +18,13 @@ export interface AppMenuOptions {
  * role 项也要写 label：Electron 给 role 的默认文案是写死的英文，既不跟应用语言也不跟系统语言。
  * role 本身必须保留，系统靠它执行动作、提供默认快捷键，并认出「窗口」「帮助」「服务」这几个特殊菜单。
  */
-export function appMenuTemplate({ mt, appName, isPackaged, cmd }: AppMenuOptions): MenuItemConstructorOptions[] {
+export function appMenuTemplate({ mt, appName, isPackaged, cmd, keybindings }: AppMenuOptions): MenuItemConstructorOptions[] {
+  const bindings = effectiveBindings(keybindings);
+  /** 命令现在的快捷键；用户把它关掉了就不给加速键，那个组合才能留给别的命令 */
+  const key = (command: KeyCommand): { accelerator?: string } => {
+    const combo = bindings[command][0];
+    return combo ? { accelerator: toAccelerator(combo).replace('CmdOrCtrl', 'Cmd') } : {};
+  };
   const devItems: MenuItemConstructorOptions[] = isPackaged
     ? []
     : [
@@ -29,7 +38,7 @@ export function appMenuTemplate({ mt, appName, isPackaged, cmd }: AppMenuOptions
       submenu: [
         { role: 'about', label: mt('menu.about') },
         { type: 'separator' },
-        { label: mt('menu.settings'), accelerator: 'Cmd+,', click: cmd('settings') },
+        { label: mt('menu.settings'), ...key('settings'), click: cmd('settings') },
         { type: 'separator' },
         { role: 'services', label: mt('menu.services') },
         { type: 'separator' },
@@ -43,11 +52,11 @@ export function appMenuTemplate({ mt, appName, isPackaged, cmd }: AppMenuOptions
     {
       label: mt('menu.file'),
       submenu: [
-        { label: mt('menu.newChat'), accelerator: 'Cmd+N', click: cmd('new') },
-        { label: mt('menu.openFolder'), accelerator: 'Cmd+Shift+O', click: cmd('open-folder') },
+        { label: mt('menu.newChat'), ...key('new'), click: cmd('new') },
+        { label: mt('menu.openFolder'), ...key('open-folder'), click: cmd('open-folder') },
         { type: 'separator' },
         // close 角色自带 ⌘W，会抢在页面前面把窗口关掉；⌘W 在这里是「关闭会话」
-        { label: mt('menu.closeSession'), accelerator: 'Cmd+W', click: cmd('close-session') },
+        { label: mt('menu.closeSession'), ...key('close-session'), click: cmd('close-session') },
         { role: 'close', label: mt('menu.closeWindow'), accelerator: 'Cmd+Shift+W' },
       ],
     },
@@ -89,9 +98,9 @@ export function appMenuTemplate({ mt, appName, isPackaged, cmd }: AppMenuOptions
     {
       label: mt('menu.view'),
       submenu: [
-        { label: mt('menu.palette'), accelerator: 'Cmd+K', click: cmd('palette') },
-        { label: mt('menu.sidebar'), accelerator: 'Cmd+B', click: cmd('toggle-sidebar') },
-        { label: mt('menu.panel'), accelerator: 'Cmd+J', click: cmd('toggle-panel') },
+        { label: mt('menu.palette'), ...key('palette'), click: cmd('palette') },
+        { label: mt('menu.sidebar'), ...key('toggle-sidebar'), click: cmd('toggle-sidebar') },
+        { label: mt('menu.panel'), ...key('toggle-panel'), click: cmd('toggle-panel') },
         { type: 'separator' },
         { role: 'resetZoom', label: mt('menu.actualSize') },
         { role: 'zoomIn', label: mt('menu.zoomIn') },
@@ -115,7 +124,7 @@ export function appMenuTemplate({ mt, appName, isPackaged, cmd }: AppMenuOptions
     {
       role: 'help',
       label: mt('menu.help'),
-      submenu: [{ label: mt('menu.shortcuts'), accelerator: 'Cmd+/', click: cmd('shortcuts') }],
+      submenu: [{ label: mt('menu.shortcuts'), ...key('shortcuts'), click: cmd('shortcuts') }],
     },
   ];
 }

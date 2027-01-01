@@ -153,4 +153,27 @@ it('viewShortcut 只接住和面板有关的键', () => {
   expect(viewShortcut(key('F5'), false)).toBe('reload');
   expect(viewShortcut(key('[', { meta: true }), true)).toBe('back');
   for (const k of [key('l'), key('c', { control: true }), key('[', { control: true }), key('l', { control: true, alt: true })]) expect(viewShortcut(k, false)).toBeUndefined();
+  expect(viewShortcut(key('k', { control: true }), false)).toBe('app:palette');
+  expect(viewShortcut(key('j', { control: true }), false)).toBe('app:toggle-panel');
+  expect(viewShortcut(key('\\', { control: true }), false)).toBe('app:close-pane');
+  expect(viewShortcut(key('k', { meta: true }), true)).toBe('app:palette');
+  // 别的应用命令留给网页：Ctrl+N 在网页里不该新建会话
+  expect(viewShortcut(key('n', { control: true }), false)).toBeUndefined();
+});
+
+it('viewShortcut 跟着用户改的键位走：新的生效，旧的留给网页；浏览器自己的键不让', () => {
+  const key = (k: string, m: Partial<Record<'control' | 'meta' | 'shift' | 'alt', boolean>> = {}, code?: string) => ({ type: 'keyDown' as const, key: k, code, control: false, meta: false, shift: false, alt: false, ...m });
+  const mine = { palette: 'Mod+Shift+P', 'toggle-panel': '', browser: 'Mod+Shift+.', 'close-pane': 'Mod+L', new: 'Mod+J' };
+  expect(viewShortcut(key('P', { control: true, shift: true }), false, mine)).toBe('app:palette');
+  expect(viewShortcut(key('k', { control: true }), false, mine)).toBeUndefined();
+  // 关掉的命令没有键；它原来的 Ctrl+J 现在是「新会话」的，那个命令不在网页里接
+  expect(viewShortcut(key('j', { control: true }), false, mine)).toBeUndefined();
+  // 带 Shift 的符号字符已经变了，靠物理键位认
+  expect(viewShortcut(key('>', { control: true, shift: true }, 'Period'), false, mine)).toBe('app:browser');
+  expect(viewShortcut(key('B', { control: true, shift: true }), false, mine)).toBeUndefined();
+  // Ctrl+L 在网页里永远是地址栏
+  expect(viewShortcut(key('l', { control: true }), false, mine)).toBe('address');
+  // Windows 上 Ctrl+Alt 可能是 AltGr 在打字
+  expect(viewShortcut(key('p', { control: true, alt: true }), false, { palette: 'Mod+Alt+P' })).toBeUndefined();
+  expect(viewShortcut(key('π', { meta: true, alt: true }, 'KeyP'), true, { palette: 'Mod+Alt+P' })).toBe('app:palette');
 });

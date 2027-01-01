@@ -14,6 +14,7 @@ export * from './engine';
 export * from './schedule';
 export * from './questions';
 export * from './computer';
+export * from './keybindings';
 export * from './memory';
 export * from './visuals';
 export * from './chapters';

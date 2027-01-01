@@ -45,6 +45,7 @@ let speech: Record<'target' | 'options' | 'transcribe' | 'cancel', ReturnType<ty
 let cli: { info: ReturnType<typeof vi.fn>; checkLatest: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
 let computerAccess: ComputerAccess;
 let plugins: PluginService;
+let keybindingsChanged: ReturnType<typeof vi.fn>;
 let pluginBase: string;
 let providers: { invalidate(): void; test: ReturnType<typeof vi.fn>; addModels(): string[] };
 const call = (channel: string, ...args: unknown[]): Promise<unknown> => (electron.invoke as Invoke)({ sender }, channel, ...args);
@@ -80,6 +81,7 @@ beforeEach(() => {
     plugins,
     conversationDeleted: () => undefined,
     settingsChanged: () => undefined,
+    onKeybindingsChanged: (keybindingsChanged = vi.fn()),
     conversationUpdated: () => undefined,
     prWatch: { setEnabled: (_id: string, on: boolean) => on },
     getWindow: () => null,
@@ -91,6 +93,25 @@ beforeEach(() => {
 afterEach(() => {
   store.close();
   rmSync(pluginBase, { recursive: true, force: true });
+});
+
+describe('快捷键设置', () => {
+  it('存下用户改的键位并通知重建菜单；别的设置变了不通知；清空后回到默认', async () => {
+    expect(await call('settings.update', { keybindings: { new: 'Mod+Shift+G', palette: '' } })).toMatchObject({ keybindings: { new: 'Mod+Shift+G', palette: '' } });
+    expect(keybindingsChanged).toHaveBeenCalledTimes(1);
+    await call('settings.update', { inputSuggestions: false });
+    await call('settings.update', { keybindings: { new: 'Mod+Shift+G', palette: '' } });
+    expect(keybindingsChanged).toHaveBeenCalledTimes(1);
+    expect(await call('settings.update', { keybindings: {} })).toMatchObject({ keybindings: {} });
+    expect(keybindingsChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it('拒绝不合规的键位设置', async () => {
+    await expect(call('settings.update', { keybindings: { new: 5 } })).rejects.toThrow('参数无效');
+    await expect(call('settings.update', { keybindings: 'Mod+G' })).rejects.toThrow('参数无效');
+    await expect(call('settings.update', { keybindings: { new: 'x'.repeat(41) } })).rejects.toThrow('参数无效');
+    expect(keybindingsChanged).not.toHaveBeenCalled();
+  });
 });
 
 describe('插件', () => {

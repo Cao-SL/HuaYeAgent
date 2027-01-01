@@ -1,4 +1,5 @@
 import type { BrowserWindow, Input, NativeImage, Rectangle, WebContentsView } from 'electron';
+import { bindingTable, pressCombos, type KeybindingOverrides, type KeyCommand } from '@huaye/shared';
 import type { BrowserState, HuayeEvents } from '../shared/api';
 import {
   ConsoleBuffer,
@@ -24,6 +25,8 @@ export interface BrowserServiceDeps {
   emit<E extends BrowserEvent>(winId: number, event: E, payload: HuayeEvents[E]): void;
   language(): BrowserLanguage;
   isMac?: boolean;
+  /** 用户改过的快捷键；不给就是默认键位 */
+  keybindings?(): KeybindingOverrides | undefined;
 }
 
 export interface Screenshot {
@@ -79,10 +82,16 @@ async function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
   }
 }
 
+/** 焦点在网页里时也要管用的应用命令：都是和面板直接相关的，其余留给网页 */
+const VIEW_COMMANDS = new Set<KeyCommand>(['palette', 'toggle-panel', 'close-pane', 'browser']);
+
+type ViewInput = Pick<Input, 'type' | 'key' | 'control' | 'meta' | 'shift' | 'alt'> & { code?: string };
+
 /**
  * 焦点在网页里时，按键不会经过应用界面，应用快捷键会失灵。这里只挑和面板直接相关的几个接住，其余留给网页。
+ * 浏览器自己的键（地址栏、刷新、前进后退）是固定的，排在前面；应用命令的键位取用户的设置。
  */
-export function viewShortcut(input: Pick<Input, 'type' | 'key' | 'control' | 'meta' | 'shift' | 'alt'>, isMac: boolean): string | undefined {
+export function viewShortcut(input: ViewInput, isMac: boolean, keybindings?: KeybindingOverrides): string | undefined {
   if (input.type !== 'keyDown') return undefined;
   const key = input.key.toLowerCase();
   const mod = isMac ? input.meta && !input.control : input.control && !input.meta;
@@ -90,14 +99,22 @@ export function viewShortcut(input: Pick<Input, 'type' | 'key' | 'control' | 'me
     if (key === 'f5') return 'reload';
     if (input.alt && !isMac && key === 'arrowleft') return 'back';
     if (input.alt && !isMac && key === 'arrowright') return 'forward';
-    return undefined;
   }
-  if (!mod || input.alt) return undefined;
-  if (input.shift) return key === 'b' ? 'app:browser' : undefined;
-  const map: Record<string, string> = { l: 'address', r: 'reload', k: 'app:palette', j: 'app:toggle-panel', '\\': 'app:close-pane', '[': 'back', ']': 'forward' };
-  // Windows 上 Ctrl+[ / ] 不是前进后退的习惯键
-  if (!isMac && (key === '[' || key === ']')) return undefined;
-  return map[key];
+  if (mod && !input.alt && !input.shift) {
+    if (key === 'l') return 'address';
+    if (key === 'r') return 'reload';
+    // Windows 上 Ctrl+[ / ] 不是前进后退的习惯键
+    if (isMac && key === '[') return 'back';
+    if (isMac && key === ']') return 'forward';
+  }
+  // 这里分不出 AltGr（Windows 上报成 Ctrl+Alt），它是在网页里打字，不能当成快捷键
+  if (!isMac && input.control && input.alt) return undefined;
+  const table = bindingTable(keybindings, isMac);
+  for (const combo of pressCombos({ key: input.key, code: input.code, ctrl: input.control, meta: input.meta, alt: input.alt, shift: input.shift }, isMac)) {
+    const command = table.get(combo);
+    if (command) return VIEW_COMMANDS.has(command) ? `app:${command}` : undefined;
+  }
+  return undefined;
 }
 
 /**
@@ -193,7 +210,7 @@ export class BrowserService {
       return { action: 'deny' };
     });
     wc.on('before-input-event', (ev, input) => {
-      const cmd = viewShortcut(input, this.d.isMac ?? false);
+      const cmd = viewShortcut(input, this.d.isMac ?? false, this.d.keybindings?.());
       if (!cmd) return;
       ev.preventDefault();
       if (cmd === 'reload') this.reload(id);

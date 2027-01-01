@@ -32,6 +32,7 @@ import { useLoops } from '../../stores/loops';
 import { usePlugins } from '../../stores/plugins';
 import type { QueuedItem } from '../../stores/chat';
 import { api, modKey } from '../../lib/api';
+import { useKeys } from '../../lib/keybindings';
 import { isRemoteProject } from '../../lib/project-place';
 import { basename, displayTitle, fileToBase64, formatBytes } from '../../lib/format';
 import { useApp, useCurrentProject, useIsFocusedSide, useScopedConversationId } from '../../stores/app';
@@ -182,6 +183,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   const skillsProjectId = isRemoteProject(project) ? undefined : project?.id;
   const modelRec = useModelRecord(model);
   const sendOnEnter = useApp((s) => s.settings.sendOnEnter);
+  const voiceKeys = useKeys('voice-input');
   const steerKey = sendOnEnter ? `${modKey}+Enter` : `${modKey}+Shift+Enter`;
   const t = useT();
 
@@ -1104,7 +1106,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
                 label={voiceHint}
                 aria-label={t('speech.command')}
                 aria-description={voiceHint}
-                shortcut="Mod+Shift+S"
+                shortcut={voiceKeys}
                 icon={<Mic />}
                 disabled={sending}
                 onPointerEnter={voice.refreshTarget}

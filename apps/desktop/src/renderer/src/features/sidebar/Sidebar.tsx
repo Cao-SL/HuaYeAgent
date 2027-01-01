@@ -3,7 +3,8 @@ import { CalendarClock, Archive, Blocks, FolderPlus, Images, PanelLeftClose, Sea
 import { Button, IconButton, ScrollArea, cn, formatShortcut, toast } from '@huaye/ui';
 import { useShallow } from 'zustand/react/shallow';
 import { useT } from '../../i18n';
-import { api, isMac, modKey } from '../../lib/api';
+import { api, isMac } from '../../lib/api';
+import { useKeys } from '../../lib/keybindings';
 import { buildSidebarGroups, runStatus, sessionStatus, type RunStatus } from '../../lib/sidebar-list';
 import { useApp } from '../../stores/app';
 import { useChat } from '../../stores/chat';
@@ -48,13 +49,14 @@ function NavItem({
 function Navigation(): ReactElement {
   const view = useApp((s) => s.view);
   const drafting = useApp((s) => s.view === 'chat' && s.activeId === null);
+  const newKeys = useKeys('new');
   const t = useT();
   return (
     <nav aria-label={t('sidebar.navigation')} className="shrink-0 space-y-px px-2 pb-1">
       <NavItem
         icon={<SquarePen />}
         label={t('common.newChat')}
-        shortcut="Ctrl+N"
+        shortcut={newKeys}
         current={drafting}
         onClick={() => {
           useApp.getState().newConversation(null);
@@ -229,6 +231,9 @@ export function Sidebar(): ReactElement {
   const query = useApp((s) => s.search.trim());
   const view = useApp((s) => s.view);
   const settingsOpen = useApp((s) => s.settingsOpen);
+  const searchKeys = useKeys('search');
+  const collapseKeys = useKeys('toggle-sidebar');
+  const settingsKeys = useKeys('settings');
   // 收起侧栏再打开时，还在进行的搜索要接着显示
   const [searchOpen, setSearchOpen] = useState(query !== '');
   const t = useT();
@@ -251,7 +256,7 @@ export function Sidebar(): ReactElement {
         )}
         <IconButton
           label={t('sidebar.searchPlaceholder')}
-          shortcut={`${modKey}+Shift+F`}
+          shortcut={searchKeys}
           icon={<Search />}
           size="sm"
           aria-expanded={searchOpen}
@@ -261,7 +266,7 @@ export function Sidebar(): ReactElement {
         />
         <IconButton
           label={t('sidebar.collapse')}
-          shortcut={`${modKey}+B`}
+          shortcut={collapseKeys}
           icon={<PanelLeftClose />}
           size="sm"
           onClick={() => useApp.getState().toggleSidebar()}
@@ -292,7 +297,7 @@ export function Sidebar(): ReactElement {
         <NavItem
           icon={<Settings />}
           label={t('common.settings')}
-          shortcut="Ctrl+,"
+          shortcut={settingsKeys}
           current={settingsOpen}
           onClick={() => useApp.getState().openSettings()}
         />

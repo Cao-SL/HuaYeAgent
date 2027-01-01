@@ -430,6 +430,8 @@ export interface HuayeApi {
     toggleMaximize(): Promise<void>;
     close(): Promise<void>;
     setTitleBarTheme(theme: 'light' | 'dark'): Promise<void>;
+    /** 录制新快捷键期间让原生菜单别处理按键：macOS 上菜单的加速键先于页面收到，不关掉就录不到已经绑在菜单上的组合 */
+    ignoreMenuShortcuts(ignore: boolean): Promise<void>;
     notify(title: string, body: string): Promise<void>;
   };
   settings: {
@@ -944,7 +946,7 @@ export interface HuayeBridge {
 
 /** API 命名空间与方法名，用于在 preload 中生成代理、在 main 中校验注册完整性 */
 export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
-  system: ['info', 'openExternal', 'showItemInFolder', 'minimize', 'toggleMaximize', 'close', 'setTitleBarTheme', 'notify'],
+  system: ['info', 'openExternal', 'showItemInFolder', 'minimize', 'toggleMaximize', 'close', 'setTitleBarTheme', 'ignoreMenuShortcuts', 'notify'],
   settings: ['get', 'update', 'setSecret', 'getKv', 'setKv'],
   providers: ['list', 'upsert', 'delete', 'test', 'testDraft', 'guessProtocol', 'models', 'setModelCapabilities', 'setModelEngine', 'cliStatus', 'setModelLimits', 'catalog', 'addModels', 'addModel', 'deleteModel'],
   conversations: ['list', 'get', 'create', 'update', 'setArchived', 'setUnread', 'addDir', 'removeDir', 'delete', 'undoDelete', 'finalizeDelete', 'finishDeletes', 'messages', 'exportMarkdown', 'branches', 'compact', 'goal', 'setGoal', 'contextStart', 'setContextStart'],

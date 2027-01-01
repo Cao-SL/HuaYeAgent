@@ -7,6 +7,7 @@ import { BrowserWindow, dialog, ipcMain, Notification, shell, type WebContents }
 import { z } from 'zod';
 import { exportPptx, validateDeck, type ImageRef } from '@huaye/pptx';
 import {
+  KeybindingsSchema,
   messageText,
   compactMaxTokensSchema,
   compactRatioSchema,
@@ -132,6 +133,8 @@ export interface IpcDeps {
   openConversationWindow(conversationId: string, from: BrowserWindow | null): void;
   systemInfo(): { platform: string; version: string; dataDir: string; dockerAvailable: boolean; shell: string };
   onProjectsChanged(): void;
+  /** 用户改了快捷键 */
+  onKeybindingsChanged(): void;
   /** 广播 conversation:updated，让侧栏等处同步 */
   conversationUpdated(c: ConversationRecord): void;
   conversationDeleted(id: string): void;
@@ -224,6 +227,7 @@ const settingsPatch = z
     inputSuggestions: z.boolean(),
     memoryEnabled: z.boolean(),
     computerUse: z.boolean(),
+    keybindings: KeybindingsSchema,
     hooks: z
       .array(hookRule)
       .max(HOOK_MAX_RULES)
@@ -301,6 +305,7 @@ const SCHEMAS: Schemas = {
     toggleMaximize: none,
     close: none,
     setTitleBarTheme: t(z.enum(['light', 'dark'])),
+    ignoreMenuShortcuts: t(z.boolean()),
     notify: t(z.string().max(200), z.string().max(1000)),
   },
   settings: {
@@ -753,6 +758,7 @@ export function registerIpc(d: IpcDeps): void {
         const w = callerWindow();
         if (w) setTitleBarTheme(w, theme);
       },
+      ignoreMenuShortcuts: async (ignore) => callerWindow()?.webContents.setIgnoreMenuShortcuts(ignore),
       notify: async (title, body) => {
         if (Notification.isSupported()) new Notification({ title, body }).show();
       },
@@ -765,6 +771,8 @@ export function registerIpc(d: IpcDeps): void {
         // 关掉电脑操作：已经给出去的授权一并作废，等着的申请按拒绝处理
         if (before.computerUse && !next.computerUse) d.computer.access.clear();
         if (next.language !== before.language) d.onLanguageChanged();
+        // macOS 菜单的加速键先于页面收到按键：不跟着改的话，改掉的旧键位还会生效
+        else if (JSON.stringify(next.keybindings ?? {}) !== JSON.stringify(before.keybindings ?? {})) d.onKeybindingsChanged();
         if (next.theme !== before.theme) applyThemeSource(next.theme);
         d.settingsChanged(next, callerWindow());
         return next;

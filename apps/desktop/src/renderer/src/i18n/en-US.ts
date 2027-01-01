@@ -30,6 +30,7 @@ import { visualsEn } from './parts/visuals';
 import { remoteEn } from './parts/remote';
 import { computerEn } from './parts/computer';
 import { pluginsEn } from './parts/plugins';
+import { keybindingsEn } from './parts/keybindings';
 import type { Messages } from './types';
 
 /** 英文文案：类型为 Messages，缺少或多出 key 都会编译报错。菜单项用 Title Case，其余用 sentence case。 */
@@ -918,4 +919,5 @@ export const enUS: Messages = {
   ...remoteEn,
   ...computerEn,
   ...pluginsEn,
+  ...keybindingsEn,
 };
