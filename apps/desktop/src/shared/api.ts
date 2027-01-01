@@ -649,6 +649,28 @@ export interface HuayeApi {
     /** 在系统文件管理器中打开用户技能目录（不存在则创建） */
     openDir(): Promise<void>;
   };
+  /** 插件：一个文件夹里的技能、斜杠命令、MCP 服务，一次装上（M7-15） */
+  plugins: {
+    list(): Promise<PluginInfo[]>;
+    /**
+     * 让用户选一个文件夹，读出里面有什么，不安装。用户取消返回 null；
+     * 文件夹不能当插件装时返回 { problem }（detail 是补充说明，如清单里哪一项不对）。
+     */
+    choose(): Promise<PluginPreview | { problem: PluginProblem; detail?: string } | null>;
+    /** 安装 choose 返回过的那个文件夹（source 原样传回）。同名的已装插件会被替换。失败时抛错 */
+    install(source: string): Promise<PluginInfo>;
+    setEnabled(name: string, enabled: boolean): Promise<PluginInfo>;
+    /** 卸载，返回撤销用的凭据 */
+    uninstall(name: string): Promise<string>;
+    /** 撤销卸载；已经撤不回来了返回 null */
+    undoUninstall(token: string): Promise<PluginInfo | null>;
+    /** 启用的插件提供的斜杠命令 */
+    commands(): Promise<PluginCommand[]>;
+    /** 把一条插件命令展开成要发给模型的文字（参数填进正文）；没有这条命令返回 null */
+    expand(name: string, args: string): Promise<string | null>;
+    /** 在系统文件管理器里打开插件目录 */
+    openDir(): Promise<void>;
+  };
   memory: {
     /** 全部记忆：全局的和各项目的，最近修改的在前 */
     list(): Promise<MemoryRecord[]>;
@@ -791,8 +813,65 @@ export interface SkillSummary {
   name: string;
   description: string;
   dir: string;
-  scope: 'user' | 'project';
+  scope: 'user' | 'project' | 'plugin';
+  /** scope 为 plugin 时：来自哪个插件 */
+  plugin?: string;
 }
+
+/** 插件带的一个 MCP 服务。只给人看：安装之前要让用户看清它会运行什么 */
+export interface PluginMcpServer {
+  /** 连接的编号，和 mcp.status() / 'mcp:status' 里的 id 对应：plugin:<插件>:<服务> */
+  id: string;
+  name: string;
+  transport: 'stdio' | 'http';
+  /** stdio：要运行的命令和参数（${CLAUDE_PLUGIN_ROOT} 保持原样，不展开） */
+  command?: string;
+  args?: string[];
+  /** 它要设置的环境变量的名字（不带值） */
+  envKeys?: string[];
+  url?: string;
+}
+
+/** 一个插件里有什么 */
+export interface PluginContents {
+  /** 清单里的名字，也是插件的身份：小写字母、数字、连字符 */
+  name: string;
+  version?: string;
+  description: string;
+  author?: string;
+  skills: Array<{ name: string; description: string }>;
+  commands: Array<{ name: string; description: string; argumentHint?: string }>;
+  mcpServers: PluginMcpServer[];
+  /** 包里有、但这个应用不支持的部分（会被忽略）：'agents' | 'hooks' | 'output-styles' | 'lsp' 等目录或清单字段的名字 */
+  unsupported: string[];
+}
+
+/** 选了文件夹、还没安装 */
+export interface PluginPreview extends PluginContents {
+  /** 选中的文件夹；安装时原样传回 */
+  source: string;
+  /** 已经装着同名的插件：安装会替换它 */
+  replaces?: { version?: string };
+}
+
+export interface PluginInfo extends PluginContents {
+  enabled: boolean;
+  installedAt: number;
+  /** 装到了哪个目录 */
+  dir: string;
+}
+
+/** 插件提供的一条斜杠命令 */
+export interface PluginCommand {
+  /** 完整的命令名，不带斜杠：<插件>:<命令> */
+  name: string;
+  plugin: string;
+  description: string;
+  argumentHint?: string;
+}
+
+/** 选的文件夹不能当插件装时的原因 */
+export type PluginProblem = 'no-manifest' | 'bad-manifest' | 'bad-name' | 'too-large' | 'too-many-files' | 'unreadable';
 
 /** 主进程主动推送的事件 */
 export interface HuayeEvents {
@@ -821,6 +900,8 @@ export interface HuayeEvents {
   'terminal:exit': { id: string; code: number | null };
   'window:state': WindowState;
   'mcp:status': McpStatus[];
+  /** 插件装了、卸了、启停了：插件列表、技能列表、斜杠命令都要重新读 */
+  'plugins:changed': null;
   'app:command': { command: string };
   'updates:status': UpdateStatus;
   'scheduled:changed': null;
@@ -881,6 +962,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   media: ['options'],
   mcp: ['list', 'upsert', 'delete', 'status', 'reconnect'],
   skills: ['list', 'openDir'],
+  plugins: ['list', 'choose', 'install', 'setEnabled', 'uninstall', 'undoUninstall', 'commands', 'expand', 'openDir'],
   memory: ['list', 'save', 'delete', 'restore'],
   computer: ['supported', 'pending', 'answer', 'grants', 'revoke'],
   cli: ['info', 'checkLatest', 'update'],

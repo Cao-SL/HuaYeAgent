@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { AtSign, Blocks, Paperclip, Plus, ShieldCheck, Slash, Sparkles, WandSparkles } from 'lucide-react';
+import { AtSign, Blocks, Paperclip, Plus, Puzzle, ShieldCheck, Slash, Sparkles, WandSparkles } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,6 +17,7 @@ import type { McpServerRecord, PermissionMode } from '@huaye/shared';
 import type { McpStatus, SkillSummary } from '../../../../../shared/api';
 import { api, onEvent } from '../../../lib/api';
 import { useApp } from '../../../stores/app';
+import { usePlugins } from '../../../stores/plugins';
 import { useT, type MessageKey } from '../../../i18n';
 import { ModeMenuItems } from '../pickers';
 import { COMMANDS, CREATE_COMMANDS, type ComposerCommand } from './commands';
@@ -108,6 +109,7 @@ export function PlusMenu({
   onMention,
   onCommand,
   onSkill,
+  onPluginCommand,
   mode,
   onModeChange,
   focusInput,
@@ -120,6 +122,8 @@ export function PlusMenu({
   onMention(): void;
   onCommand(c: ComposerCommand): void;
   onSkill(s: SkillSummary): void;
+  /** name 是 <插件>:<命令>，不带斜杠 */
+  onPluginCommand(name: string): void;
   mode: PermissionMode;
   onModeChange(m: PermissionMode): void;
   focusInput(): void;
@@ -127,6 +131,7 @@ export function PlusMenu({
   const t = useT();
   const [open, setOpen] = useState(false);
   const { skills, mcp } = useMenuData(open, skillsProjectId);
+  const pluginCommands = usePlugins((s) => s.commands);
   // 选完往往接着打字：关闭后焦点回输入框，而不是停在「+」上
   const toInput = useRef(false);
   const andType = (run: () => void) => () => {
@@ -184,6 +189,20 @@ export function PlusMenu({
                 </span>
               </DropdownMenuItem>
             ))}
+            {pluginCommands.length > 0 && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>{t('plugins.slash.group')}</DropdownMenuLabel>
+                {pluginCommands.map((c) => (
+                  <DropdownMenuItem key={c.name} icon={<Puzzle />} title={c.description || c.name} onSelect={andType(() => onPluginCommand(c.name))}>
+                    <span className="flex items-baseline gap-2">
+                      <span className="max-w-[60%] shrink-0 truncate font-mono text-xs">/{c.name}</span>
+                      <span className="min-w-0 truncate text-xs text-tertiary group-data-[highlighted]/item:text-on-accent/90">{c.description}</span>
+                    </span>
+                  </DropdownMenuItem>
+                ))}
+              </>
+            )}
             {skills.length > 0 && (
               <>
                 <DropdownMenuSeparator />

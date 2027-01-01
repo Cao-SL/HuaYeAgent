@@ -68,6 +68,7 @@ import {
 } from './remote-files';
 import type { McpService } from './mcp-service';
 import type { SkillsService } from './skills-service';
+import { PluginError, type PluginService } from './plugin-service';
 import type { MediaService } from './media-service';
 import type { ClaudeCliService } from './claude-cli-service';
 import type { ProviderService } from './provider-service';
@@ -100,6 +101,7 @@ export interface IpcDeps {
   mcp: McpService;
   terminal: TerminalService;
   skills: SkillsService;
+  plugins: PluginService;
   updates: UpdateService;
   scheduler: SchedulerService;
   loops: LoopService;
@@ -481,6 +483,17 @@ const SCHEMAS: Schemas = {
   },
   skills: {
     list: z.union([z.tuple([]), z.tuple([id.optional()])]) as unknown as z.ZodType<unknown[]>,
+    openDir: none,
+  },
+  plugins: {
+    list: none,
+    choose: none,
+    install: t(z.string().min(1).max(4000)),
+    setEnabled: t(z.string().min(1).max(64), z.boolean()),
+    uninstall: t(z.string().min(1).max(64)),
+    undoUninstall: t(z.string().min(1).max(64)),
+    commands: none,
+    expand: t(z.string().min(1).max(200), z.string().max(100_000)),
     openDir: none,
   },
   computer: {
@@ -1230,6 +1243,38 @@ export function registerIpc(d: IpcDeps): void {
       },
       status: async () => d.mcp.status(),
       reconnect: (mid) => d.mcp.reconnect(mid),
+    },
+    plugins: {
+      list: async () => d.plugins.list(),
+      choose: async () => {
+        const w = callerWindow();
+        const opts = { properties: ['openDirectory' as const], title: mt('plugin.chooseTitle'), buttonLabel: mt('plugin.chooseButton') };
+        const r = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts);
+        const dir = r.canceled ? undefined : r.filePaths[0];
+        if (!dir) return null;
+        try {
+          return d.plugins.preview(dir);
+        } catch (e) {
+          if (e instanceof PluginError) return { problem: e.problem, ...(e.detail ? { detail: e.detail } : {}) };
+          throw e;
+        }
+      },
+      install: async (source) => {
+        try {
+          return await d.plugins.install(source);
+        } catch (e) {
+          throw e instanceof PluginError ? new Error(e.text()) : e;
+        }
+      },
+      setEnabled: async (name, enabled) => d.plugins.setEnabled(name, enabled),
+      uninstall: (name) => d.plugins.uninstall(name),
+      undoUninstall: (token) => d.plugins.undoUninstall(token),
+      commands: async () => d.plugins.commands(),
+      expand: async (name, args) => d.plugins.expand(name, args),
+      openDir: async () => {
+        mkdirSync(d.plugins.root(), { recursive: true });
+        await shell.openPath(d.plugins.root());
+      },
     },
     skills: {
       list: async (pid) => d.skills.list(pid ? localProjectRootOrNull(store.getProject(pid)) : null),

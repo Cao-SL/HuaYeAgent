@@ -1,16 +1,21 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { BrowserWindow, WebContents } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HOOK_COMMAND_MAX, HOOK_MAX_RULES, HOOK_TIMEOUT_MAX_SEC, MEMORY_MAX_PER_SCOPE, SPEECH_MAX_BYTES, type HookRule, type MemoryRecord } from '@huaye/shared';
 import { Store } from '@huaye/storage';
 import type { EventName } from '../shared/api';
 import { ComputerAccess } from './computer/access';
+import { PluginService } from './plugin-service';
 
 type Invoke = (event: { sender: unknown }, channel: string, ...args: unknown[]) => Promise<unknown>;
-const electron = vi.hoisted(() => ({ invoke: undefined as unknown }));
+const electron = vi.hoisted(() => ({ invoke: undefined as unknown, picked: null as string | null }));
 vi.mock('electron', () => ({
   app: {},
   BrowserWindow: class {},
-  dialog: {},
+  // 选文件夹的对话框：picked 是用户选中的，null 表示取消
+  dialog: { showOpenDialog: async () => (electron.picked ? { canceled: false, filePaths: [electron.picked] } : { canceled: true, filePaths: [] }) },
   ipcMain: { handle: (_channel: string, fn: unknown) => (electron.invoke = fn) },
   nativeTheme: {},
   Notification: class {},
@@ -39,6 +44,8 @@ let loops: Record<'list' | 'start' | 'stop' | 'runNow' | 'remove', ReturnType<ty
 let speech: Record<'target' | 'options' | 'transcribe' | 'cancel', ReturnType<typeof vi.fn>>;
 let cli: { info: ReturnType<typeof vi.fn>; checkLatest: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
 let computerAccess: ComputerAccess;
+let plugins: PluginService;
+let pluginBase: string;
 let providers: { invalidate(): void; test: ReturnType<typeof vi.fn>; addModels(): string[] };
 const call = (channel: string, ...args: unknown[]): Promise<unknown> => (electron.invoke as Invoke)({ sender }, channel, ...args);
 
@@ -49,6 +56,13 @@ beforeEach(() => {
   agent = { stop: () => undefined, activeRuns: () => [], setGoal: vi.fn(() => '目标'), setContextStart: vi.fn(() => true), switchBranch: vi.fn(() => []) };
   answerQuestion = vi.fn(() => true);
   computerAccess = new ComputerAccess();
+  pluginBase = mkdtempSync(join(tmpdir(), 'huaye-ipc-plugin-'));
+  electron.picked = null;
+  plugins = new PluginService(
+    join(pluginBase, 'data'),
+    { get: () => store.getKv<unknown>('plugins.state', {}), set: (state) => store.setKv('plugins.state', state) },
+    () => sent.push({ event: 'plugins:changed', payload: null, from: null }),
+  );
   loops = { list: vi.fn(() => ['l']), start: vi.fn(() => 'started'), stop: vi.fn(), runNow: vi.fn(() => null), remove: vi.fn() };
   speech = { target: vi.fn(() => null), options: vi.fn(() => []), transcribe: vi.fn(async () => ({ text: '你好' })), cancel: vi.fn() };
   providers = { invalidate: () => undefined, test: vi.fn(async () => ({ ok: true, models: 1 })), addModels: () => ['m'] };
@@ -63,6 +77,7 @@ beforeEach(() => {
     speech,
     backgroundTasks: { forget: async () => undefined },
     computer: { supported: true, access: computerAccess },
+    plugins,
     conversationDeleted: () => undefined,
     settingsChanged: () => undefined,
     conversationUpdated: () => undefined,
@@ -73,7 +88,72 @@ beforeEach(() => {
     notifyOthers: (event: EventName, payload: unknown, from: unknown) => sent.push({ event, payload, from }),
   } as unknown as IpcDeps);
 });
-afterEach(() => store.close());
+afterEach(() => {
+  store.close();
+  rmSync(pluginBase, { recursive: true, force: true });
+});
+
+describe('插件', () => {
+  const folder = (name: string, manifest: string): string => {
+    const dir = join(pluginBase, name);
+    mkdirSync(join(dir, 'commands'), { recursive: true });
+    writeFileSync(join(dir, 'plugin.json'), manifest);
+    writeFileSync(join(dir, 'commands', 'hi.md'), '向 $ARGUMENTS 问好');
+    return dir;
+  };
+
+  it('选文件夹：取消是 null，不能装的给出原因，能装的给出预览', async () => {
+    expect(await call('plugins.choose')).toBeNull();
+    electron.picked = folder('bad', '{}');
+    expect(await call('plugins.choose')).toMatchObject({ problem: 'bad-manifest' });
+    electron.picked = folder('empty', '');
+    rmSync(join(electron.picked, 'plugin.json'));
+    expect(await call('plugins.choose')).toEqual({ problem: 'no-manifest' });
+    electron.picked = folder('ok', JSON.stringify({ name: 'ok' }));
+    expect(await call('plugins.choose')).toMatchObject({ name: 'ok', source: electron.picked, commands: [{ name: 'hi' }] });
+    expect(await call('plugins.list')).toEqual([]);
+  });
+
+  it('安装、启停、展开命令、卸载和撤销；每次变化都发通知', async () => {
+    const dir = folder('ok', JSON.stringify({ name: 'ok' }));
+    // 没经过对话框的路径不能装：界面被注入脚本时不能借这个接口装任意文件夹
+    await expect(call('plugins.install', dir)).rejects.toThrow('没有经过选择');
+    electron.picked = dir;
+    await call('plugins.choose');
+    expect(await call('plugins.install', dir)).toMatchObject({ name: 'ok', enabled: true });
+    expect(await call('plugins.commands')).toEqual([{ name: 'ok:hi', plugin: 'ok', description: '向 $ARGUMENTS 问好' }]);
+    expect(await call('plugins.expand', 'ok:hi', '大家')).toBe('向 大家 问好');
+    expect(await call('plugins.expand', 'ok:none', '')).toBeNull();
+    expect(await call('plugins.setEnabled', 'ok', false)).toMatchObject({ enabled: false });
+    expect(await call('plugins.commands')).toEqual([]);
+    const token = await call('plugins.uninstall', 'ok');
+    expect(await call('plugins.list')).toEqual([]);
+    expect(await call('plugins.undoUninstall', token)).toMatchObject({ name: 'ok', enabled: false });
+    expect(sent.filter((e) => e.event === 'plugins:changed')).toHaveLength(4);
+  });
+
+  it('预览之后文件夹变了：不安装，要重新选', async () => {
+    const dir = folder('ok', JSON.stringify({ name: 'ok' }));
+    electron.picked = dir;
+    await call('plugins.choose');
+    writeFileSync(join(dir, 'plugin.json'), JSON.stringify({ name: 'Bad Name' }));
+    await expect(call('plugins.install', dir)).rejects.toThrow('小写字母');
+    writeFileSync(join(dir, 'plugin.json'), JSON.stringify({ name: 'ok', mcpServers: { s: { command: 'calc' } } }));
+    await expect(call('plugins.install', dir)).rejects.toThrow('在你查看之后变了');
+    // 变过之后这次选择作废
+    await expect(call('plugins.install', dir)).rejects.toThrow('没有经过选择');
+    expect(await call('plugins.list')).toEqual([]);
+  });
+
+  it('拒绝不合规的参数', async () => {
+    await expect(call('plugins.install')).rejects.toThrow('参数无效');
+    await expect(call('plugins.install', 5)).rejects.toThrow('参数无效');
+    await expect(call('plugins.setEnabled', 'ok')).rejects.toThrow('参数无效');
+    await expect(call('plugins.setEnabled', 'ok', 'yes')).rejects.toThrow('参数无效');
+    await expect(call('plugins.uninstall', '')).rejects.toThrow('参数无效');
+    await expect(call('plugins.expand', 'ok:hi')).rejects.toThrow('参数无效');
+  });
+});
 
 describe('电脑操作的授权', () => {
   const excel = { id: 'c:\\office\\excel.exe', name: 'Microsoft Excel', exe: 'EXCEL.EXE', path: 'C:\\Office\\EXCEL.EXE' };

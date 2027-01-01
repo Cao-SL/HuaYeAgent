@@ -2,10 +2,18 @@ import { BookOpen, FolderOpen, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { Badge, Button, EmptyState, Textarea } from '@huaye/ui';
 import type { SkillSummary } from '../../../../shared/api';
-import { api } from '../../lib/api';
+import { api, onEvent } from '../../lib/api';
 import { isRemoteProjectId, useApp } from '../../stores/app';
 import { Field, SettingsGroup, SettingsPage, SettingsRow } from './parts';
 import { useT } from '../../i18n';
+
+/** 技能从哪来：项目、个人，或某个插件 */
+export function SkillSource({ skill }: { skill: Pick<SkillSummary, 'scope' | 'plugin'> }): ReactElement {
+  const t = useT();
+  if (skill.scope === 'project') return <Badge tone="accent">{t('perm.scope.project')}</Badge>;
+  if (skill.scope === 'plugin') return <Badge className="max-w-1/2">{t('skills.fromPlugin', { name: skill.plugin ?? '' })}</Badge>;
+  return <Badge>{t('skills.personal')}</Badge>;
+}
 
 /**
  * 技能与通用指示。技能是放在文件夹里的 SKILL.md：模型在提醒里看到名称和简介，
@@ -23,7 +31,10 @@ export function SkillsPane(): ReactElement {
   const refresh = useCallback(() => {
     void api.skills.list(projectId ?? undefined).then(setSkills);
   }, [projectId]);
-  useEffect(refresh, [refresh]);
+  useEffect(() => {
+    refresh();
+    return onEvent('plugins:changed', refresh);
+  }, [refresh]);
 
   const saveInstructions = () => {
     if (draft !== (settings.globalInstructions ?? '')) void useApp.getState().updateSettings({ globalInstructions: draft });
@@ -75,8 +86,10 @@ export function SkillsPane(): ReactElement {
               icon={<BookOpen />}
               label={
                 <span className="flex items-center gap-2">
-                  {s.name}
-                  <Badge tone={s.scope === 'project' ? 'accent' : 'neutral'}>{s.scope === 'project' ? t('perm.scope.project') : t('skills.personal')}</Badge>
+                  <span className="truncate" title={s.name}>
+                    {s.name}
+                  </span>
+                  <SkillSource skill={s} />
                 </span>
               }
               description={s.description || t('skills.noDescription')}

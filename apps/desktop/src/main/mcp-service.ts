@@ -17,8 +17,11 @@ interface McpToolDef {
   annotations?: { readOnlyHint?: boolean; title?: string };
 }
 
+/** 不在数据库里的服务（插件带的）。cwd 是它运行时的工作目录 */
+export type ExtraMcpServer = McpServerRecord & { cwd?: string };
+
 interface Conn {
-  server: McpServerRecord;
+  server: ExtraMcpServer;
   client: Client | null;
   status: McpStatus;
   tools: McpToolDef[];
@@ -51,6 +54,8 @@ export class McpService {
   constructor(
     private readonly store: Store,
     private readonly onStatus: (s: McpStatus[]) => void,
+    /** 插件带的服务：不进数据库，跟着插件装卸和启停 */
+    private readonly extra: () => ExtraMcpServer[] = () => [],
   ) {}
 
   status(): McpStatus[] {
@@ -58,12 +63,31 @@ export class McpService {
   }
 
   async startAll(): Promise<void> {
-    await Promise.all(this.store.listMcpServers().filter((s) => s.enabled).map((s) => this.connect(s)));
+    await Promise.all([...this.store.listMcpServers().filter((s) => s.enabled), ...this.extra()].map((s) => this.connect(s)));
+  }
+
+  /**
+   * 插件变了之后对齐它们的服务：不该在的断开，新来的连上，配置变了的重连。
+   * 用户自己配的服务不动。一次只跑一个，免得连续启停时同一个服务被连两遍。
+   */
+  sync(): Promise<void> {
+    this.syncing = this.syncing.then(() => this.syncOnce()).catch(() => undefined);
+    return this.syncing;
+  }
+
+  private syncing: Promise<void> = Promise.resolve();
+
+  private async syncOnce(): Promise<void> {
+    const want = new Map(this.extra().map((s) => [s.id, s]));
+    const stored = new Set(this.store.listMcpServers().map((s) => s.id));
+    const stale = [...this.conns.values()].filter((c) => !stored.has(c.server.id) && JSON.stringify(want.get(c.server.id)) !== JSON.stringify(c.server));
+    await Promise.all(stale.map((c) => this.disconnect(c.server.id)));
+    await Promise.all([...want.values()].filter((s) => !this.conns.has(s.id)).map((s) => this.connect(s)));
   }
 
   async reconnect(id: string): Promise<void> {
     await this.disconnect(id);
-    const s = this.store.listMcpServers().find((x) => x.id === id);
+    const s = this.store.listMcpServers().find((x) => x.id === id) ?? this.extra().find((x) => x.id === id);
     if (s?.enabled) await this.connect(s);
     this.emit();
   }
@@ -83,7 +107,7 @@ export class McpService {
     this.onStatus(this.status());
   }
 
-  private async connect(server: McpServerRecord): Promise<void> {
+  private async connect(server: ExtraMcpServer): Promise<void> {
     const conn: Conn = { server, client: null, tools: [], status: { id: server.id, state: 'connecting', tools: [] } };
     this.conns.set(server.id, conn);
     this.emit();
@@ -97,6 +121,7 @@ export class McpService {
             command: absoluteCommand(server.command, env),
             args: server.args ?? [],
             env,
+            ...(server.cwd ? { cwd: server.cwd } : {}),
             stderr: 'ignore',
           }),
         );
