@@ -2,7 +2,7 @@ import { createReadStream, mkdirSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { app, BrowserWindow, Menu, net, Notification, protocol, safeStorage } from 'electron';
+import { app, BrowserWindow, Menu, net, Notification, powerSaveBlocker, protocol, safeStorage } from 'electron';
 import { Store, type SecretCodec } from '@huaye/storage';
 import { detectDocker, detectShell } from '@huaye/sandbox';
 import type { EventName, HuayeEvents } from '../shared/api';
@@ -52,6 +52,7 @@ import { appMenuTemplate } from './app-menu';
 import { initMainI18n, mt } from './i18n';
 import { mergeLoginEnv, readLoginShellEnv } from './login-env';
 import { createPrWatcher } from './pr-watch';
+import { KeepAwake } from './keep-awake';
 import { PendingApprovals } from './pending-approvals';
 import { PendingQuestions } from './pending-questions';
 import { QuickAskService } from './quick-ask';
@@ -228,6 +229,14 @@ async function bootstrap(): Promise<void> {
   const approvals = new PendingApprovals();
   const questions = new PendingQuestions((_cid, { questions: [first] }) => {
     if (first && store.getSettings().notifications) notify(mt('notify.question'), first.question);
+    // 提问开始等回答没有对应的运行事件
+    keepAwake.refresh();
+  });
+  const keepAwake = new KeepAwake({
+    // 只拦自动睡眠，屏幕照常可以关
+    blocker: { start: () => powerSaveBlocker.start('prevent-app-suspension'), stop: (id) => powerSaveBlocker.stop(id) },
+    enabled: () => store.getSettings().keepAwake,
+    waitingForUser: (cid) => approvals.of(cid).length > 0 || questions.current(cid) !== undefined,
   });
   const agent = new AgentService({
     store,
@@ -245,6 +254,8 @@ async function bootstrap(): Promise<void> {
     broadcast: (e) => {
       approvals.track(e);
       questions.track(e);
+      // 排在两个跟踪器后面：它要问它们这个会话是不是在等用户
+      keepAwake.track(e);
       send('agent:event', e);
       if (e.type === 'run_end') loops.onRunEnd(e.conversationId, e.reason);
     },
@@ -556,7 +567,10 @@ async function bootstrap(): Promise<void> {
     },
     conversationUpdated: (c) => send('conversation:updated', c),
     conversationDeleted: (id) => send('conversation:deleted', { id }),
-    settingsChanged: (s, from) => send('settings:changed', s, from),
+    settingsChanged: (s, from) => {
+      send('settings:changed', s, from);
+      keepAwake.refresh();
+    },
     notifyOthers: send,
     onLanguageChanged: () => buildAppMenu(),
     onKeybindingsChanged: () => buildAppMenu(),
@@ -637,6 +651,7 @@ async function bootstrap(): Promise<void> {
     // 先停调度再停会话，免得退出途中又启动新的
     scheduler.stop();
     loops.dispose();
+    keepAwake.dispose();
     computerHelper.dispose();
     prWatch.stop();
     quickAsk.stopAll();
