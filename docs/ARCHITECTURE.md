@@ -190,6 +190,7 @@ runClaudeCli(历史, 端点, gate 回调) → 启动 claude -p → stream-json �
 - 桌面端的闸门（`cli-engine.ts`）：`describeCliCall` 把 CLI 的工具调用转成 `ActionDescriptor` → 解析真实路径（含符号链接、`~`、`/c/…`）→ 权限引擎 → 审批 → 审计 → 文件快照 → 放行。认不出的工具按「执行」处理。
 - HuaYe 自有工具和用户的 MCP 工具由本机 MCP 服务提供（`cli-host-tools.ts`，仅监听 127.0.0.1，带一次性令牌）。它只执行闸门刚放行的调用，参数以放行时的为准，不用请求里的。工具的展示内容（`display`）留在宿主侧，按调用 ID 装回 `tool_result`，不经过 CLI。
 - CLI 的 session 状态存 kv `cliSession:<会话ID>`，切换分支、`/clear`、`/compact` 时清空。CLI 自己的配置和会话文件在 `<数据目录>/claude-cli`，与用户的 `~/.claude` 隔离。
+- 插件（`apps/desktop/src/main/plugin-service.ts`，M7-15）：一个文件夹里的技能、斜杠命令、MCP 服务配置，格式取 Claude Code 插件里相同的那部分（`.claude-plugin/plugin.json`、`skills/`、`commands/`、`.mcp.json`）。装到 `<数据目录>/plugins/<名字>`，启用状态存 kv `plugins.state`。不另起一套运行机制，只是给现有的三处多一个来源：技能并进 `SkillsService`（名字 `<插件>:<技能>`），MCP 服务并进 `McpService`（不进数据库，编号 `plugin:<插件>:<服务>`，插件变化后 `sync()` 对齐连接），命令在渲染进程发送前由 `plugins.expand` 展开成普通文字。所以两种引擎都不用改。安全上靠三条：只能安装经系统对话框选过并预览过的文件夹；安装时内容必须和预览时一致；预览里列出 MCP 服务要运行的命令原文。
 
 ### 3.4 权限引擎（packages/permissions）
 
