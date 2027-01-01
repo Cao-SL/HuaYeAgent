@@ -14,6 +14,7 @@ import {
   modelLimitOverridesSchema,
   taskScheduleSchema,
   QuestionResponseSchema,
+  ComputerAccessAnswerSchema,
   MEMORY_CONTENT_MAX,
   MEMORY_DESCRIPTION_MAX,
   MEMORY_MAX_PER_SCOPE,
@@ -42,6 +43,7 @@ import {
   isRemoteProjectPath,
 } from '@huaye/shared';
 import { MemoryStoreError, type Store } from '@huaye/storage';
+import type { ComputerAccess } from './computer/access';
 import { API_SHAPE, EXTRA_DIRS_MAX, SIDE_HISTORY_LIMIT, SIDE_HISTORY_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type EventName, type HuayeApi, type HuayeEvents } from '../shared/api';
 import type { AgentService } from './agent-service';
 import type { AssetStore } from './assets';
@@ -108,6 +110,8 @@ export interface IpcDeps {
   browser: BrowserService;
   devServers: DevServers;
   remote: RemoteProjects;
+  /** 电脑操作：这台电脑上能不能用，以及各会话的授权 */
+  computer: { supported: boolean; access: ComputerAccess };
   /** 远程项目的文件清单缓存（@ 引用） */
   remoteSearch: RemoteFileSearch;
   /** 远程项目里应用自己改了文件：通知界面刷新。不给 paths 表示不知道哪些变了 */
@@ -217,6 +221,7 @@ const settingsPatch = z
     worktreeBranchPrefix: z.string().max(40).regex(/^[A-Za-z0-9._/-]*$/),
     inputSuggestions: z.boolean(),
     memoryEnabled: z.boolean(),
+    computerUse: z.boolean(),
     hooks: z
       .array(hookRule)
       .max(HOOK_MAX_RULES)
@@ -478,6 +483,13 @@ const SCHEMAS: Schemas = {
     list: z.union([z.tuple([]), z.tuple([id.optional()])]) as unknown as z.ZodType<unknown[]>,
     openDir: none,
   },
+  computer: {
+    supported: none,
+    pending: t(id),
+    answer: t(ComputerAccessAnswerSchema),
+    grants: t(id),
+    revoke: t(id, z.string().min(1).max(1024)),
+  },
   memory: {
     list: none,
     save: t(MemoryInputSchema),
@@ -737,6 +749,8 @@ export function registerIpc(d: IpcDeps): void {
       update: async (patch) => {
         const before = store.getSettings();
         const next = store.updateSettings(patch as Parameters<Store['updateSettings']>[0]);
+        // 关掉电脑操作：已经给出去的授权一并作废，等着的申请按拒绝处理
+        if (before.computerUse && !next.computerUse) d.computer.access.clear();
         if (next.language !== before.language) d.onLanguageChanged();
         if (next.theme !== before.theme) applyThemeSource(next.theme);
         d.settingsChanged(next, callerWindow());
@@ -874,6 +888,8 @@ export function registerIpc(d: IpcDeps): void {
         d.loops.remove(cid);
         d.agent.stop(cid);
         void d.backgroundTasks.forget(cid);
+        // 撤销删除能把会话找回来，授权不跟着回来：要看就重新申请
+        d.computer.access.clear(cid);
         const w = callerWindow();
         const token = cleanup.deleteConversation(conv, w ? watchUndoWindow(w) : undefined);
         d.conversationDeleted(cid);
@@ -930,7 +946,8 @@ export function registerIpc(d: IpcDeps): void {
       answerQuestion: async (resp) => d.answerQuestion(resp),
       activeRuns: async () =>
         d.agent.activeRuns().map((r) => {
-          const asking = d.askingQuestion(r.conversationId);
+          // 提问卡和电脑操作的授权卡都是在等用户点
+          const asking = d.askingQuestion(r.conversationId) ?? d.computer.access.current(r.conversationId)?.callId;
           return { ...r, approvals: d.pendingApprovals(r.conversationId), ...(asking ? { asking } : {}) };
         }),
       suggestNext: (cid) => d.quickAsk.suggestNext(cid),
@@ -1220,6 +1237,13 @@ export function registerIpc(d: IpcDeps): void {
         mkdirSync(d.skills.userDir(), { recursive: true });
         await shell.openPath(d.skills.userDir());
       },
+    },
+    computer: {
+      supported: async () => d.computer.supported,
+      pending: async (cid) => d.computer.access.current(cid),
+      answer: async (a) => d.computer.access.answer(a),
+      grants: async (cid) => d.computer.access.grants(cid),
+      revoke: async (cid, appId) => d.computer.access.revoke(cid, appId),
     },
     memory: {
       list: async () => store.listMemories(),

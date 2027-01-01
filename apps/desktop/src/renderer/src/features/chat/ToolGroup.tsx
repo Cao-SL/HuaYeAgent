@@ -1,15 +1,18 @@
-import type { ReactElement } from 'react';
+import { useEffect, type ReactElement } from 'react';
 import { ChevronRight, CircleAlert, ShieldX, TriangleAlert } from 'lucide-react';
 import { Spinner, cn } from '@huaye/ui';
 import type { ToolCallBlock } from '@huaye/shared';
 import { asInput, type ToolCategory } from '../../lib/tool-call';
 import { displayBlocks, splitSteps, summarizeSteps, type ToolStep } from '../../lib/tool-summary';
 import { useT, type MessageKey } from '../../i18n';
-import { useScopedConversationId } from '../../stores/app';
+import { useIsFocusedSide, useScopedConversationId } from '../../stores/app';
 import type { CallReview } from '../../stores/call-reviews';
 import { useChat } from '../../stores/chat';
+import { accessKey, useComputer } from '../../stores/computer';
 import { ChapterDivider } from './ChapterDivider';
 import { chapterPhase, splitChapters, type ChapterSegment } from './chapters';
+import { accessPhase, requestedNames, splitAccess, type AccessSegment } from './computer-access';
+import { AccessCancelled, AccessDecided, ComputerAccessCard } from './ComputerAccessCard';
 import { DisplayBlocks } from './DisplayBlocks';
 import { useExpanded } from './expanded';
 import { LineCount } from './LineCount';
@@ -153,6 +156,27 @@ function QuestionStep({ call, input, tools }: Omit<Extract<CallSegment, { kind: 
   }
 }
 
+function AccessStep({ call, tools }: { call: ToolCallBlock; tools: ToolContextInfo }): ReactElement {
+  const conversationId = useScopedConversationId();
+  const focused = useIsFocusedSide();
+  const pending = useComputer((s) => (conversationId ? s.pending[conversationId] : undefined));
+  const decided = useComputer((s) => (conversationId ? s.decided[accessKey(conversationId, call.id)] : undefined));
+  const step = toStep(call, tools);
+  // 要授权的程序不在参数里，只有主进程知道。窗口刷新后，申请的事件早就发过了，所以出现时先读一次
+  const unsettled = step.status === 'running' || step.status === 'pending';
+  useEffect(() => {
+    if (unsettled && conversationId) void useComputer.getState().refresh(conversationId);
+  }, [unsettled, conversationId]);
+
+  const phase = accessPhase({ callId: call.id, status: step.status, result: step.result, live: !!tools.run, pending, decided });
+  if (phase.kind === 'waiting' && conversationId) {
+    return <ComputerAccessCard conversationId={conversationId} request={phase.request} shortcuts={focused && !tools.run?.approvals.length} />;
+  }
+  if (phase.kind === 'decided') return <AccessDecided block={phase.block} />;
+  if (phase.kind === 'cancelled') return <AccessCancelled names={requestedNames(call)} />;
+  return <Step step={step} tools={tools} />;
+}
+
 function MemoryStep({ call, tools }: { call: ToolCallBlock; tools: ToolContextInfo }): ReactElement {
   const step = toStep(call, tools);
   const phase = memoryPhase(step.status, step.result);
@@ -204,19 +228,22 @@ function OrchestrationStep({ call, tools }: { call: ToolCallBlock; tools: ToolCo
   );
 }
 
-/** 相邻的工具调用。提问、存删记忆、画图、章节标记和编排始终单独显示，它们前后的调用各自成组 */
+/** 相邻的工具调用。提问、电脑操作的授权、存删记忆、画图、章节标记和编排始终单独显示，它们前后的调用各自成组 */
 export function ToolGroup({ calls, tools }: { calls: ToolCallBlock[]; tools: ToolContextInfo }): ReactElement {
   return (
     <>
       {splitQuestions(calls)
-        .flatMap<CallSegment | MemorySegment>((s) => (s.kind === 'calls' ? splitMemoryNotes(s.calls) : [s]))
-        .flatMap<CallSegment | MemorySegment | VisualSegment>((s) => (s.kind === 'calls' ? splitVisuals(s.calls) : [s]))
-        .flatMap<CallSegment | MemorySegment | VisualSegment | ChapterSegment>((s) => (s.kind === 'calls' ? splitChapters(s.calls) : [s]))
-        .flatMap<CallSegment | MemorySegment | VisualSegment | ChapterSegment | OrchestrationSegment>((s) => (s.kind === 'calls' ? splitOrchestrations(s.calls) : [s]))
+        .flatMap<CallSegment | AccessSegment>((s) => (s.kind === 'calls' ? splitAccess(s.calls) : [s]))
+        .flatMap<CallSegment | AccessSegment | MemorySegment>((s) => (s.kind === 'calls' ? splitMemoryNotes(s.calls) : [s]))
+        .flatMap<CallSegment | AccessSegment | MemorySegment | VisualSegment>((s) => (s.kind === 'calls' ? splitVisuals(s.calls) : [s]))
+        .flatMap<CallSegment | AccessSegment | MemorySegment | VisualSegment | ChapterSegment>((s) => (s.kind === 'calls' ? splitChapters(s.calls) : [s]))
+        .flatMap<CallSegment | AccessSegment | MemorySegment | VisualSegment | ChapterSegment | OrchestrationSegment>((s) => (s.kind === 'calls' ? splitOrchestrations(s.calls) : [s]))
         .map((s) => {
           switch (s.kind) {
             case 'question':
               return <QuestionStep key={s.call.id} call={s.call} input={s.input} tools={tools} />;
+            case 'access':
+              return <AccessStep key={s.call.id} call={s.call} tools={tools} />;
             case 'memory':
               return <MemoryStep key={s.call.id} call={s.call} tools={tools} />;
             case 'visual':

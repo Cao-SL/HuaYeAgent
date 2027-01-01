@@ -9,7 +9,7 @@ import type {
   ToolResultBlock,
   Usage,
 } from '@huaye/shared';
-import { isAskUserTool, isHostCheckMessage } from '@huaye/shared';
+import { isAskUserTool, isComputerAccessTool, isHostCheckMessage } from '@huaye/shared';
 import { api } from '../lib/api';
 import { nextReviews, type CallReviews } from './call-reviews';
 import { nextHookNotes, NO_HOOK_NOTES, type HookNotes } from './hook-notes';
@@ -32,6 +32,9 @@ export interface QueuedItem {
 }
 
 const fromInbound = (m: InboundMessage): QueuedItem => ({ ...m, attachments: [] });
+
+/** 停下来等用户在对话里点的工具：提问、申请查看程序窗口 */
+const waitsForUser = (name: string): boolean => isAskUserTool(name) || isComputerAccessTool(name);
 
 /** 每个会话记住多少个已取走的排队 id，见 ChatState.queueGone */
 const GONE_KEPT = 50;
@@ -59,7 +62,7 @@ export interface LiveRun {
   /** callId → 最新进度文本 */
   progress: Record<string, string>;
   approvals: ApprovalRequest[];
-  /** 正等用户回答的提问（调用 id）。侧栏靠它把会话标成「等你回应」 */
+  /** 正等用户回答的提问、正等用户决定的授权申请（调用 id）。侧栏靠它把会话标成「等你回应」 */
   asking: string[];
   /** 已开始执行但尚未返回结果的工具 */
   running: Record<string, number>;
@@ -227,9 +230,11 @@ export const useChat = create<ChatState>((set, get) => ({
     if (research !== researching) set({ research: { ...s.research, [cid]: research } });
     // 编排的进度可能比结果晚到，那时它已经结束，不算在执行
     const orchestrating = e.type === 'orchestration' && !orchestrations[e.callId]?.ended && !run?.running[e.callId] ? e.callId : undefined;
-    const fresh = e.type === 'auto_review' && !e.outcome ? e.callId : orchestrating;
+    // 等用户点的调用会停很久：别的会话里同编号的调用留下的耗时，会让这张卡一直显示成做完了或失败了
+    const asked = e.type === 'tool_call' && waitsForUser(e.call.name) ? e.call.id : undefined;
+    const fresh = e.type === 'auto_review' && !e.outcome ? e.callId : (orchestrating ?? asked);
     if (fresh !== undefined && (fresh in s.durations || s.failedCalls[fresh])) {
-      // 开始审核、开始编排说明这是一次新的调用。编号和以前某次调用重复时，那次的耗时和成败不能算在它头上
+      // 开始审核、开始编排、开始等用户说明这是一次新的调用。编号和以前某次调用重复时，那次的耗时和成败不能算在它头上
       const { [fresh]: _duration, ...durations } = s.durations;
       const { [fresh]: _failed, ...failedCalls } = s.failedCalls;
       set({ durations, failedCalls });
@@ -272,8 +277,8 @@ export const useChat = create<ChatState>((set, get) => ({
         if (run?.live) patchRun({ live: { ...run.live, thinking: run.live.thinking + e.text } });
         break;
       case 'tool_call':
-        if (run?.live) patchRun({ live: { ...run.live, toolCalls: [...run.live.toolCalls, e.call] }, ...(isAskUserTool(e.call.name) ? { asking: [...run.asking, e.call.id] } : {}) });
-        else if (run && isAskUserTool(e.call.name)) patchRun({ asking: [...run.asking, e.call.id] });
+        if (run?.live) patchRun({ live: { ...run.live, toolCalls: [...run.live.toolCalls, e.call] }, ...(waitsForUser(e.call.name) ? { asking: [...run.asking, e.call.id] } : {}) });
+        else if (run && waitsForUser(e.call.name)) patchRun({ asking: [...run.asking, e.call.id] });
         break;
       case 'approval_request':
         if (run) patchRun({ approvals: [...run.approvals, e.request] });
@@ -323,8 +328,16 @@ export const useChat = create<ChatState>((set, get) => ({
         }
         if (run && e.message.role === 'assistant') {
           // 自研引擎不单独发 tool_call 事件，提问只随整条消息到达
-          const asked = e.message.content.flatMap((b) => (b.type === 'tool_call' && isAskUserTool(b.name) && !run.asking.includes(b.id) ? [b.id] : []));
-          if (asked.length) patchRun({ asking: [...(get().runs[cid]?.asking ?? []), ...asked] });
+          const asked = e.message.content.flatMap((b) => (b.type === 'tool_call' && waitsForUser(b.name) && !run.asking.includes(b.id) ? [b.id] : []));
+          if (asked.length) {
+            patchRun({ asking: [...(get().runs[cid]?.asking ?? []), ...asked] });
+            // 同上面 tool_call 那里：别的会话里同编号的调用留下的耗时和成败，不能算在这张等用户点的卡头上
+            const old = get();
+            if (asked.some((id) => id in old.durations || old.failedCalls[id])) {
+              const keep = <T,>(m: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(m).filter(([id]) => !asked.includes(id)));
+              set({ durations: keep(old.durations), failedCalls: keep(old.failedCalls) });
+            }
+          }
         }
         break;
       }

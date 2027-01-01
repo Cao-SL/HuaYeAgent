@@ -31,6 +31,10 @@ import { parseFileUrl, previewMime, resolveInProject, watchProject } from './fil
 import { registerIpc } from './ipc';
 import { localProjectRoot, localProjectRootOrNull, localShellTransport, RemoteChangeBatcher, remoteLocationOf, RemoteProjects } from './remote-projects';
 import { readRemoteBytes, RemoteFileSearch } from './remote-files';
+import { ComputerAccess } from './computer/access';
+import { ComputerHelper } from './computer/helper';
+import { ComputerService } from './computer/service';
+import { computerTools } from './tools/computer-tools';
 import { McpService } from './mcp-service';
 import { MediaService } from './media-service';
 import { SpeechService } from './speech-service';
@@ -278,6 +282,26 @@ async function bootstrap(): Promise<void> {
   );
   registerHostTools(taskTools());
   registerHostTools(askTools(questions));
+  // 电脑操作（ADR 0005）：现在只有 Windows。授权只存在内存里
+  const computerAccess = new ComputerAccess(
+    (conversationId) => send('computer:changed', { conversationId }),
+    (_cid, request) => {
+      if (store.getSettings().notifications) notify(mt('notify.computerAccess'), request.apps.map((a) => a.name).join('、'));
+    },
+  );
+  const computerSupported = process.platform === 'win32';
+  const computerHelper = new ComputerHelper();
+  // 定时任务发起的会话：没有人看着，不提供电脑操作。只记这次启动以来的；重启后授权也都没了
+  const scheduledConversations = new Set<string>();
+  registerHostTools(
+    computerTools({
+      enabled: () => computerSupported && store.getSettings().computerUse,
+      unattended: (cid) => scheduledConversations.has(cid) || !!loops.get(cid),
+      service: new ComputerService(computerHelper),
+      access: computerAccess,
+      selfPath: process.execPath,
+    }),
+  );
   registerHostTools(memoryTools({ store, enabled: () => store.getSettings().memoryEnabled, changed: () => send('memory:changed', null) }));
   registerHostTools(visualTools());
   registerHostTools(chapterTools());
@@ -333,6 +357,7 @@ async function bootstrap(): Promise<void> {
       const chosen = task.providerId && task.model ? { providerId: task.providerId, model: task.model } : { providerId: s.defaultProviderId, model: s.defaultModel };
       if (!chosen.providerId || !chosen.model) throw new Error(mt('error.noModel'));
       const conv = store.createConversation({ title: task.name, projectId: task.projectId, ...chosen, mode: task.mode });
+      scheduledConversations.add(conv.id);
       try {
         // send 会广播 conversation:updated，侧栏随即出现这个会话
         await agent.send({ conversationId: conv.id, text: task.prompt, thinking: s.thinkingEnabled, thinkingEffort: s.thinkingEffort });
@@ -475,6 +500,7 @@ async function bootstrap(): Promise<void> {
     remote,
     remoteSearch,
     remoteChanged,
+    computer: { supported: computerSupported, access: computerAccess },
     media,
     mcp,
     terminal,
@@ -590,6 +616,7 @@ async function bootstrap(): Promise<void> {
     // 先停调度再停会话，免得退出途中又启动新的
     scheduler.stop();
     loops.dispose();
+    computerHelper.dispose();
     prWatch.stop();
     quickAsk.stopAll();
     agent.stopAll();

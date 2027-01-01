@@ -9,6 +9,9 @@ import type {
   ApprovalRequest,
   ApprovalResponse,
   QuestionResponse,
+  ComputerAccessAnswer,
+  ComputerAccessRequest,
+  ComputerApp,
   MemoryInput,
   MemoryRecord,
   LoopChange,
@@ -655,6 +658,19 @@ export interface HuayeApi {
     /** 撤销删除：把刚删掉的那条原样放回去 */
     restore(record: MemoryRecord): Promise<void>;
   };
+  /** 电脑操作（ADR 0005）：授权只在一个会话里有效，存在主进程的内存里 */
+  computer: {
+    /** 这台电脑上能不能用（现在只有 Windows） */
+    supported(): Promise<boolean>;
+    /** 这个会话里正在等用户决定的授权申请 */
+    pending(conversationId: string): Promise<ComputerAccessRequest | null>;
+    /** 用户的决定；申请已经不在了（运行被停止、点了两次）返回 false */
+    answer(answer: ComputerAccessAnswer): Promise<boolean>;
+    /** 这个会话已经授权的程序 */
+    grants(conversationId: string): Promise<ComputerApp[]>;
+    /** 撤回一个程序的授权 */
+    revoke(conversationId: string, appId: string): Promise<void>;
+  };
   research: {
     /** 用这个模型现在能不能做深度研究：要配置了搜索服务，模型要能用工具 */
     availability(providerId: string, model: string): Promise<ResearchAvailability>;
@@ -812,6 +828,8 @@ export interface HuayeEvents {
   'loops:changed': LoopChange;
   /** 记忆增删改了（AI 存的，或任何窗口里改的）；列表要重新拉取 */
   'memory:changed': null;
+  /** 这个会话的电脑操作授权变了：有新的申请在等、申请有了结果、授权被撤回 */
+  'computer:changed': { conversationId: string };
   'browser:state': BrowserState;
   /** AI 打开了网页，把浏览器面板显示出来 */
   'browser:reveal': { conversationId: string };
@@ -864,6 +882,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   mcp: ['list', 'upsert', 'delete', 'status', 'reconnect'],
   skills: ['list', 'openDir'],
   memory: ['list', 'save', 'delete', 'restore'],
+  computer: ['supported', 'pending', 'answer', 'grants', 'revoke'],
   cli: ['info', 'checkLatest', 'update'],
   updates: ['check', 'status', 'install'],
   usage: ['report', 'conversation', 'requests'],

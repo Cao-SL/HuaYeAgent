@@ -3,7 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import { cn } from '@huaye/ui';
 import { api } from '../../../lib/api';
 
-export type CardId = 'environment' | 'pr' | 'changes' | 'context' | 'plan' | 'memory';
+export type CardId = 'environment' | 'pr' | 'computer' | 'changes' | 'context' | 'plan' | 'memory';
 
 const KV_KEY = 'ui.details';
 

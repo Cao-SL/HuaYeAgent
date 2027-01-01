@@ -178,6 +178,8 @@ export interface AppSettings {
   inputSuggestions: boolean;
   /** 记忆：跨会话带上已存的笔记，并允许 AI 存新的。关掉后两样都停，已存的不删 */
   memoryEnabled: boolean;
+  /** 电脑操作：AI 可以申请查看本机上别的程序的窗口（ADR 0005）。默认关；关着时这组工具不提供给模型 */
+  computerUse: boolean;
 }
 
 /** 单轮最大步数：默认值与设置里可选的档位。编程任务一次只调一个工具很常见，50 步不够用 */
@@ -199,6 +201,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   worktreeBranchPrefix: 'huaye/',
   inputSuggestions: true,
   memoryEnabled: true,
+  computerUse: false,
 };
 
 /**

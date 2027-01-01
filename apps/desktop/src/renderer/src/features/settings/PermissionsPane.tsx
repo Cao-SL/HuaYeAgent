@@ -7,6 +7,7 @@ import { api } from '../../lib/api';
 import { topProjects } from '../../lib/worktree';
 import { useApp } from '../../stores/app';
 import { getLanguage, useT, type MessageKey } from '../../i18n';
+import { ComputerAccessGroup } from './ComputerAccessGroup';
 import { chatModelOptions, modeDetail, modeLabel, modelKey, MODE_TONES, parseModelKey } from './constants';
 import { deleteWithUndo, errorMessage, groupRowClass, SettingsGroup, SettingsPage, SettingsRow, usePendingDeletes } from './parts';
 
@@ -43,6 +44,7 @@ export function PermissionsPane(): ReactElement {
     <SettingsPage title={t('settings.tab.permissions')} description={t('perm.description')}>
       <ModesGroup />
       <AutoModeGroup />
+      <ComputerAccessGroup />
       <RulesGroup />
       <AuditGroup />
     </SettingsPage>
