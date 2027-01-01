@@ -34,15 +34,6 @@ describe('buildInitPrompt', () => {
     expect(p).not.toContain('\n\n\n');
   });
 
-  it('不知道有没有说明文件：让 AI 先看，有就改进、没有才新建', () => {
-    const p = buildInitPrompt(null);
-    expect(p).toContain('AGENTS.md、CLAUDE.md、.huaye/instructions.md');
-    expect(p).toContain(`都没有：新建 ${NEW_MEMORY_FILE}`);
-    expect(p).toContain('不要另建');
-    expect(p).toContain('不要整篇重写');
-    expect(p).toContain('先调查，再动笔');
-  });
-
   it('有多个说明文件：只改应用会读的第一个，其余的不动', () => {
     const p = buildInitPrompt(['AGENTS.md', 'CLAUDE.md', '.huaye/instructions.md']);
     expect(p).toContain('已经有项目说明 AGENTS.md');

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type ReactElement } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactElement } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -34,7 +34,8 @@ import {
 } from '@huaye/ui';
 import type { GitStatus } from '../../../../shared/api';
 import { api, onEvent } from '../../lib/api';
-import { useActiveConversation, useApp } from '../../stores/app';
+import { serialQueue, singleFlight } from '../../lib/single-flight';
+import { useActiveConversation, useApp, useIsRemoteProject } from '../../stores/app';
 import {
   DetailHeader,
   FileIcon,
@@ -123,11 +124,15 @@ export function GitTab(props: { projectId: string; active: boolean }): ReactElem
 function GitChanges({ projectId, active }: { projectId: string; active: boolean }): ReactElement {
   const t = useT();
   const conversationId = useActiveConversation()?.id;
+  const remote = useIsRemoteProject(projectId);
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessageState] = useState(() => messages.get(projectId) ?? '');
   const [committing, setCommitting] = useState(false);
   const [initing, setIniting] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [branchesOpen, setBranchesOpen] = useState(false);
   const [busyPaths, setBusyPaths] = useState<Set<string>>(() => new Set());
   const [target, setTarget] = useState<{ path: string; staged: boolean } | null>(null);
   const [branches, setBranches] = useState<{ current: string; all: string[] } | null>(null);
@@ -154,14 +159,30 @@ function GitChanges({ projectId, active }: { projectId: string; active: boolean 
     messages.set(projectId, v);
   };
 
-  const reload = useCallback(async () => {
-    try {
-      setStatus(await api.git.status(projectId));
-      setError(null);
-    } catch (e) {
-      setError(errMsg(e));
-    }
-  }, [projectId]);
+  /** 读不出来时返回原因。远程项目里读一次要一两秒，这期间又来的几次合成一次 */
+  const reload = useMemo(
+    () =>
+      singleFlight(async (): Promise<string | undefined> => {
+        setLoading(true);
+        try {
+          setStatus(await api.git.status(projectId));
+          setError(null);
+          return undefined;
+        } catch (e) {
+          setError(errMsg(e));
+          return errMsg(e);
+        } finally {
+          setLoading(false);
+        }
+      }),
+    [projectId],
+  );
+
+  /** 已经有内容时读失败不会换掉内容，所以手动刷新要另外提示 */
+  const refreshNow = async (): Promise<void> => {
+    const reason = await reload();
+    if (reason) toast.error(t('git.loadFailed'), { description: reason });
+  };
 
   useEffect(() => {
     if (active) void reload();
@@ -176,57 +197,84 @@ function GitChanges({ projectId, active }: { projectId: string; active: boolean 
     });
   }, [active, projectId, reloadSoon]);
 
-  // 用户可能在外部终端 / IDE 里 commit、切分支：窗口重新获得焦点时同步
+  // 用户可能在外部终端 / IDE 里 commit、切分支：窗口重新获得焦点时同步。
+  // 远程项目不这样做：每查一次状态是一次新的连接，切回窗口就连一次太重，那边改的由「刷新」来
   useEffect(() => {
-    if (!active) return;
+    if (!active || remote) return;
     const onFocus = (): void => reloadSoon();
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [active, reloadSoon]);
+  }, [active, remote, reloadSoon]);
 
-  const withBusy = async (paths: string[], fn: () => Promise<void>, fail: string): Promise<void> => {
+  // 改动仓库的命令排队做：远程的一条要一两秒，接着点下一个文件时上一条还没完，git 会因为 index.lock 报错
+  const [enqueue] = useState(serialQueue);
+
+  const withBusy = async (all: string[], fn: (paths: string[]) => Promise<void>, fail: string): Promise<void> => {
+    const paths = all.filter((p) => !busyPaths.has(p));
+    if (paths.length === 0) return;
     setBusyPaths((prev) => new Set([...prev, ...paths]));
-    await attempt(fn, fail);
+    await attempt(() => enqueue(() => fn(paths)), fail);
+    // 等列表更新了再放开：放早了，这一行还在原来的位置上，会被再点一次
+    await reload();
     setBusyPaths((prev) => {
       const next = new Set(prev);
       for (const p of paths) next.delete(p);
       return next;
     });
-    await reload();
   };
-  const stage = (paths: string[]): Promise<void> => withBusy(paths, () => api.git.stage(projectId, paths), t('git.stageFailed'));
-  const unstage = (paths: string[]): Promise<void> =>
-    withBusy(paths, () => api.git.unstage(projectId, paths), t('git.unstageFailed'));
+  const stage = (all: string[]): Promise<void> => withBusy(all, (paths) => api.git.stage(projectId, paths), t('git.stageFailed'));
+  const unstage = (all: string[]): Promise<void> => withBusy(all, (paths) => api.git.unstage(projectId, paths), t('git.unstageFailed'));
+  /** 还在暂存时不能提交：列表没更新，会被当成「没有暂存内容」而把全部改动都提交掉。本机很快，不值得让按钮闪一下 */
+  const staging = remote && busyPaths.size > 0;
 
   const { staged, changes } = status ? split(status) : { staged: [], changes: [] };
 
   const commit = async (): Promise<void> => {
     const msg = message.trim();
-    if (!msg || committing) return;
+    if (!msg || committing || staging) return;
     if (staged.length === 0 && changes.length === 0) return;
     setCommitting(true);
-    const ok = await attempt(async () => {
-      // 没有暂存内容时等同“全部暂存并提交”，省去一步常见操作
-      if (staged.length === 0) await api.git.stage(projectId, changes.map((c) => c.path));
-      await api.git.commit(projectId, msg);
-      return true;
-    }, t('git.commitFailed'));
-    setCommitting(false);
+    const ok = await attempt(
+      () =>
+        enqueue(async () => {
+          // 没有暂存内容时等同“全部暂存并提交”，省去一步常见操作
+          if (staged.length === 0) await api.git.stage(projectId, changes.map((c) => c.path));
+          await api.git.commit(projectId, msg);
+          return true;
+        }),
+      t('git.commitFailed'),
+    );
     if (ok) {
       setMessage('');
       toast.success(t('git.committed'), { description: msg.split('\n')[0] });
     }
     await reload();
+    setCommitting(false);
   };
 
   const checkout = async (branch: string): Promise<void> => {
-    if (branch === status?.branch) return;
-    const ok = await attempt(async () => {
-      await api.git.checkout(projectId, branch);
-      return true;
-    }, t('git.checkoutFailed'));
+    if (branch === status?.branch || switching) return;
+    setSwitching(true);
+    const ok = await attempt(
+      () =>
+        enqueue(async () => {
+          await api.git.checkout(projectId, branch);
+          return true;
+        }),
+      t('git.checkoutFailed'),
+    );
     if (ok) toast.success(t('git.checkedOut', { branch }));
     await reload();
+    setSwitching(false);
+  };
+
+  const openBranches = async (open: boolean): Promise<void> => {
+    setBranchesOpen(open);
+    if (!open) return;
+    const next = await attempt(() => api.git.branches(projectId), t('git.branchesFailed'));
+    if (next) setBranches(next);
+    // 一次都没读到过：收起来，不留一个一直转圈的菜单
+    else if (branches === null) setBranchesOpen(false);
   };
 
   if (target) {
@@ -250,7 +298,11 @@ function GitChanges({ projectId, active }: { projectId: string; active: boolean 
         icon={<FolderGit2 />}
         title={t('git.loadFailed')}
         description={error}
-        action={<Button onClick={() => void reload()}>{t('common.retry')}</Button>}
+        action={
+          <Button loading={loading} onClick={() => void reload()}>
+            {t('common.retry')}
+          </Button>
+        }
       />
     );
   }
@@ -263,28 +315,36 @@ function GitChanges({ projectId, active }: { projectId: string; active: boolean 
         title={t('git.notRepo')}
         description={t('git.notRepo.desc')}
         action={
-          <Button
-            variant="primary"
-            loading={initing}
-            onClick={async () => {
-              setIniting(true);
-              const ok = await attempt(async () => {
-                await api.git.init(projectId);
-                return true;
-              }, t('git.initFailed'));
-              setIniting(false);
-              if (ok) toast.success(t('git.initialized'));
-              await reload();
-            }}
-          >
-            {t('git.init')}
-          </Button>
+          <>
+            <Button
+              variant="primary"
+              loading={initing}
+              onClick={async () => {
+                setIniting(true);
+                const ok = await attempt(async () => {
+                  await api.git.init(projectId);
+                  return true;
+                }, t('git.initFailed'));
+                if (ok) toast.success(t('git.initialized'));
+                await reload();
+                setIniting(false);
+              }}
+            >
+              {t('git.init')}
+            </Button>
+            {/* 这里没有工具栏；在远程的终端里建好仓库之后要有办法重新读 */}
+            {remote && (
+              <Button icon={<RefreshCw />} loading={loading && !initing} onClick={() => void refreshNow()}>
+                {t('common.refresh')}
+              </Button>
+            )}
+          </>
         }
       />
     );
   }
 
-  const canCommit = message.trim() !== '' && (staged.length > 0 || changes.length > 0);
+  const canCommit = !staging && message.trim() !== '' && (staged.length > 0 || changes.length > 0);
   const commitLabel = staged.length > 0 ? t('git.commitFiles', { count: staged.length }) : t('git.commitAll');
 
   return (
@@ -292,13 +352,9 @@ function GitChanges({ projectId, active }: { projectId: string; active: boolean 
     // 只用 order 换位置、不动节点：挪动节点会重新读取 PR，输入框也会丢掉焦点。reading-flow 让 Tab 键按看到的顺序走
     <div ref={setRoot} className={cn('flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto', compact && 'scroll-pt-9 [reading-flow:flex-visual]')}>
       <Toolbar>
-        <DropdownMenu
-          onOpenChange={(o) => {
-            if (o) void attempt(() => api.git.branches(projectId), t('git.branchesFailed')).then((b) => b && setBranches(b));
-          }}
-        >
+        <DropdownMenu open={branchesOpen} onOpenChange={(o) => void openBranches(o)}>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" icon={<GitBranch />} iconRight={<ChevronDown />} className="min-w-0 max-w-56">
+            <Button variant="ghost" size="sm" icon={<GitBranch />} loading={remote && switching} iconRight={<ChevronDown />} className="min-w-0 max-w-56">
               <span className="truncate">{status?.branch ?? t('git.noBranch')}</span>
             </Button>
           </DropdownMenuTrigger>
@@ -332,10 +388,11 @@ function GitChanges({ projectId, active }: { projectId: string; active: boolean 
           </span>
         ) : null}
         <span className="flex-1" />
-        <IconButton label={t('common.refresh')} size="sm" icon={<RefreshCw />} onClick={() => void reload()} />
+        <IconButton label={t('common.refresh')} size="sm" icon={<RefreshCw />} loading={remote && loading} onClick={() => void refreshNow()} />
       </Toolbar>
 
-      <PrArea layout={layout} projectId={projectId} conversationId={conversationId} />
+      {/* 远程项目看不了 PR，会话详情里有一句说明，这里不再占地方 */}
+      {!remote && <PrArea layout={layout} projectId={projectId} conversationId={conversationId} />}
 
       {/* 提交说明很长时先压缩输入框（压缩后里面要能滚动），给文件列表留出位置 */}
       <div
@@ -390,6 +447,7 @@ function GitChanges({ projectId, active }: { projectId: string; active: boolean 
                     label={t('git.unstageAll')}
                     size="xs"
                     icon={<Minus />}
+                    disabled={staged.every((s) => busyPaths.has(s.path))}
                     onClick={() => void unstage(staged.map((s) => s.path))}
                   />
                 }
@@ -418,6 +476,7 @@ function GitChanges({ projectId, active }: { projectId: string; active: boolean 
                     label={t('git.stageAll')}
                     size="xs"
                     icon={<Plus />}
+                    disabled={changes.every((c) => busyPaths.has(c.path))}
                     onClick={() => void stage(changes.map((c) => c.path))}
                   />
                 }

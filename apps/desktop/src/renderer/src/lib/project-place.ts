@@ -31,3 +31,28 @@ export function remotePlace(project: WithPath | undefined): RemotePlace | undefi
 }
 
 export const isRemoteProject = (project: WithPath | undefined): boolean => remotePlace(project) !== undefined;
+
+/**
+ * 工具调用里的文件路径 → 文件面板能打开的路径；打不开时为 undefined。
+ *
+ * 本机项目原样返回，主进程认得绝对路径。远程项目的文件接口只收项目相对路径，而模型常给绝对路径，
+ * 所以在这里换算；项目之外的（/etc/hosts、~/…）面板打不开。
+ */
+export function panelFilePath(project: WithPath | undefined, path: string): string | undefined {
+  const root = remotePlace(project)?.root;
+  if (root === undefined) return path;
+  if (/^~(?:\/|$)/.test(path)) return undefined;
+  const base = posixSegments(root);
+  const target = posixSegments(path.startsWith('/') ? path : `${root}/${path}`);
+  return target.length > base.length && base.every((seg, i) => seg === target[i]) ? target.slice(base.length).join('/') : undefined;
+}
+
+/** 绝对路径拆成各段，`.` 和 `..` 已经算掉 */
+function posixSegments(path: string): string[] {
+  const out: string[] = [];
+  for (const seg of path.split('/')) {
+    if (seg === '..') out.pop();
+    else if (seg && seg !== '.') out.push(seg);
+  }
+  return out;
+}

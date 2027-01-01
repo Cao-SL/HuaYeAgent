@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdirSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { BrowserWindow, dialog, ipcMain, Notification, shell, type WebContents } from 'electron';
 import { z } from 'zod';
@@ -31,6 +32,7 @@ import {
   type ApprovalRequest,
   type CanonicalMessage,
   type ConversationRecord,
+  type GuardedFs,
   type HookRule,
   type MemoryRecord,
   type PermissionMode,
@@ -49,7 +51,19 @@ import { createEntry, listDir, locateInProject, readApprovalTarget,
   readProjectPdf, renameEntry, searchFiles, writeProjectFile } from './files';
 import { planLocalLink } from './local-link';
 import { memoryOwnerId } from './memory-context';
-import { gitBranches, gitCheckout, gitCommit, gitInit, gitShow, gitStage, gitStatus, gitUnstage } from './git';
+import { gitBranches, gitCheckout, gitCommit, gitInit, gitShow, gitStage, gitStatus, gitUnstage, remoteGit, type GitWhere } from './git';
+import {
+  createRemoteEntry,
+  deleteRemoteEntry,
+  listRemoteDir,
+  previewRemoteDocument,
+  readRemoteFile,
+  readRemotePdf,
+  RemoteMissingError,
+  renameRemoteEntry,
+  writeRemoteFile,
+  type RemoteFileSearch,
+} from './remote-files';
 import type { McpService } from './mcp-service';
 import type { SkillsService } from './skills-service';
 import type { MediaService } from './media-service';
@@ -94,6 +108,10 @@ export interface IpcDeps {
   browser: BrowserService;
   devServers: DevServers;
   remote: RemoteProjects;
+  /** 远程项目的文件清单缓存（@ 引用） */
+  remoteSearch: RemoteFileSearch;
+  /** 远程项目里应用自己改了文件：通知界面刷新。不给 paths 表示不知道哪些变了 */
+  remoteChanged(projectId: string, paths?: string[]): void;
   dataDir: string;
   getWindow(): BrowserWindow | null;
   /** 会话里还在等批准的请求 */
@@ -641,9 +659,25 @@ export function registerIpc(d: IpcDeps): void {
   const projectRoot = (projectId: string): string => {
     const p = store.getProject(projectId);
     if (!p) throw new Error(mt('error.projectMissing'));
-    // 远程项目没有本机目录：下面用到它的功能（文件、Git、终端等）对远程项目一律报「暂不支持」
+    // 远程项目没有本机目录：下面用到它的功能（工作树、PR、开发服务器等）对远程项目一律报「暂不支持」
     return localProjectRoot(p);
   };
+
+  /** 远程项目的文件接口；本机项目为 null。key 是项目的位置串，给文件清单的缓存用 */
+  const remoteFiles = async (projectId: string): Promise<{ fs: GuardedFs; key: string } | null> => {
+    const p = store.getProject(projectId);
+    const location = remoteLocationOf(p);
+    return p && location ? { fs: await d.remote.fs(location), key: p.path } : null;
+  };
+
+  /** 在哪里跑 git：本机项目是目录，远程项目经远程的执行器 */
+  const gitAt = async (projectId: string): Promise<GitWhere> => {
+    const location = remoteLocationOf(store.getProject(projectId));
+    if (!location) return projectRoot(projectId);
+    const rt = await d.remote.runtime(location);
+    return remoteGit(d.remote.executorOf(rt), rt.root);
+  };
+  const isRemote = (projectId: string): boolean => !!remoteLocationOf(store.getProject(projectId));
 
   /** 选一个要添加到会话的文件夹；取消返回 null */
   const chooseExtraDir = async (): Promise<string | null> => {
@@ -953,20 +987,54 @@ export function registerIpc(d: IpcDeps): void {
       },
     },
     files: {
-      list: async (pid, dir) => listDir(projectRoot(pid), dir),
-      read: async (pid, p) => readProjectFile(projectRoot(pid), p),
+      list: async (pid, dir) => {
+        const r = await remoteFiles(pid);
+        return r ? listRemoteDir(r.fs, dir) : listDir(projectRoot(pid), dir);
+      },
+      read: async (pid, p) => {
+        const r = await remoteFiles(pid);
+        return r ? readRemoteFile(r.fs, p) : readProjectFile(projectRoot(pid), p);
+      },
       readForApproval: async (cid, requestId) => {
         const request = d.pendingApprovals(cid).find((r) => r.id === requestId);
         const pid = store.getConversation(cid)?.projectId;
         const location = remoteLocationOf(pid ? store.getProject(pid) : undefined);
         return location ? readRemoteApprovalTarget(await d.remote.fs(location), request) : readApprovalTarget(request);
       },
-      readPdf: async (pid, p) => readProjectPdf(projectRoot(pid), p),
-      previewDocument: async (pid, p) => previewProjectDocument(projectRoot(pid), p),
-      write: async (pid, p, content) => writeProjectFile(projectRoot(pid), p, content),
-      create: async (pid, p, type) => createEntry(projectRoot(pid), p, type),
-      rename: async (pid, from, to) => renameEntry(projectRoot(pid), from, to),
+      readPdf: async (pid, p) => {
+        const r = await remoteFiles(pid);
+        return r ? readRemotePdf(r.fs, p) : readProjectPdf(projectRoot(pid), p);
+      },
+      previewDocument: async (pid, p) => {
+        const r = await remoteFiles(pid);
+        return r ? previewRemoteDocument(r.fs, p) : previewProjectDocument(projectRoot(pid), p);
+      },
+      // 远程没有文件监听，下面几个写操作做完后自己通知一声
+      write: async (pid, p, content) => {
+        const r = await remoteFiles(pid);
+        if (!r) return writeProjectFile(projectRoot(pid), p, content);
+        await writeRemoteFile(r.fs, p, content);
+        d.remoteChanged(pid, [p]);
+      },
+      create: async (pid, p, type) => {
+        const r = await remoteFiles(pid);
+        if (!r) return createEntry(projectRoot(pid), p, type);
+        await createRemoteEntry(r.fs, p, type);
+        d.remoteChanged(pid, [p]);
+      },
+      rename: async (pid, from, to) => {
+        const r = await remoteFiles(pid);
+        if (!r) return renameEntry(projectRoot(pid), from, to);
+        await renameRemoteEntry(r.fs, from, to);
+        d.remoteChanged(pid, [from, to]);
+      },
       delete: async (pid, p) => {
+        const r = await remoteFiles(pid);
+        if (r) {
+          // 远程没有回收站，是直接删；界面上先做了就地的二次确认
+          await deleteRemoteEntry(r.fs, p);
+          return d.remoteChanged(pid, [p]);
+        }
         const abs = await locateInProject(projectRoot(pid), p);
         // 移到回收站而不是永久删除，误删可恢复
         await shell.trashItem(abs);
@@ -977,7 +1045,10 @@ export function registerIpc(d: IpcDeps): void {
         // 没有关联程序时 openPath 返回错误文本而不是抛错：退回到在文件夹中定位
         if (await shell.openPath(abs)) shell.showItemInFolder(abs);
       },
-      search: async (pid, q) => searchFiles(projectRoot(pid), q),
+      search: async (pid, q) => {
+        const r = await remoteFiles(pid);
+        return r ? d.remoteSearch.search(r.key, r.fs, q) : searchFiles(projectRoot(pid), q);
+      },
       openLink: async (cid, href) => {
         const conv = store.getConversation(cid);
         const project = conv?.projectId ? store.getProject(conv.projectId) : undefined;
@@ -1080,26 +1151,40 @@ export function registerIpc(d: IpcDeps): void {
       summary: (cid, runId) => d.checkpoints.summary(cid, runId),
     },
     git: {
-      status: async (pid) => gitStatus(projectRoot(pid)),
+      status: async (pid) => gitStatus(await gitAt(pid)),
       diff: async (pid, p, staged) => {
-        const root = projectRoot(pid);
-        const before = await gitShow(root, 'HEAD', p).catch(() => '');
-        let after: string;
-        if (staged) after = await gitShow(root, '', p).catch(() => '');
-        else after = (await readProjectFile(root, p).catch(() => ({ content: '' }))).content;
+        const where = await gitAt(pid);
+        const current = async (): Promise<string> => {
+          const r = await remoteFiles(pid);
+          if (!r) return (await readProjectFile(projectRoot(pid), p).catch(() => ({ content: '' }))).content;
+          // 文件删掉了是正常情况；读不到别的原因（连不上）要报出来，不然对比会显示成整个文件被删
+          return (await readRemoteFile(r.fs, p).catch((e: unknown) => (e instanceof RemoteMissingError ? { content: '' } : Promise.reject(e)))).content;
+        };
+        // 两边各是一次往返（远程是各一次连接），一起发
+        const [before, after] = await Promise.all([gitShow(where, 'HEAD', p), staged ? gitShow(where, '', p) : current()]);
         return { before, after };
       },
-      stage: async (pid, paths) => gitStage(projectRoot(pid), paths),
-      unstage: async (pid, paths) => gitUnstage(projectRoot(pid), paths),
-      commit: async (pid, msg) => gitCommit(projectRoot(pid), msg),
-      branches: async (pid) => gitBranches(projectRoot(pid)),
-      checkout: async (pid, b) => gitCheckout(projectRoot(pid), b),
-      init: async (pid) => gitInit(projectRoot(pid)),
+      stage: async (pid, paths) => gitStage(await gitAt(pid), paths),
+      unstage: async (pid, paths) => gitUnstage(await gitAt(pid), paths),
+      commit: async (pid, msg) => gitCommit(await gitAt(pid), msg),
+      branches: async (pid) => gitBranches(await gitAt(pid)),
+      checkout: async (pid, b) => {
+        await gitCheckout(await gitAt(pid), b);
+        // 切分支会换掉一批文件；本机靠文件监听，远程要自己说
+        if (isRemote(pid)) d.remoteChanged(pid);
+      },
+      init: async (pid) => {
+        await gitInit(await gitAt(pid));
+        if (isRemote(pid)) d.remoteChanged(pid);
+      },
     },
     terminal: {
       create: async (pid) => {
-        const cwd = pid ? projectRoot(pid) : join(d.dataDir, 'workspace');
-        const tid = d.terminal.create(cwd);
+        const location = pid ? remoteLocationOf(store.getProject(pid)) : undefined;
+        // 远程项目：在本机的伪终端里启动 ssh / wsl.exe，连上后进到项目目录。本机这一头的工作目录用主目录就行
+        const tid = location
+          ? d.terminal.create(homedir(), d.remote.terminalLaunch(location))
+          : d.terminal.create(pid ? projectRoot(pid) : join(d.dataDir, 'workspace'));
         const w = callerWindow();
         if (w) ownTerminal(w, tid);
         if (pid) terminalProjects.set(tid, pid);

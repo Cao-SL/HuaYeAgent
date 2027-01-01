@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import type { SpawnFn } from '../process-runner';
 import { resolveProgram, system32 } from '../win-program';
-import { remoteCommandLine, type RemoteTarget } from './target';
+import { interactiveCommandLine, remoteCommandLine, type RemoteTarget } from './target';
 
 /** 怎样得到一个在目标上运行的 sh：标准输入输出都接成管道，脚本从标准输入送进去 */
 export interface RemoteTransport {
@@ -53,4 +53,10 @@ export function createTransport(target: RemoteTarget, opts: CreateTransportOptio
         detached: platform !== 'win32',
       }),
   };
+}
+
+/** 终端要启动的程序：本机的 ssh / wsl.exe 的绝对路径和参数（见 interactiveCommandLine） */
+export function interactiveProgram(target: RemoteTarget, platform: NodeJS.Platform = process.platform): { file: string; args: string[]; env: Record<string, string> } {
+  const line = interactiveCommandLine(target);
+  return { file: locate(line.program, platform), args: line.args, env: line.env };
 }

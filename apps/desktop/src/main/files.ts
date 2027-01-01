@@ -95,7 +95,7 @@ export async function listDir(root: string, dir: string): Promise<FileNode[]> {
   return nodes.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, 'zh-CN') : a.type === 'dir' ? -1 : 1));
 }
 
-function looksBinary(buf: Buffer): boolean {
+export function looksBinary(buf: Buffer): boolean {
   const n = Math.min(buf.length, 8000);
   for (let i = 0; i < n; i++) if (buf[i] === 0) return true;
   return false;
@@ -131,17 +131,28 @@ export async function readRemoteApprovalTarget(
 ): Promise<{ content: string; binary: boolean; size: number } | null> {
   const target = request?.action.kind === 'write' ? request.action.paths?.[0] : undefined;
   if (!target || !target.startsWith('/')) throw new Error('approval has no file to preview');
-  const s = await fs.stat(target);
+  return readTextThroughFs(fs, target);
+}
+
+/** 经文件接口读一个文本文件（远程项目）；不存在或不是普通文件时为 null */
+export async function readTextThroughFs(
+  fs: Pick<GuardedFs, 'stat' | 'readBytes'>,
+  path: string,
+): Promise<{ content: string; binary: boolean; size: number } | null> {
+  const s = await fs.stat(path);
   if (!s || s.type !== 'file') return null;
-  if (s.size > 5 * 1024 * 1024) return { content: '', binary: true, size: s.size };
-  const buf = Buffer.from(await fs.readBytes(target));
+  if (s.size > TEXT_MAX_BYTES) return { content: '', binary: true, size: s.size };
+  const buf = Buffer.from(await fs.readBytes(path));
   if (looksBinary(buf)) return { content: '', binary: true, size: s.size };
   return { content: buf.toString('utf8'), binary: false, size: s.size };
 }
 
+/** 超过这个大小的不当文本读进界面 */
+const TEXT_MAX_BYTES = 5 * 1024 * 1024;
+
 async function readTextFile(abs: string): Promise<{ content: string; binary: boolean; size: number }> {
   const s = await stat(abs);
-  if (s.size > 5 * 1024 * 1024) return { content: '', binary: true, size: s.size };
+  if (s.size > TEXT_MAX_BYTES) return { content: '', binary: true, size: s.size };
   const buf = await readFile(abs);
   if (looksBinary(buf)) return { content: '', binary: true, size: s.size };
   return { content: buf.toString('utf8'), binary: false, size: s.size };
@@ -313,12 +324,16 @@ export async function readProjectPdf(root: string, rel: string): Promise<Uint8Ar
 
 /** Word / Excel 的只读预览：解析在主进程做，界面只拿结果 */
 export async function previewProjectDocument(root: string, rel: string): Promise<DocumentPreview> {
+  const abs = await locateInProject(root, rel);
+  return previewDocument(rel, async () => (await stat(abs)).size, async () => new Uint8Array(await readFile(abs)));
+}
+
+/** 文件从哪里来由调用方给（本机读盘，远程经文件接口），种类、大小上限和解析在这里 */
+export async function previewDocument(rel: string, size: () => Promise<number>, read: () => Promise<Uint8Array>): Promise<DocumentPreview> {
   const kind = documentKindOf(rel);
   if (kind !== 'docx' && kind !== 'xlsx') throw new Error(`不是 Word 或 Excel 文件：${rel}`);
-  const abs = await locateInProject(root, rel);
-  const s = await stat(abs);
-  if (s.size > DOCUMENT_MAX_BYTES) throw new Error(`文件超过 ${DOCUMENT_MAX_BYTES / 1024 / 1024} MB，无法预览`);
-  const bytes = new Uint8Array(await readFile(abs));
+  if ((await size()) > DOCUMENT_MAX_BYTES) throw new Error(`文件超过 ${DOCUMENT_MAX_BYTES / 1024 / 1024} MB，无法预览`);
+  const bytes = await read();
   if (kind === 'docx') return { kind, ...(await readDocx(bytes, { maxChars: DOCUMENT_PREVIEW_MAX_CHARS })) };
   const { sheets } = await readXlsx(bytes, { maxRows: SHEET_PREVIEW_ROWS, maxCols: SHEET_PREVIEW_COLS });
   return { kind, sheets };

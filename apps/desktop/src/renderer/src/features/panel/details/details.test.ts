@@ -68,4 +68,8 @@ describe('memory files', () => {
     expect(affectsMemory(['.huaye'])).toBe(true);
     expect(affectsMemory(['docs/AGENTS.md'])).toBe(false);
   });
+
+  it('不知道哪些文件变了（空清单）：当作可能变了', () => {
+    expect(affectsMemory([])).toBe(true);
+  });
 });

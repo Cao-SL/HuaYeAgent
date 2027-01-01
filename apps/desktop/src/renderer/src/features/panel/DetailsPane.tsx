@@ -13,7 +13,7 @@ import { ChangesCard } from './details/ChangesCard';
 import { ContextCard } from './details/ContextCard';
 import { CardCollapseProvider, CardNote, DetailCard } from './details/DetailCard';
 import { EnvironmentCard, useConversationModel } from './details/EnvironmentCard';
-import { MemoryCard, RemoteMemoryCard } from './details/MemoryCard';
+import { MemoryCard } from './details/MemoryCard';
 import { PlanCard } from './details/PlanCard';
 
 const EMPTY: CanonicalMessage[] = [];
@@ -61,7 +61,7 @@ export function DetailsPane({ visible, projectId }: { visible: boolean; projectI
           {projectId &&
             (remote ? (
               <DetailCard id="pr" title={t('details.pr')}>
-                <RemoteUnsupported compact feature="pr" />
+                <RemoteUnsupported feature="pr" />
               </DetailCard>
             ) : (
               <PrSection key={projectId} projectId={projectId} conversationId={convId} />
@@ -77,12 +77,7 @@ export function DetailsPane({ visible, projectId }: { visible: boolean; projectI
               <CardNote>{t('details.noConversation')}</CardNote>
             </div>
           )}
-          {projectId &&
-            (remote ? (
-              <RemoteMemoryCard projectId={projectId} conversationId={convId ?? null} />
-            ) : (
-              <MemoryCard key={`memory:${projectId}`} projectId={projectId} conversationId={convId ?? null} visible={visible} />
-            ))}
+          {projectId && <MemoryCard key={`memory:${projectId}`} projectId={projectId} conversationId={convId ?? null} visible={visible} />}
         </div>
       </ScrollArea>
     </CardCollapseProvider>

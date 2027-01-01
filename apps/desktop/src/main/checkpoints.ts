@@ -98,7 +98,8 @@ export class CheckpointManager {
     dataDir: string,
     private readonly store: Store,
     /** 远程项目的文件接口。撤销、对比时要回到远程去读写；快照内容本身仍存在本机 */
-    private readonly remote?: { fs(location: RemoteLocation): Promise<GuardedFs> },
+    /** changed：撤销写回了远程的文件之后叫一声（远程没有文件监听），参数是项目记录里的位置串 */
+    private readonly remote?: { fs(location: RemoteLocation): Promise<GuardedFs>; changed?(projectPath: string): void },
   ) {
     this.blobDir = join(dataDir, 'checkpoints');
     if (!existsSync(this.blobDir)) mkdirSync(this.blobDir, { recursive: true });
@@ -201,6 +202,7 @@ export class CheckpointManager {
         restored++;
       }
       this.store.deleteCheckpoint(ck.id);
+      if (remote && ck.projectRoot) this.remote?.changed?.(ck.projectRoot);
     }
     return { restored };
   }

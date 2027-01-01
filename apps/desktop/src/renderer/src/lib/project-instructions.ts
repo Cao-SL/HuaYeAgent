@@ -33,24 +33,10 @@ const RULES = [
 ].join('\n');
 
 /**
- * `/init` 发给模型的要求。files 是项目里现有的说明文件（按 AI 读取的先后）；null 表示不知道有没有，让 AI 自己先看。
+ * `/init` 发给模型的要求。files 是项目里现有的说明文件（按 AI 读取的先后）。
  * 这些话是给模型看的，固定用中文，不跟随界面语言。
  */
-export function buildInitPrompt(files: readonly string[] | null): string {
-  if (!files) {
-    return [
-      '请为这个项目写好项目说明。以后每次对话开始时，AI 都会先读这个文件，所以它是写给「第一次接触这个项目的 AI 助手」看的。',
-      [
-        `先看项目根目录里有没有这几个文件：${MEMORY_FILES.join('、')}。应用按这个顺序只读第一个存在的。`,
-        `- 都没有：新建 ${NEW_MEMORY_FILE}。`,
-        '- 已经有了：改进第一个存在的那个，不要另建。更正过时或不对的内容，补上缺少的部分；用户写的约定和要求只要仍然成立就保留，不要整篇重写。其余几个不要修改或删除。它已经准确、够用的话就不用改。',
-      ].join('\n'),
-      SURVEY,
-      CONTENT,
-      RULES,
-      '完成后用几句话告诉我：写了或改了什么，哪些地方没查到或者拿不准、需要我补充。',
-    ].join('\n\n');
-  }
+export function buildInitPrompt(files: readonly string[]): string {
   const [target, ...others] = files;
   // 应用只读第一个，别的留着不动：它们可能是给别的工具看的
   const rest = others.length

@@ -35,6 +35,7 @@ export function currentEngine(messages: readonly CanonicalMessage[], input: Omit
 
 export { MEMORY_FILES, NEW_MEMORY_FILE, findMemoryFiles };
 
+/** paths 为空表示不知道哪些文件变了（远程项目里 AI 执行完命令之后），当作可能变了 */
 export function affectsMemory(paths: readonly string[]): boolean {
-  return paths.some((p) => p.toLowerCase() === '.huaye' || findMemoryFiles([p]).length > 0);
+  return paths.length === 0 || paths.some((p) => p.toLowerCase() === '.huaye' || findMemoryFiles([p]).length > 0);
 }

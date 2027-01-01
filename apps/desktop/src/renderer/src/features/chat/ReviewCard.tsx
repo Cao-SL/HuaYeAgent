@@ -4,8 +4,7 @@ import { Button, cn } from '@huaye/ui';
 import type { ReviewBlock, ReviewFinding } from '@huaye/shared';
 import { buildFixMessage } from '../../lib/review-message';
 import { sendMessage } from '../../lib/send-message';
-import { isRemoteProject } from '../../lib/project-place';
-import { useApp, useCurrentProject, useScopedConversationId } from '../../stores/app';
+import { useApp, useScopedConversationId } from '../../stores/app';
 import { useReviewFindings } from '../../stores/review-findings';
 import { useT, type MessageKey } from '../../i18n';
 
@@ -54,18 +53,9 @@ function Finding({ finding, busy, onFix }: { finding: ReviewFinding; busy: boole
   const status = useReviewFindings((s) => s.status[finding.id]);
   const mark = useReviewFindings((s) => s.mark);
   const t = useT();
-  // 文件面板打不开远程的文件，位置只当文字显示
-  const remote = isRemoteProject(useCurrentProject());
   const { icon: Icon, label, className } = SEVERITY[finding.severity];
   const where = finding.line ? `${finding.file}:${finding.line}` : finding.file;
   const nameAt = where.lastIndexOf('/') + 1;
-  const place = (
-    <>
-      {/* 放不下时截目录，文件名和行号总能看见 */}
-      <span className="min-w-0 truncate">{where.slice(0, nameAt)}</span>
-      <span className="max-w-full shrink-0 truncate">{where.slice(nameAt)}</span>
-    </>
-  );
   return (
     <li className="px-3 py-2.5">
       {/* 只淡化内容，不淡化「恢复」按钮 */}
@@ -79,21 +69,17 @@ function Finding({ finding, busy, onFix }: { finding: ReviewFinding; busy: boole
             {finding.title}
           </span>
         </div>
-        {remote ? (
-          <p title={where} className="selectable mt-0.5 flex max-w-full font-mono text-xs text-secondary">
-            {place}
-          </p>
-        ) : (
-          <button
-            type="button"
-            title={where}
-            aria-label={t('review.openFile', { file: where })}
-            onClick={() => useApp.getState().openPanel('files', { filePath: finding.file, line: finding.line })}
-            className="mt-0.5 flex max-w-full rounded-sm font-mono text-xs text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            {place}
-          </button>
-        )}
+        <button
+          type="button"
+          title={where}
+          aria-label={t('review.openFile', { file: where })}
+          onClick={() => useApp.getState().openPanel('files', { filePath: finding.file, line: finding.line })}
+          className="mt-0.5 flex max-w-full rounded-sm font-mono text-xs text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          {/* 放不下时截目录，文件名和行号总能看见 */}
+          <span className="min-w-0 truncate">{where.slice(0, nameAt)}</span>
+          <span className="max-w-full shrink-0 truncate">{where.slice(nameAt)}</span>
+        </button>
         <Detail text={finding.detail} />
       </div>
       <div className="mt-1.5 flex items-center gap-1.5">

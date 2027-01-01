@@ -15,6 +15,8 @@ interface Session {
   fit: FitAddon;
   el: HTMLDivElement;
   exited: boolean;
+  /** 正在启动：这时再点「重新启动」会开出两个终端，前一个没人管 */
+  starting: boolean;
   offs: Array<() => void>;
 }
 
@@ -37,6 +39,8 @@ function themeFromTokens(): ITheme {
 }
 
 async function start(projectId: string, s: Session): Promise<void> {
+  if (s.starting) return;
+  s.starting = true;
   s.exited = false;
   s.offs.forEach((off) => off());
   let id: string;
@@ -50,6 +54,8 @@ async function start(projectId: string, s: Session): Promise<void> {
     const reason = e instanceof Error ? e.message : String(e);
     s.term.write(`\x1b[31m${t('terminal.startFailed', { reason })}\x1b[0m\r\n`);
     return;
+  } finally {
+    s.starting = false;
   }
   s.id = id;
   s.offs = [
@@ -85,7 +91,7 @@ function getSession(projectId: string): Session {
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.open(el);
-  const s: Session = { id: null, term, fit, el, exited: false, offs: [] };
+  const s: Session = { id: null, term, fit, el, exited: false, starting: false, offs: [] };
   term.onData((data) => {
     if (s.exited) {
       if (data === '\r') void start(projectId, s);
@@ -148,7 +154,7 @@ export function TerminalView({ projectId }: { projectId: string }): ReactElement
           label={tr('terminal.restart')}
           icon={<RotateCcw />}
           onClick={() => {
-            if (!session) return;
+            if (!session || session.starting) return;
             if (session.id) void api.terminal.kill(session.id);
             session.term.reset();
             void start(projectId, session);

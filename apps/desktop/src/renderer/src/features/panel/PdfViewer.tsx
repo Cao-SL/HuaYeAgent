@@ -8,6 +8,7 @@ import { getDocument, GlobalWorkerOptions, TextLayer, type PDFDocumentProxy, typ
 import PdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker&inline';
 import { Button, EmptyState, IconButton, Input, Skeleton } from '@huaye/ui';
 import { api } from '../../lib/api';
+import { useIsRemoteProject } from '../../stores/app';
 import { useT } from '../../i18n';
 import { BundledDataFactory } from './pdf-assets';
 import { FileIcon, Toolbar, errMsg } from './shared';
@@ -34,6 +35,7 @@ type DocState =
 
 export default function PdfViewer({ projectId, path, version }: { projectId: string; path: string; version: number }): ReactElement {
   const t = useT();
+  const remote = useIsRemoteProject(projectId);
   const [state, setState] = useState<DocState>({ status: 'loading' });
 
   useEffect(() => {
@@ -85,7 +87,7 @@ export default function PdfViewer({ projectId, path, version }: { projectId: str
         icon={<FileIcon name={path} />}
         title={t('pdf.loadFailed')}
         description={state.encrypted ? t('pdf.encrypted') : state.message}
-        action={<Button onClick={() => void api.files.open(projectId, path)}>{t('preview.openDefault')}</Button>}
+        action={remote ? undefined : <Button onClick={() => void api.files.open(projectId, path)}>{t('preview.openDefault')}</Button>}
       />
     );
   }
