@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appId, appOf, blockReason, groupApps, matchApps, nameMatches, pickByName, type ComputerWindow } from './apps';
+import { appId, appOf, blockReason, groupApps, isViewOnly, matchApps, nameMatches, pickByName, type ComputerWindow } from './apps';
 
 const SELF = 'C:\\Program Files\\HuaYe Agent\\HuaYe Agent.exe';
 let next = 100;
@@ -75,6 +75,20 @@ describe('不能授权的名单', () => {
     expect(blockReason('C:\\Windows\\System32\\CredentialUIBroker.exe', SELF)).toBe('system');
     expect(blockReason(excelA.path, SELF)).toBeNull();
     expect(blockReason(notepad.path, SELF)).toBeNull();
+  });
+});
+
+describe('只能看、不能操作的程序', () => {
+  const only = (path: string, console = false): boolean => isViewOnly(groupApps([{ ...win(path, 't', ''), console }])[0]!);
+  it('终端、代码编辑器、浏览器、系统工具，不分大小写', () => {
+    for (const exe of ['cmd.exe', 'PowerShell.exe', 'WindowsTerminal.exe', 'Code.exe', 'chrome.exe', 'msedge.exe', 'explorer.exe', 'regedit.exe']) {
+      expect(only(`C:\\x\\${exe}`), exe).toBe(true);
+    }
+    for (const exe of ['EXCEL.EXE', 'notepad.exe', 'WeChat.exe']) expect(only(`C:\\x\\${exe}`), exe).toBe(false);
+  });
+  it('命令行窗口算在里面跑的程序头上：按窗口认，不看文件名', () => {
+    expect(only('C:\\Python\\python.exe')).toBe(false);
+    expect(only('C:\\Python\\python.exe', true)).toBe(true);
   });
 });
 

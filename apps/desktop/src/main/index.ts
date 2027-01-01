@@ -2,7 +2,7 @@ import { createReadStream, mkdirSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { app, BrowserWindow, Menu, net, Notification, powerSaveBlocker, protocol, safeStorage } from 'electron';
+import { app, BrowserWindow, globalShortcut, Menu, net, Notification, powerSaveBlocker, protocol, safeStorage } from 'electron';
 import { Store, type SecretCodec } from '@huaye/storage';
 import { detectDocker, detectShell } from '@huaye/sandbox';
 import type { EventName, HuayeEvents } from '../shared/api';
@@ -33,6 +33,8 @@ import { registerIpc } from './ipc';
 import { localProjectRoot, localProjectRootOrNull, localShellTransport, RemoteChangeBatcher, remoteLocationOf, RemoteProjects } from './remote-projects';
 import { readRemoteBytes, RemoteFileSearch } from './remote-files';
 import { ComputerAccess } from './computer/access';
+import { ControlBarWindow } from './computer/bar-window';
+import { ComputerControl } from './computer/control';
 import { ComputerHelper } from './computer/helper';
 import { ComputerService } from './computer/service';
 import { computerTools } from './tools/computer-tools';
@@ -256,6 +258,7 @@ async function bootstrap(): Promise<void> {
       questions.track(e);
       // 排在两个跟踪器后面：它要问它们这个会话是不是在等用户
       keepAwake.track(e);
+      computerControl.track(e);
       send('agent:event', e);
       if (e.type === 'run_end') loops.onRunEnd(e.conversationId, e.reason);
     },
@@ -313,11 +316,30 @@ async function bootstrap(): Promise<void> {
   registerHostTools(askTools(questions));
   // 电脑操作（ADR 0005）：现在只有 Windows。授权只存在内存里
   const computerAccess = new ComputerAccess(
-    (conversationId) => send('computer:changed', { conversationId }),
+    (conversationId) => {
+      computerControl.recheck(conversationId);
+      send('computer:changed', { conversationId });
+    },
     (_cid, request) => {
-      if (store.getSettings().notifications) notify(mt('notify.computerAccess'), request.apps.map((a) => a.name).join('、'));
+      const control = request.apps.some((a) => a.access === 'control');
+      if (store.getSettings().notifications) notify(mt(control ? 'notify.computerControl' : 'notify.computerAccess'), request.apps.map((a) => a.name).join('、'));
     },
   );
+  const controlBar = new ControlBarWindow(() => computerControl.stop());
+  const computerControl: ComputerControl = new ComputerControl({
+    shortcuts: globalShortcut,
+    stopRun: (cid) => agent.stop(cid),
+    allowed: (cid, appId) => computerAccess.isGranted(cid, appId, 'control'),
+    show: (state) => {
+      if (!state) return controlBar.hide();
+      controlBar.show({
+        text: mt('control.operating', { app: state.app.name }),
+        stop: mt('control.stop'),
+        keys: state.shortcut?.replace('Control', 'Ctrl').replace('Escape', 'Esc').split('+') ?? [],
+        lang: store.getSettings().language,
+      });
+    },
+  });
   const computerSupported = process.platform === 'win32';
   const computerHelper = new ComputerHelper();
   // 定时任务发起的会话：没有人看着，不提供电脑操作。只记这次启动以来的；重启后授权也都没了
@@ -328,6 +350,10 @@ async function bootstrap(): Promise<void> {
       unattended: (cid) => scheduledConversations.has(cid) || !!loops.get(cid),
       service: new ComputerService(computerHelper),
       access: computerAccess,
+      control: computerControl,
+      readOnly: (cid) => store.getConversation(cid)?.mode === 'plan',
+      // Electron 的窗口都属于主进程
+      moveAside: (pid) => pid === process.pid && controlBar.moveAside(),
       selfPath: process.execPath,
     }),
   );
@@ -625,6 +651,8 @@ async function bootstrap(): Promise<void> {
     adopt(main);
     main.on('closed', () => {
       if (win === main) win = null;
+      // 提示条也是窗口：它还开着的话应用退不出去
+      computerControl.dispose();
       // 副窗口依附于主窗口：主窗口关了就一起关，应用随后照常退出（macOS 上留在程序坞）
       for (const w of liveWindows()) w.close();
     });
@@ -652,6 +680,7 @@ async function bootstrap(): Promise<void> {
     scheduler.stop();
     loops.dispose();
     keepAwake.dispose();
+    computerControl.dispose();
     computerHelper.dispose();
     prWatch.stop();
     quickAsk.stopAll();

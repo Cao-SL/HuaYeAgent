@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ComputerAccessRequest, ComputerApp } from '@huaye/shared';
 import { ComputerAccess } from './access';
 
-const app = (exe: string, name = exe): ComputerApp => ({ id: `c:\\apps\\${exe}`.toLowerCase(), name, exe, path: `C:\\Apps\\${exe}` });
+const app = (exe: string, name = exe): ComputerApp => ({ id: `c:\\apps\\${exe}`.toLowerCase(), name, exe, path: `C:\\Apps\\${exe}`, access: 'view' });
 const excel = app('EXCEL.EXE', 'Microsoft Excel');
 const notepad = app('notepad.exe', '记事本');
 const req = (callId: string, ...apps: ComputerApp[]): ComputerAccessRequest => ({ callId, apps, reason: '看一下表格' });

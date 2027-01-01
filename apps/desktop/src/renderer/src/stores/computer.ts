@@ -86,7 +86,7 @@ export const useComputer = create<ComputerStore>((set, get) => ({
         ? {
             decided: {
               ...get().decided,
-              [key]: { type: 'computer_access_result', apps: request.apps.map(({ name, exe }) => ({ name, exe })), allowed: allowed.map((a) => a.exe) },
+              [key]: { type: 'computer_access_result', apps: request.apps.map(({ name, exe, access }) => ({ name, exe, access })), allowed: allowed.map((a) => a.exe) },
             },
           }
         : {}),

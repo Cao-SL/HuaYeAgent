@@ -31,6 +31,11 @@ export class HelperError extends Error {
   }
 }
 
+/** 与循环里取消时用的错误同名，上层据此当作「被停止」而不是「出错」 */
+function cancelled(): Error {
+  return Object.assign(new Error('cancelled'), { name: 'AbortError' });
+}
+
 const Reply = z.object({ id: z.number().optional(), ok: z.boolean().optional(), ready: z.boolean().optional(), error: z.string().optional(), detail: z.string().optional() }).passthrough();
 
 /** 系统自带的 Windows PowerShell。写绝对路径：不按 PATH 找，免得被同名的程序顶替 */
@@ -79,9 +84,13 @@ export class ComputerHelper {
     this.startTimeoutMs = opts.startTimeoutMs ?? 30_000;
   }
 
-  /** 发一个请求，等它的回应。回应里 ok 不为真时抛 HelperError */
-  request(op: string, args: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<Record<string, unknown>> {
-    const run = this.queue.then(() => this.send(op, args, timeoutMs));
+  /**
+   * 发一个请求，等它的回应。回应里 ok 不为真时抛 HelperError。
+   * signal 取消时直接结束辅助进程，以 AbortError 结束：它正在输入文字的话，只有这样能马上断掉。
+   * 每次发出去的按下和松开是成对的一批，不会留下按着不放的键。
+   */
+  request(op: string, args: Record<string, unknown> = {}, timeoutMs = 15_000, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const run = this.queue.then(() => this.send(op, args, timeoutMs, signal));
     this.queue = run.catch(() => undefined);
     return run;
   }
@@ -92,9 +101,12 @@ export class ComputerHelper {
     this.drop(new Error('电脑操作的辅助进程已关闭'));
   }
 
-  private async send(op: string, args: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>> {
+  private async send(op: string, args: Record<string, unknown>, timeoutMs: number, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    if (signal?.aborted) throw cancelled();
     if (this.idleTimer) clearTimeout(this.idleTimer);
     const r = this.running && !this.running.dead ? this.running : this.start();
+    const onAbort = (): void => this.drop(cancelled(), r);
+    signal?.addEventListener('abort', onAbort, { once: true });
     try {
       await r.ready;
       const id = this.nextId++;
@@ -114,6 +126,7 @@ export class ComputerHelper {
       if (reply.ok !== true) throw new HelperError(typeof reply.error === 'string' ? reply.error : 'failed', typeof reply.detail === 'string' ? reply.detail : undefined);
       return reply;
     } finally {
+      signal?.removeEventListener('abort', onAbort);
       this.idleTimer = setTimeout(() => this.drop(new Error('idle')), this.idleMs);
       this.idleTimer.unref?.();
     }

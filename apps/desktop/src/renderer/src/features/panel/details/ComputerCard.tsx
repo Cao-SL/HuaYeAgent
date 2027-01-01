@@ -6,7 +6,7 @@ import { useComputer } from '../../../stores/computer';
 import { attempt } from '../shared';
 import { CardNote, DetailCard } from './DetailCard';
 
-/** 这个会话里 AI 可以查看的程序；一个都没有时整张不出现 */
+/** 这个会话里 AI 可以使用的程序；一个都没有时整张不出现 */
 export function ComputerCard({ conversationId, visible }: { conversationId: string; visible: boolean }): ReactElement | null {
   const t = useT();
   const grants = useComputer((s) => s.grants[conversationId]);
@@ -44,6 +44,7 @@ export function ComputerCard({ conversationId, visible }: { conversationId: stri
                 <span className="max-w-[45%] shrink-0 truncate text-xs text-tertiary">{app.exe}</span>
               </p>
             </Tooltip>
+            <span className="shrink-0 text-xs text-secondary">{t(app.access === 'control' ? 'computer.grants.control' : 'computer.grants.view')}</span>
             <Button
               size="sm"
               variant="ghost"

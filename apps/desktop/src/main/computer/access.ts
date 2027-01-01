@@ -12,7 +12,7 @@ function cancelled(): Error {
 }
 
 /**
- * 电脑操作的授权：哪个会话可以看哪些程序（ADR 0005）。
+ * 电脑操作的授权：哪个会话可以看、可以操作哪些程序（ADR 0005）。
  *
  * 只存在内存里：换会话、重启应用都要重新授权。授权只能由用户在界面上点出来（answer），
  * 这里没有任何「按规则自动同意」的入口，权限模式管不到它。
@@ -32,8 +32,10 @@ export class ComputerAccess {
     return [...(this.granted.get(conversationId)?.values() ?? [])];
   }
 
-  isGranted(conversationId: string, appId: string): boolean {
-    return !!this.granted.get(conversationId)?.has(appId);
+  /** access 写 control 时，只给了查看的不算 */
+  isGranted(conversationId: string, appId: string, access: ComputerApp['access'] = 'view'): boolean {
+    const app = this.granted.get(conversationId)?.get(appId);
+    return !!app && (access === 'view' || app.access === 'control');
   }
 
   /** 这个会话正在等用户决定的申请 */

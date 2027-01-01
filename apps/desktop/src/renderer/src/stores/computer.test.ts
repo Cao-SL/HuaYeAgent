@@ -13,7 +13,7 @@ vi.mock('../lib/api', () => ({
 
 const { accessKey, useComputer } = await import('./computer');
 
-const app = (exe: string): ComputerApp => ({ id: `c:\\${exe}`, name: exe, exe, path: `C:\\${exe}` });
+const app = (exe: string): ComputerApp => ({ id: `c:\\${exe}`, name: exe, exe, path: `C:\\${exe}`, access: 'view' });
 const request: ComputerAccessRequest = { callId: 'a', reason: 'r', apps: [app('a.exe'), app('b.exe')] };
 const key = accessKey('c', 'a');
 const state = () => useComputer.getState();

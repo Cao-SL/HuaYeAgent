@@ -11,10 +11,12 @@ export interface ComputerWindow {
   description: string;
   title: string;
   minimized: boolean;
+  /** 控制台窗口（命令行）。看窗口类才知道：窗口算在里面跑的程序头上，文件名可能是 python.exe */
+  console?: boolean;
 }
 
 /** 一个正在运行、有窗口的程序 */
-export interface RunningApp extends ComputerApp {
+export interface RunningApp extends Omit<ComputerApp, 'access'> {
   /** 按叠放次序从上到下 */
   windows: ComputerWindow[];
 }
@@ -24,7 +26,7 @@ export function appId(path: string): string {
   return path.toLowerCase();
 }
 
-export function appOf(w: Pick<ComputerWindow, 'path' | 'description'>): ComputerApp {
+export function appOf(w: Pick<ComputerWindow, 'path' | 'description'>): Omit<ComputerApp, 'access'> {
   const exe = win32.basename(w.path);
   return { id: appId(w.path), name: w.description.trim() || exe.replace(/\.exe$/i, ''), exe, path: w.path };
 }
@@ -80,6 +82,31 @@ export function blockReason(path: string, selfPath: string): BlockReason | null 
   if (PASSWORD_MANAGERS.has(exe)) return 'password';
   if (SYSTEM_SURFACES.has(exe)) return 'system';
   return null;
+}
+
+/** 终端和命令行：在里面输入等于绕过命令审批 */
+const TERMINALS = [
+  'alacritty.exe', 'bash.exe', 'cmd.exe', 'conemu.exe', 'conemu64.exe', 'conhost.exe', 'git-bash.exe', 'hyper.exe', 'kitty.exe', 'mintty.exe', 'mobaxterm.exe',
+  'openconsole.exe', 'powershell.exe', 'powershell_ise.exe', 'putty.exe', 'pwsh.exe', 'securecrt.exe', 'tabby.exe', 'termius.exe', 'warp.exe', 'wezterm-gui.exe',
+  'windowsterminal.exe', 'wsl.exe', 'wt.exe', 'xshell.exe',
+];
+/** 自带终端的代码编辑器：同样能在里面跑命令，改文件也有专门的工具 */
+const EDITORS_WITH_TERMINAL = [
+  'antigravity.exe', 'clion64.exe', 'code - insiders.exe', 'code.exe', 'cursor.exe', 'datagrip64.exe', 'devenv.exe', 'goland64.exe', 'idea64.exe', 'phpstorm64.exe', 'pycharm64.exe',
+  'rider64.exe', 'rubymine64.exe', 'rustrover64.exe', 'studio64.exe', 'trae.exe', 'vscodium.exe', 'webstorm64.exe', 'windsurf.exe', 'zed.exe',
+];
+/** 系统管理工具。资源管理器的地址栏和「运行」框能直接启动程序，删改文件也不经过文件权限 */
+const SYSTEM_TOOLS = ['explorer.exe', 'mmc.exe', 'msconfig.exe', 'perfmon.exe', 'regedit.exe', 'systemsettings.exe', 'taskmgr.exe'];
+/** 浏览器：里面有用户登录着的各种账号；看网页有内置浏览器 */
+const BROWSERS = [
+  '360chrome.exe', '360chromex.exe', '360se.exe', 'arc.exe', 'brave.exe', 'chrome.exe', 'chromium.exe', 'dia.exe', 'firefox.exe', 'iexplore.exe', 'librewolf.exe', 'msedge.exe',
+  'opera.exe', 'qqbrowser.exe', 'sogouexplorer.exe', 'thorium.exe', 'tor.exe', 'vivaldi.exe', 'waterfox.exe', 'zen.exe',
+];
+const VIEW_ONLY = new Set([...TERMINALS, ...EDITORS_WITH_TERMINAL, ...SYSTEM_TOOLS, ...BROWSERS]);
+
+/** 只能看、不能操作的程序（ADR 0005 §2） */
+export function isViewOnly(app: Pick<RunningApp, 'path' | 'windows'>): boolean {
+  return VIEW_ONLY.has(win32.basename(app.path).toLowerCase()) || app.windows.some((w) => w.console);
 }
 
 /** 名字里有没有中日韩文字：这类名字两个字就够具体了，拉丁字母的要三个 */

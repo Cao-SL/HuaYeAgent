@@ -30,6 +30,8 @@ export function ComputerAccessCard({ conversationId, request, shortcuts }: CardP
   const checked = checkedApps(request, unchecked);
   const many = request.apps.length > 1;
   const none = checked.length === 0;
+  // 都只能看的话，就是一次普通的查看申请
+  const control = request.apps.some((a) => a.access === 'control');
 
   const respond = async (choice: 'allow' | 'deny'): Promise<void> => {
     if (busy || (choice === 'allow' && none)) return;
@@ -71,7 +73,7 @@ export function ComputerAccessCard({ conversationId, request, shortcuts }: CardP
           <div className="flex items-center gap-2 text-sm font-medium text-primary">
             <ScanEye className="size-4 shrink-0 text-warning" strokeWidth={1.75} aria-hidden />
             <span id={titleId} className="min-w-0 wrap-anywhere">
-              {t('computer.card.title')}
+              {t(control ? 'computer.card.titleControl' : 'computer.card.title')}
             </span>
           </div>
           {/* 原因是模型写的：标明出处并单独框起来，不让它看起来像应用自己的说明 */}
@@ -86,7 +88,7 @@ export function ComputerAccessCard({ conversationId, request, shortcuts }: CardP
                   <ChoiceItem
                     type="checkbox"
                     checked={checked.includes(app)}
-                    label={<AppLabel app={app} />}
+                    label={<AppLabel app={app} viewOnly={control && app.access === 'view'} />}
                     aria-disabled={busy !== null || undefined}
                     onClick={() => {
                       if (!busy) useComputer.getState().toggle(conversationId, request.callId, app.id);
@@ -95,14 +97,14 @@ export function ComputerAccessCard({ conversationId, request, shortcuts }: CardP
                 ) : (
                   // 可以聚焦：完整路径在提示里，键盘也要看得到
                   <p role="note" tabIndex={0} className="rounded-md px-2 py-1.5 text-sm text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
-                    <AppLabel app={app} />
+                    <AppLabel app={app} viewOnly={false} />
                   </p>
                 )}
               </Tooltip>
             ))}
           </div>
           <p id={noticeId} className="mt-2 text-xs wrap-anywhere text-tertiary">
-            {t(many ? 'computer.card.notice' : 'computer.card.noticeOne')}
+            {t(control ? (many ? 'computer.card.noticeControl' : 'computer.card.noticeControlOne') : many ? 'computer.card.notice' : 'computer.card.noticeOne')}
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button size="sm" variant="primary" loading={busy === 'allow'} disabled={none || busy !== null} onClick={() => void respond('allow')}>
@@ -125,10 +127,12 @@ export function ComputerAccessCard({ conversationId, request, shortcuts }: CardP
   );
 }
 
-function AppLabel({ app }: { app: ComputerApp }): ReactElement {
+function AppLabel({ app, viewOnly }: { app: ComputerApp; viewOnly: boolean }): ReactElement {
+  const t = useT();
   return (
     <>
       <span className="wrap-anywhere">{app.name}</span> <span className="ml-1 text-xs wrap-anywhere text-tertiary">{app.exe}</span>
+      {viewOnly && <span className="ml-1.5 rounded-sm bg-subtle px-1.5 py-0.5 text-xs whitespace-nowrap text-secondary">{t('computer.card.viewOnly')}</span>}
     </>
   );
 }
@@ -138,11 +142,22 @@ export function AccessDecided({ block }: { block: ComputerAccessResultBlock }): 
   const t = useT();
   const { allowed, refused } = decisionNames(block);
   const join = (names: string[]): string => names.join(t('tool.listSeparator'));
-  const text = !allowed.length
-    ? t('computer.result.denied', { apps: join(refused) })
-    : refused.length
-      ? t('computer.result.partial', { apps: join(allowed), refused: join(refused) })
-      : t('computer.result.allowed', { apps: join(allowed) });
+  const control = block.apps.some((a) => a.access === 'control');
+  // 一次申请里可能有的能操作、有的只能看：同意了什么要分开说
+  const names = (access: 'view' | 'control'): string[] => block.apps.filter((a) => block.allowed.includes(a.exe) && (a.access ?? 'view') === access).map((a) => a.name);
+  const text = !control
+    ? !allowed.length
+      ? t('computer.result.denied', { apps: join(refused) })
+      : refused.length
+        ? t('computer.result.partial', { apps: join(allowed), refused: join(refused) })
+        : t('computer.result.allowed', { apps: join(allowed) })
+    : [
+        names('control').length ? t('computer.result.allowedControl', { apps: join(names('control')) }) : '',
+        names('view').length ? t('computer.result.allowed', { apps: join(names('view')) }) : '',
+        refused.length ? t('computer.result.deniedControl', { apps: join(refused) }) : '',
+      ]
+        .filter(Boolean)
+        .join(t('computer.result.separator'));
   return (
     <div className="msg-in flex items-center gap-2 py-1 text-sm text-secondary">
       <AccessIcon />
