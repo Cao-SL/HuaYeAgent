@@ -2,15 +2,18 @@ import { ChevronRight, MessageSquare } from 'lucide-react';
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import type { UsageReport, UsageRequestRecord, UsageTotals } from '@huaye/shared';
 import { USAGE_REPORT_CONVERSATION_LIMIT } from '@huaye/shared';
-import { Button, cn, SegmentedControl, Spinner, Tooltip } from '@huaye/ui';
+import { Badge, Button, cn, Progress, SegmentedControl, Spinner, Tooltip } from '@huaye/ui';
+import { CostValue, costText } from '../../components/UsageCost';
 import { api } from '../../lib/api';
 import { displayTitle, formatTime, formatTokens } from '../../lib/format';
 import {
   cacheHitRate,
   fillDays,
   formatRate,
+  formatShare,
   rangeQuery,
   totalTokens,
+  withShare,
   type DayUsage,
   type UsageRange,
 } from '../../lib/usage';
@@ -55,40 +58,7 @@ export function UsagePane(): ReactElement {
       </div>
     );
   } else {
-    body = (
-      <>
-        <SettingsGroup title={t('usage.overview')} footer={t('usage.footer')}>
-          <Overview totals={report.totals} />
-        </SettingsGroup>
-        {report.totals.requests === 0 ? null : (
-          <>
-            <SettingsGroup title={t('usage.daily')} actions={<Legend />}>
-              <DailyChart days={fillDays(report.byDay, range)} />
-            </SettingsGroup>
-            <SettingsGroup title={t('usage.byModel')}>
-              <ModelTable rows={report.byModel} />
-            </SettingsGroup>
-            <SettingsGroup
-              title={t('usage.byConversation')}
-              footer={t('usage.byConversation.footer', { count: USAGE_REPORT_CONVERSATION_LIMIT })}
-            >
-              <div className="flex items-center gap-3 px-3.5 py-2 text-xs font-medium text-tertiary">
-                <span className="w-3.5 shrink-0" />
-                <span className="min-w-0 flex-1">{t('usage.conversation')}</span>
-                <span className="w-20 shrink-0 text-right">{t('usage.lastUsed')}</span>
-                <span className="w-16 shrink-0 text-right">{t('usage.total')}</span>
-                <span className="w-16 shrink-0 text-right">{t('usage.hitRate')}</span>
-              </div>
-              <div role="list" className="border-t border-border">
-                {report.byConversation.map((c) => (
-                  <ConversationRow key={c.conversationId} row={c} />
-                ))}
-              </div>
-            </SettingsGroup>
-          </>
-        )}
-      </>
-    );
+    body = <ReportView report={report} range={range} />;
   }
 
   return (
@@ -109,14 +79,68 @@ export function UsagePane(): ReactElement {
   );
 }
 
-function Overview({ totals }: { totals: UsageTotals }): ReactElement {
+export function ReportView({ report, range }: { report: UsageReport; range: UsageRange }): ReactElement {
+  const t = useT();
+  return (
+    <>
+      <SettingsGroup
+        title={t('usage.overview')}
+        footer={
+          <>
+            {report.totals.requests === 0 ? null : <span className="block">{t('usage.cost.note')}</span>}
+            <span className="block">{t('usage.footer')}</span>
+          </>
+        }
+      >
+        <Overview totals={report.totals} />
+      </SettingsGroup>
+      {report.totals.requests === 0 ? null : (
+        <>
+          <SettingsGroup title={t('usage.daily')} actions={<Legend />}>
+            <DailyChart days={fillDays(report.byDay, range)} />
+          </SettingsGroup>
+          <SettingsGroup title={t('usage.byModel')}>
+            <ModelTable rows={report.byModel} />
+          </SettingsGroup>
+          {/* 只有对话时这一组和概览是同一行数字，不显示 */}
+          {report.byKind.some((k) => k.kind !== 'chat') ? (
+            <SettingsGroup title={t('usage.byKind')}>
+              <KindTable rows={report.byKind} />
+            </SettingsGroup>
+          ) : null}
+          <SettingsGroup
+            title={t('usage.byConversation')}
+            footer={t('usage.byConversation.footer', { count: USAGE_REPORT_CONVERSATION_LIMIT })}
+          >
+            <div className="flex items-center gap-3 px-3.5 py-2 text-xs font-medium text-tertiary">
+              <span className="w-3.5 shrink-0" />
+              <span className="min-w-0 flex-1">{t('usage.conversation')}</span>
+              <span className="w-20 shrink-0 text-right">{t('usage.lastUsed')}</span>
+              <span className="w-16 shrink-0 text-right">{t('usage.total')}</span>
+              <span className="w-20 shrink-0 text-right">{t('usage.cost.short')}</span>
+              <span className="w-16 shrink-0 text-right">{t('usage.hitRate')}</span>
+            </div>
+            <div role="list" className="border-t border-border">
+              {report.byConversation.map((c) => (
+                <ConversationRow key={c.conversationId} row={c} />
+              ))}
+            </div>
+          </SettingsGroup>
+        </>
+      )}
+    </>
+  );
+}
+
+export function Overview({ totals }: { totals: UsageTotals }): ReactElement {
   const t = useT();
   if (totals.requests === 0) return <p className="px-3.5 py-3 text-sm text-tertiary">{t('usage.empty')}</p>;
   const rate = cacheHitRate(totals);
   return (
     <div className="flex flex-col">
-      <div className="grid grid-cols-3 divide-x divide-border">
+      <div className="grid grid-cols-4 divide-x divide-border">
         <Stat label={t('usage.total')} value={formatTokens(totalTokens(totals))} exact={totalTokens(totals)} large />
+        <Stat label={t('usage.cost')} value={<CostValue cost={totals.cost} />} hint={t('usage.cost.hint')} large />
         <Stat
           label={t('usage.hitRate')}
           value={formatRate(rate)}
@@ -143,7 +167,7 @@ function Stat({
   large,
 }: {
   label: string;
-  value: string;
+  value: ReactNode;
   exact?: number;
   hint?: string;
   large?: boolean;
@@ -154,8 +178,9 @@ function Stat({
         {label}
       </span>
       <span
-        className={cn('truncate font-semibold tabular-nums text-primary', large ? 'text-xl' : 'text-md')}
-        title={exact !== undefined ? exact.toLocaleString() : hint}
+        // 传进来的是组件时，它自己带提示和焦点环：不截断（会裁掉焦点环），也不再加一层 title
+        className={cn('font-semibold tabular-nums text-primary', large ? 'text-xl' : 'text-md', typeof value === 'string' && 'truncate')}
+        title={typeof value !== 'string' ? undefined : exact !== undefined ? exact.toLocaleString() : hint}
       >
         {value}
       </span>
@@ -210,7 +235,7 @@ function DailyChart({ days }: { days: DayUsage[] }): ReactElement {
               key={d.day}
               content={
                 total
-                  ? `${d.day} · ${formatTokens(total)} · ${t('usage.requestCount', { count: d.requests })}\n${breakdown(t, d)}`
+                  ? `${d.day} · ${formatTokens(total)} · ${t('usage.requestCount', { count: d.requests })}\n${breakdown(t, d)}\n${t('usage.cost')} ${costText(t, d.cost)}`
                   : `${d.day} · 0`
               }
               className="whitespace-pre-line"
@@ -243,34 +268,38 @@ function DailyChart({ days }: { days: DayUsage[] }): ReactElement {
   );
 }
 
-const TH = 'px-3.5 py-2 text-right font-medium';
-const TD = 'px-3.5 py-2 text-right text-secondary tabular-nums';
+const TH = 'px-2 py-2 text-right font-medium';
+const TD = 'px-2 py-2 text-right text-secondary tabular-nums';
 
-function ModelTable({ rows }: { rows: UsageReport['byModel'] }): ReactElement {
+export function ModelTable({ rows }: { rows: UsageReport['byModel'] }): ReactElement {
   const t = useT();
   return (
     <table className="w-full table-fixed text-sm">
       <thead>
         <tr className="text-xs text-tertiary">
-          <th className="px-3.5 py-2 text-left font-medium">{t('usage.model')}</th>
-          <th className={cn(TH, 'w-24')}>{t('usage.total')}</th>
+          <th className="py-2 pr-2 pl-3.5 text-left font-medium">{t('usage.model')}</th>
+          <th className={cn(TH, 'w-22')}>{t('usage.total')}</th>
+          <th className={cn(TH, 'w-22')}>{t('usage.cost.short')}</th>
           <th className={cn(TH, 'w-24')}>{t('usage.hitRate')}</th>
-          <th className={cn(TH, 'w-20')}>{t('usage.output')}</th>
-          <th className={cn(TH, 'w-20')}>{t('usage.requests')}</th>
+          <th className={cn(TH, 'w-16')}>{t('usage.output')}</th>
+          <th className={cn(TH, 'w-20 pr-3.5')}>{t('usage.requests')}</th>
         </tr>
       </thead>
       <tbody className="divide-y divide-border border-t border-border">
         {rows.map((m) => (
           <tr key={m.model}>
-            <td className="truncate px-3.5 py-2 font-mono text-xs text-primary" title={m.model}>
+            <td className="truncate py-2 pr-2 pl-3.5 font-mono text-xs text-primary" title={m.model}>
               {m.model}
             </td>
             <td className={TD} title={breakdown(t, m)}>
               {formatTokens(totalTokens(m))}
             </td>
+            <td className={TD}>
+              <CostValue cost={m.cost} />
+            </td>
             <td className={TD}>{formatRate(cacheHitRate(m))}</td>
             <td className={TD}>{formatTokens(m.outputTokens)}</td>
-            <td className={TD}>{m.requests}</td>
+            <td className={cn(TD, 'pr-3.5')}>{m.requests}</td>
           </tr>
         ))}
       </tbody>
@@ -278,7 +307,45 @@ function ModelTable({ rows }: { rows: UsageReport['byModel'] }): ReactElement {
   );
 }
 
-function ConversationRow({ row }: { row: UsageReport['byConversation'][number] }): ReactElement {
+export function KindTable({ rows }: { rows: UsageReport['byKind'] }): ReactElement {
+  const t = useT();
+  return (
+    <table className="w-full table-fixed text-sm">
+      <thead>
+        <tr className="text-xs text-tertiary">
+          <th className="py-2 pr-2 pl-3.5 text-left font-medium">{t('usage.kind')}</th>
+          <th className={cn(TH, 'w-40')}>{t('usage.kind.share')}</th>
+          <th className={cn(TH, 'w-22')}>{t('usage.total')}</th>
+          <th className={cn(TH, 'w-22')}>{t('usage.cost.short')}</th>
+          <th className={cn(TH, 'w-20 pr-3.5')}>{t('usage.requests')}</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-border border-t border-border">
+        {withShare(rows).map((k) => (
+          <tr key={k.kind}>
+            <td className="truncate py-2 pr-2 pl-3.5 text-primary">{t(`usage.kind.${k.kind}`)}</td>
+            <td className={TD}>
+              <div className="flex items-center gap-2">
+                {/* 旁边就是百分比，读屏不用再念一遍进度条 */}
+                <Progress aria-hidden value={k.share * 100} className="min-w-0 flex-1" />
+                <span className="w-12 shrink-0">{formatShare(k.share)}</span>
+              </div>
+            </td>
+            <td className={TD} title={breakdown(t, k)}>
+              {formatTokens(totalTokens(k))}
+            </td>
+            <td className={TD}>
+              <CostValue cost={k.cost} />
+            </td>
+            <td className={cn(TD, 'pr-3.5')}>{k.requests}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function ConversationRow({ row }: { row: UsageReport['byConversation'][number] }): ReactElement {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [requests, setRequests] = useState<UsageRequestRecord[] | null>(null);
@@ -322,6 +389,9 @@ function ConversationRow({ row }: { row: UsageReport['byConversation'][number] }
         <span className="w-16 shrink-0 text-right text-secondary tabular-nums" title={breakdown(t, row)}>
           {formatTokens(totalTokens(row))}
         </span>
+        <span className="w-20 shrink-0 text-right text-secondary tabular-nums">
+          <CostValue cost={row.cost} focusable={false} />
+        </span>
         <span className="w-16 shrink-0 text-right text-secondary tabular-nums" title={t('usage.hitRate')}>
           {formatRate(cacheHitRate(row))}
         </span>
@@ -340,7 +410,11 @@ function ConversationRow({ row }: { row: UsageReport['byConversation'][number] }
             <RequestTable rows={requests} />
           )}
           <div className="flex items-center justify-between gap-2 px-3.5 pt-1">
-            <span className="text-xs text-tertiary">{t('usage.requestCount', { count: row.requests })}</span>
+            <span className="text-xs text-tertiary">
+              {t('usage.requestCount', { count: row.requests })}
+              {/* 收起的行是一个按钮，里面的提示键盘够不着，展开后写出来 */}
+              {row.cost?.partial ? ` · ${t('usage.cost.partial')}` : null}
+            </span>
             <Button size="sm" variant="ghost" icon={<MessageSquare />} onClick={openConversation}>
               {t('usage.openConversation')}
             </Button>
@@ -351,37 +425,45 @@ function ConversationRow({ row }: { row: UsageReport['byConversation'][number] }
   );
 }
 
-function RequestTable({ rows }: { rows: UsageRequestRecord[] }): ReactElement {
+export function RequestTable({ rows }: { rows: UsageRequestRecord[] }): ReactElement {
   const t = useT();
-  const td = 'px-2 py-1 text-right text-secondary tabular-nums';
+  // 列多，表头放不下时换行（英文按词断），不让文字压到隔壁列
+  const th = 'px-1.5 py-1.5 text-right align-bottom font-medium';
+  const td = 'px-1.5 py-1 text-right text-secondary tabular-nums';
   return (
     <div className="max-h-64 overflow-y-auto">
       <table className="w-full table-fixed text-xs">
-        <thead className="sticky top-0 bg-surface">
-          <tr className="whitespace-nowrap text-tertiary">
-            <th className="w-24 py-1.5 pr-2 pl-3.5 text-left font-medium">{t('usage.time')}</th>
-            <th className="px-2 py-1.5 text-left font-medium">{t('usage.model')}</th>
-            <th className="w-14 px-2 py-1.5 text-right font-medium">{t('usage.input')}</th>
-            <th className="w-16 px-2 py-1.5 text-right font-medium">{t('usage.cacheRead')}</th>
-            <th className="w-16 px-2 py-1.5 text-right font-medium">{t('usage.cacheWrite')}</th>
-            <th className="w-14 px-2 py-1.5 text-right font-medium">{t('usage.output')}</th>
-            <th className="w-24 py-1.5 pr-3.5 pl-2 text-right font-medium">{t('usage.hitRate')}</th>
+        <thead className="sticky top-0 z-10 bg-surface">
+          <tr className="text-tertiary">
+            <th className={cn(th, 'w-24 pl-3.5 text-left')}>{t('usage.time')}</th>
+            <th className={cn(th, 'text-left')}>{t('usage.model')}</th>
+            <th className={cn(th, 'w-12')}>{t('usage.input')}</th>
+            <th className={cn(th, 'w-14')}>{t('usage.cacheRead')}</th>
+            <th className={cn(th, 'w-14')}>{t('usage.cacheWrite')}</th>
+            <th className={cn(th, 'w-14')}>{t('usage.output')}</th>
+            <th className={cn(th, 'w-18')}>{t('usage.cost.short')}</th>
+            <th className={cn(th, 'w-22 pr-3.5')}>{t('usage.hitRate')}</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.messageId}>
-              <td className="py-1 pr-2 pl-3.5 text-tertiary tabular-nums">{formatTime(r.createdAt)}</td>
-              <td className="truncate px-2 py-1 font-mono text-secondary" title={r.model}>
-                {r.model}
+            <tr key={r.id} className="align-top">
+              <td className="py-1 pr-1.5 pl-3.5 text-tertiary tabular-nums">{formatTime(r.createdAt)}</td>
+              <td className="px-1.5 py-1 text-secondary">
+                <div className="truncate font-mono" title={r.model}>
+                  {r.model}
+                </div>
+                {/* 模型列窄，用途放在下一行，不和模型名抢宽度；对话是多数，不标 */}
+                {r.kind === 'chat' ? null : <Badge title={t(`usage.kind.${r.kind}`)}>{t(`usage.kind.${r.kind}`)}</Badge>}
               </td>
               <td className={td}>{formatTokens(r.inputTokens)}</td>
               <td className={td}>{formatTokens(r.cacheReadTokens)}</td>
               <td className={td}>{formatTokens(r.cacheWriteTokens)}</td>
               <td className={td}>{formatTokens(r.outputTokens)}</td>
-              <td className={cn(td, 'pr-3.5')}>
-                {formatRate(cacheHitRate(r))}
+              <td className={td}>
+                <CostValue cost={r.costUsd === undefined ? undefined : { usd: r.costUsd, partial: false }} />
               </td>
+              <td className={cn(td, 'pr-3.5')}>{formatRate(cacheHitRate(r))}</td>
             </tr>
           ))}
         </tbody>

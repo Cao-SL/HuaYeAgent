@@ -349,7 +349,7 @@ describe('Anthropic 适配器', () => {
         maxOutputTokens: 128_000,
         limitsSource: 'provider',
         capabilities: { vision: true, tools: true, thinking: true },
-        pricing: { input: 2, output: 10 },
+        pricing: { input: 2, output: 10, cacheRead: 0.1 },
       },
     ]);
   });

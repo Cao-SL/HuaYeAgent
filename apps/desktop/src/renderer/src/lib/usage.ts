@@ -32,6 +32,38 @@ export function formatRate(r: number | null): string {
   return `${s.endsWith('.0') ? s.slice(0, -2) : s}%`;
 }
 
+/**
+ * 估算费用（美元）。不到一分钱写成「<$0.01」：四舍五入成 $0.00 会被当成免费。
+ * 没有价格时没有金额可写，不要用 0 代替，由调用方显示「—」。
+ */
+export function formatUsd(usd: number): string {
+  if (usd <= 0) return '$0.00';
+  if (usd < 0.01) return '<$0.01';
+  const cents = usd.toFixed(2);
+  // 用舍入后的值分档，免得 99.996 写成 $100.00
+  return Number(cents) >= 100 ? `$${Math.round(usd).toLocaleString('en-US')}` : `$${cents}`;
+}
+
+/** formatUsd 省掉了细节时的完整写法，放在悬停提示里；没有省略时返回 undefined */
+export function exactUsd(usd: number): string | undefined {
+  if (usd > 0 && usd < 0.01) return usd < 0.0001 ? '<$0.0001' : `$${usd.toFixed(4)}`;
+  if (usd >= 100) return `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return undefined;
+}
+
+/** 各用途占总 token 的比例（0–1），顺序不变 */
+export function withShare<T extends TokenFields>(rows: readonly T[]): Array<T & { share: number }> {
+  const sum = rows.reduce((n, r) => n + totalTokens(r), 0);
+  return rows.map((r) => ({ ...r, share: sum > 0 ? totalTokens(r) / sum : 0 }));
+}
+
+/** 生成标题这类请求常常不到 0.1%，写成 0% 像是没有；同理，不是全部时不写 100% */
+export function formatShare(share: number): string {
+  if (share > 0 && share < 0.001) return '<0.1%';
+  if (share < 1 && share > 0.999) return '>99.9%';
+  return formatRate(share);
+}
+
 export type UsageRange = '7d' | '30d' | 'all';
 
 const RANGE_DAYS: Record<Exclude<UsageRange, 'all'>, number> = { '7d': 7, '30d': 30 };

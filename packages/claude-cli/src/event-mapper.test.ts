@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentEvent } from '@huaye/shared';
-import { CliEventMapper, STEERED_RESULT, type MapperOptions } from './event-mapper';
+import { CliEventMapper, STEERED_RESULT, type MapperOptions, type CliExtraUsage } from './event-mapper';
 import { parseCliLine } from './protocol';
 import { wire } from './testing/wire';
 
@@ -252,5 +252,94 @@ describe('CliEventMapper', () => {
     t.feed(wire.start('a'), wire.block('a', wire.use('t1', 'Read', { file_path: 'a' })));
     await t.m.whenSeen('t1', 5);
     expect(t.m.messages).toEqual([]);
+  });
+
+  describe('没挂在助手消息上的用量（M7-18）', () => {
+    const sub = (id: string, usage: object, model = 'm') => ({ type: 'assistant', parent_tool_use_id: 't1', message: { id, model, content: [{ type: 'text', text: '内部' }], usage } });
+    const bill = (input: number, output: number, read: number, write: number) => ({ inputTokens: input, outputTokens: output, cacheReadInputTokens: read, cacheCreationInputTokens: write });
+    const collect = () => {
+      const extra: CliExtraUsage[] = [];
+      return { extra, t: setup({ onExtraUsage: (u) => extra.push(u) }) };
+    };
+    /** 主对话的一步：数字取自真实 CLI 跑出来的一轮 */
+    const mainTurn = [
+      wire.start('a', { input_tokens: 2, output_tokens: 17, cache_read_input_tokens: 13840, cache_creation_input_tokens: 947 }),
+      wire.block('a', wire.use('t1', 'Agent', { description: 'd', prompt: 'p' })),
+      wire.end('tool_use', { output_tokens: 191 }),
+      wire.stop(),
+    ];
+    const mainReply = [
+      wire.start('b', { input_tokens: 2, output_tokens: 3, cache_read_input_tokens: 14787, cache_creation_input_tokens: 574 }),
+      wire.block('b', { type: 'text', text: '结论' }),
+      wire.end('end_turn', { output_tokens: 143 }),
+      wire.stop(),
+    ];
+    const subagentSteps = [
+      sub('s1', { input_tokens: 2, output_tokens: 16, cache_read_input_tokens: 8972, cache_creation_input_tokens: 729 }),
+      // 同一条回复的几个内容块各发一次，带着同一份用量
+      sub('s2', { input_tokens: 2, output_tokens: 3, cache_read_input_tokens: 9701, cache_creation_input_tokens: 700 }),
+      sub('s2', { input_tokens: 2, output_tokens: 3, cache_read_input_tokens: 9701, cache_creation_input_tokens: 700 }),
+    ];
+
+    it('有 CLI 的账单时：账单减去已记在消息里的，剩下的记给子代理，输出数是准的', () => {
+      const { extra, t } = collect();
+      t.feed(...mainTurn, ...subagentSteps, wire.result('t1', '结论'), ...mainReply, wire.done({ model_usage_since_last_result: { m: bill(8, 462, 47300, 2950) } }));
+      // 主对话两步记了 4 / 334 / 28627 / 1521
+      expect(t.m.messages.filter((x) => x.role === 'assistant').map((x) => x.meta?.usage?.outputTokens)).toEqual([191, 143]);
+      expect(extra).toEqual([
+        // 名字用会话配置的模型名，和主对话的消息归到一起
+        { model: 'claude-x', usage: { inputTokens: 4, outputTokens: 128, cacheReadTokens: 18673, cacheWriteTokens: 1429 }, requests: 2, subagent: true },
+      ]);
+    });
+
+    it('没跑子代理、账单和消息对得上时什么都不报', () => {
+      const { extra, t } = collect();
+      t.feed(...mainReply, wire.done({ model_usage_since_last_result: { m: bill(2, 143, 14787, 574) } }));
+      expect(extra).toEqual([]);
+    });
+
+    it('没跑子代理但账单多出来：CLI 自己的附带请求，算主对话的零头；别的模型单列', () => {
+      const { extra, t } = collect();
+      t.feed(...mainReply, wire.done({ model_usage_since_last_result: { m: bill(2, 143, 14787, 574), 'claude-haiku-5-5': bill(300, 20, 0, 0) } }));
+      expect(extra).toEqual([{ model: 'claude-haiku-5-5', usage: { inputTokens: 300, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 }, requests: 1, subagent: false }]);
+    });
+
+    it('每个 result 结一次账，不重复算', () => {
+      const { extra, t } = collect();
+      // 后台子代理：第一个 result 先到，子代理的消息在它之后，下一轮的 result 才带上
+      t.feed(...mainTurn, wire.done({ model_usage_since_last_result: { m: bill(2, 191, 13840, 947) } }));
+      expect(extra).toEqual([]);
+      t.feed(...subagentSteps, ...mainReply, wire.done({ model_usage_since_last_result: { m: bill(6, 271, 33460, 2003) } }));
+      expect(extra).toEqual([{ model: 'claude-x', usage: { inputTokens: 4, outputTokens: 128, cacheReadTokens: 18673, cacheWriteTokens: 1429 }, requests: 2, subagent: true }]);
+    });
+
+    it('旧版 CLI 没有账单：按子代理回复里带的记，同一条回复只算一次', () => {
+      const { extra, t } = collect();
+      t.feed(...mainTurn, ...subagentSteps, wire.result('t1', '结论'), ...mainReply, wire.done());
+      expect(extra).toEqual([{ model: 'm', usage: { inputTokens: 4, outputTokens: 19, cacheReadTokens: 18673, cacheWriteTokens: 1429 }, requests: 2, subagent: true }]);
+    });
+
+    it('一轮被停掉、等不到 result：子代理已经花掉的照样记', () => {
+      const { extra, t } = collect();
+      t.feed(...mainTurn, ...subagentSteps);
+      t.m.finish(true);
+      expect(extra.map((u) => [u.subagent, u.requests, u.usage.cacheReadTokens])).toEqual([[true, 2, 18673]]);
+      // 已经结过账，再收尾一次不会重复
+      t.m.finish(true);
+      expect(extra).toHaveLength(1);
+    });
+
+    it('账单格式不认识时当作没有，result 本身照常处理', () => {
+      const { extra, t } = collect();
+      t.feed(...mainReply, wire.done({ model_usage_since_last_result: 'oops' }));
+      expect(extra).toEqual([]);
+      expect(t.m.messages).toHaveLength(1);
+    });
+
+    it('宿主不要这份用量时不受影响', () => {
+      const t = setup();
+      t.feed(...mainTurn, ...subagentSteps, wire.done({ model_usage_since_last_result: { m: bill(8, 462, 47300, 2950) } }));
+      expect(JSON.stringify(t.m.messages)).not.toContain('内部');
+    });
   });
 });

@@ -1,4 +1,4 @@
-import { contextWindowFromModelId, type ModelCapabilities, type ModelInfo, type ModelLimitSource, type Protocol } from '@huaye/shared';
+import { contextWindowFromModelId, type ModelCapabilities, type ModelInfo, type ModelLimitSource, type ModelPricing, type Protocol } from '@huaye/shared';
 import { normalizeModelId } from './util';
 
 /**
@@ -12,7 +12,7 @@ export interface BuiltinModel {
   contextWindow: number;
   maxOutputTokens: number;
   capabilities: ModelCapabilities;
-  pricing?: { input: number; output: number };
+  pricing?: ModelPricing;
   /**
    * Anthropic 思考参数风格：
    * - budget：`{type:'enabled', budget_tokens}`（4.5 及更早）
@@ -32,7 +32,7 @@ function claude(
   contextWindow: number,
   maxOutputTokens: number,
   thinkingStyle: 'budget' | 'adaptive',
-  pricing?: { input: number; output: number },
+  pricing?: ModelPricing,
 ): BuiltinModel {
   return { protocol: 'anthropic', id, displayName, contextWindow, maxOutputTokens, capabilities: { ...V }, thinkingStyle, pricing };
 }
@@ -41,14 +41,20 @@ const M1 = 1_000_000;
 const K200 = 200_000;
 const K128 = 128_000;
 
+/**
+ * 价格是各家的公开价（美元 / 百万 token），只用来估算费用，不保证和账单一致。
+ * cacheRead 只在知道单独标价时写；没写的由 modelPricing 按服务商的通行比例折算。
+ */
 export const BUILTIN_MODELS: readonly BuiltinModel[] = [
   // ── Anthropic ──
-  claude('claude-fable-5-2', 'Claude Fable 5.2', M1, K128, 'adaptive', { input: 8, output: 40 }),
+  claude('claude-fable-5-2', 'Claude Fable 5.2', M1, K128, 'adaptive', { input: 8, output: 40, cacheRead: 0.2 }),
   claude('claude-fable-5-1', 'Claude Fable 5.1', M1, K128, 'adaptive', { input: 10, output: 50 }),
   claude('claude-fable-5', 'Claude Fable 5', M1, K128, 'adaptive', { input: 10, output: 50 }),
-  claude('claude-opus-5-5', 'Claude Opus 5.5', M1, K128, 'adaptive', { input: 4, output: 20 }),
+  claude('claude-opus-5-6', 'Claude Opus 5.6', M1, K128, 'adaptive', { input: 4, output: 20, cacheRead: 0.2 }),
+  claude('claude-opus-5-5', 'Claude Opus 5.5', M1, K128, 'adaptive', { input: 4, output: 20, cacheRead: 0.2 }),
   claude('claude-opus-5', 'Claude Opus 5', M1, K128, 'adaptive', { input: 5, output: 25 }),
-  claude('claude-sonnet-5-5', 'Claude Sonnet 5.5', M1, K128, 'adaptive', { input: 2, output: 10 }),
+  claude('claude-sonnet-5-6', 'Claude Sonnet 5.6', M1, K128, 'adaptive', { input: 2, output: 10, cacheRead: 0.1 }),
+  claude('claude-sonnet-5-5', 'Claude Sonnet 5.5', M1, K128, 'adaptive', { input: 2, output: 10, cacheRead: 0.1 }),
   claude('claude-sonnet-5', 'Claude Sonnet 5', M1, K128, 'adaptive', { input: 2, output: 10 }),
   claude('claude-haiku-5-5', 'Claude Haiku 5.5', M1, K128, 'adaptive', { input: 0.1, output: 0.5 }),
   claude('claude-opus-4-8', 'Claude Opus 4.8', M1, K128, 'adaptive', { input: 5, output: 25 }),
@@ -63,19 +69,19 @@ export const BUILTIN_MODELS: readonly BuiltinModel[] = [
   claude('claude-sonnet-4', 'Claude Sonnet 4', K200, 64_000, 'budget', { input: 3, output: 15 }),
 
   // ── OpenAI ──
-  { protocol: 'openai', id: 'gpt-5', displayName: 'GPT-5', contextWindow: 400_000, maxOutputTokens: K128, capabilities: { ...V }, reasoning: true, pricing: { input: 1.25, output: 10 } },
-  { protocol: 'openai', id: 'gpt-5-mini', displayName: 'GPT-5 mini', contextWindow: 400_000, maxOutputTokens: K128, capabilities: { ...V }, reasoning: true, pricing: { input: 0.25, output: 2 } },
-  { protocol: 'openai', id: 'gpt-5-nano', displayName: 'GPT-5 nano', contextWindow: 400_000, maxOutputTokens: K128, capabilities: { ...V }, reasoning: true, pricing: { input: 0.05, output: 0.4 } },
+  { protocol: 'openai', id: 'gpt-5', displayName: 'GPT-5', contextWindow: 400_000, maxOutputTokens: K128, capabilities: { ...V }, reasoning: true, pricing: { input: 1.25, output: 10, cacheRead: 0.125 } },
+  { protocol: 'openai', id: 'gpt-5-mini', displayName: 'GPT-5 mini', contextWindow: 400_000, maxOutputTokens: K128, capabilities: { ...V }, reasoning: true, pricing: { input: 0.25, output: 2, cacheRead: 0.025 } },
+  { protocol: 'openai', id: 'gpt-5-nano', displayName: 'GPT-5 nano', contextWindow: 400_000, maxOutputTokens: K128, capabilities: { ...V }, reasoning: true, pricing: { input: 0.05, output: 0.4, cacheRead: 0.005 } },
   // gpt-5.x 后续版本未逐一收录：按前缀继承 gpt-5 的保守值
   { protocol: 'openai', id: 'gpt-5-chat-latest', displayName: 'GPT-5 Chat', contextWindow: K128, maxOutputTokens: 16_384, capabilities: { ...VT }, reasoning: false },
-  { protocol: 'openai', id: 'gpt-4.1', displayName: 'GPT-4.1', contextWindow: 1_047_576, maxOutputTokens: 32_768, capabilities: { ...VT }, pricing: { input: 2, output: 8 } },
-  { protocol: 'openai', id: 'gpt-4.1-mini', displayName: 'GPT-4.1 mini', contextWindow: 1_047_576, maxOutputTokens: 32_768, capabilities: { ...VT }, pricing: { input: 0.4, output: 1.6 } },
-  { protocol: 'openai', id: 'gpt-4.1-nano', displayName: 'GPT-4.1 nano', contextWindow: 1_047_576, maxOutputTokens: 32_768, capabilities: { ...VT }, pricing: { input: 0.1, output: 0.4 } },
-  { protocol: 'openai', id: 'gpt-4o', displayName: 'GPT-4o', contextWindow: K128, maxOutputTokens: 16_384, capabilities: { ...VT }, pricing: { input: 2.5, output: 10 } },
-  { protocol: 'openai', id: 'gpt-4o-mini', displayName: 'GPT-4o mini', contextWindow: K128, maxOutputTokens: 16_384, capabilities: { ...VT }, pricing: { input: 0.15, output: 0.6 } },
-  { protocol: 'openai', id: 'o3', displayName: 'o3', contextWindow: K200, maxOutputTokens: 100_000, capabilities: { ...V }, reasoning: true, pricing: { input: 2, output: 8 } },
+  { protocol: 'openai', id: 'gpt-4.1', displayName: 'GPT-4.1', contextWindow: 1_047_576, maxOutputTokens: 32_768, capabilities: { ...VT }, pricing: { input: 2, output: 8, cacheRead: 0.5 } },
+  { protocol: 'openai', id: 'gpt-4.1-mini', displayName: 'GPT-4.1 mini', contextWindow: 1_047_576, maxOutputTokens: 32_768, capabilities: { ...VT }, pricing: { input: 0.4, output: 1.6, cacheRead: 0.1 } },
+  { protocol: 'openai', id: 'gpt-4.1-nano', displayName: 'GPT-4.1 nano', contextWindow: 1_047_576, maxOutputTokens: 32_768, capabilities: { ...VT }, pricing: { input: 0.1, output: 0.4, cacheRead: 0.025 } },
+  { protocol: 'openai', id: 'gpt-4o', displayName: 'GPT-4o', contextWindow: K128, maxOutputTokens: 16_384, capabilities: { ...VT }, pricing: { input: 2.5, output: 10, cacheRead: 1.25 } },
+  { protocol: 'openai', id: 'gpt-4o-mini', displayName: 'GPT-4o mini', contextWindow: K128, maxOutputTokens: 16_384, capabilities: { ...VT }, pricing: { input: 0.15, output: 0.6, cacheRead: 0.075 } },
+  { protocol: 'openai', id: 'o3', displayName: 'o3', contextWindow: K200, maxOutputTokens: 100_000, capabilities: { ...V }, reasoning: true, pricing: { input: 2, output: 8, cacheRead: 0.5 } },
   { protocol: 'openai', id: 'o3-mini', displayName: 'o3-mini', contextWindow: K200, maxOutputTokens: 100_000, capabilities: { vision: false, tools: true, thinking: true }, reasoning: true },
-  { protocol: 'openai', id: 'o4-mini', displayName: 'o4-mini', contextWindow: K200, maxOutputTokens: 100_000, capabilities: { ...V }, reasoning: true, pricing: { input: 1.1, output: 4.4 } },
+  { protocol: 'openai', id: 'o4-mini', displayName: 'o4-mini', contextWindow: K200, maxOutputTokens: 100_000, capabilities: { ...V }, reasoning: true, pricing: { input: 1.1, output: 4.4, cacheRead: 0.275 } },
 
   // ── Gemini ──
   { protocol: 'gemini', id: 'gemini-2.5-pro', displayName: 'Gemini 2.5 Pro', contextWindow: 1_048_576, maxOutputTokens: 65_536, capabilities: { ...V }, pricing: { input: 1.25, output: 10 } },
@@ -270,6 +276,50 @@ export function pickRecommendedModel(protocol: Protocol, ids: readonly string[])
   for (const w of wanted) {
     const found = ids.find((id) => normalizeModelId(id) === w);
     if (found) return found;
+  }
+  return undefined;
+}
+
+/** 缓存读写没有单独标价时，按输入价的这个比例算。Anthropic 的是官方规则（读 0.1 倍、5 分钟写入 1.25 倍）；其余是各家常见的折扣，取偏高的一档，宁可多估 */
+const CACHE_RATIOS: Record<Protocol, { read: number; write: number }> = {
+  anthropic: { read: 0.1, write: 1.25 },
+  openai: { read: 0.5, write: 1 },
+  gemini: { read: 0.25, write: 1 },
+  mock: { read: 1, write: 1 },
+};
+
+/**
+ * 模型名在内置名字之后还能跟什么、仍算同一个模型：日期（-20250929、-2024-07-18，Bedrock 还会再带 -v1:0）、
+ * -latest、网关的路由后缀（@300k）。
+ * 比查规格时的前缀继承严得多：gpt-5-pro 继承 gpt-5 的上下文大小没问题，继承它的价格会差十几倍。
+ */
+/** 3 × 0.1 这类乘法会带出浮点尾数 */
+const derived = (n: number): number => Number(n.toFixed(6));
+
+const SAME_MODEL_SUFFIX = /^$|^[-@_](?:\d{8}|\d{4}-\d{2}-\d{2})(?:-v\d+(?::\d+)?)?$|^-latest$|^@[\w.-]+$/;
+
+/**
+ * 估算费用用的价格，缓存读写已经补全。没有收录价格的模型返回 undefined。
+ * 先按给出的协议找；找不到再到别的协议的表里按模型名找：
+ * 服务商可能已经被删掉（旧记录还在），第三方网关也常用另一种协议转发官方的模型名。
+ */
+export function modelPricing(modelId: string, protocol?: Protocol): Required<ModelPricing> | undefined {
+  const id = normalizeModelId(modelId);
+  const order: Protocol[] = [...(protocol ? [protocol] : []), 'anthropic', 'openai', 'gemini'];
+  for (const proto of new Set(order)) {
+    let best: BuiltinModel | undefined;
+    for (const m of BUILTIN_MODELS) {
+      if (m.protocol !== proto || !m.pricing || !id.startsWith(m.id) || !SAME_MODEL_SUFFIX.test(id.slice(m.id.length))) continue;
+      if (!best || m.id.length > best.id.length) best = m;
+    }
+    if (!best?.pricing) continue;
+    const ratio = CACHE_RATIOS[proto];
+    return {
+      input: best.pricing.input,
+      output: best.pricing.output,
+      cacheRead: best.pricing.cacheRead ?? derived(best.pricing.input * ratio.read),
+      cacheWrite: best.pricing.cacheWrite ?? derived(best.pricing.input * ratio.write),
+    };
   }
   return undefined;
 }

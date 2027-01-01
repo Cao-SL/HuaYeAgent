@@ -3,6 +3,7 @@ export * from './loop';
 export * from './context';
 export * from './prompt';
 export * from './title';
+export * from './meter';
 export * from './read-state';
 export * from './profile';
 export * from './reminders';

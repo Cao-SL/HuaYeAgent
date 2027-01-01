@@ -77,6 +77,8 @@ export function hasUnsupportedAttachments(history: CanonicalMessage[]): boolean 
 }
 
 export interface CliTurnParams {
+  /** CLI 自带的子代理、CLI 自己的附带请求的用量：不在助手消息里，由宿主另记 */
+  onExtraUsage?: ClaudeCliParams['onExtraUsage'];
   runId: string;
   conversationId: string;
   command: CliCommand;
@@ -279,6 +281,7 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
       ...(deps.resolveMedia ? { resolveMedia: deps.resolveMedia } : {}),
       interrupter: p.interrupter,
       takeQueued: p.takeQueued,
+      ...(p.onExtraUsage ? { onExtraUsage: p.onExtraUsage } : {}),
       onInterrupted: () => {
         step.abort();
         step = new AbortController();

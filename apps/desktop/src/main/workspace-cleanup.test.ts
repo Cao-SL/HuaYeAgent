@@ -66,6 +66,20 @@ beforeEach(async () => {
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 describe('删除会话', () => {
+  it('撤销后，不产生消息的请求的用量（标题、子代理等）也回来', () => {
+    const conv = store.createConversation({ title: 't' });
+    store.addUsage({ conversationId: conv.id, kind: 'title', providerId: 'p', model: 'small', usage: { inputTokens: 30, outputTokens: 4 } });
+    store.addUsage({ conversationId: conv.id, kind: 'subagent', model: 'big', usage: { inputTokens: 200, outputTokens: 40, cacheReadTokens: 1000 }, requests: 3 });
+    const before = store.conversationUsage(conv.id);
+    expect(before.requests).toBe(4);
+
+    const token = cleanup.deleteConversation(conv);
+    expect(store.usageReport().totals.requests).toBe(0);
+    cleanup.undoDelete(token);
+    expect(store.conversationUsage(conv.id)).toEqual(before);
+    expect(store.usageRequests(conv.id).map((r) => r.kind).sort()).toEqual(['subagent', 'title']);
+  });
+
   it('还能撤销时不动副本，撤销后会话回到原来的副本里', async () => {
     const copy = await copyOf('x');
     const conv = chatIn(copy);

@@ -19,6 +19,7 @@ import {
   ToolResultSchema,
   ToolUseBlockSchema,
   type CliEvent,
+  type WireModelUsage,
   type WireResult,
   type WireUsage,
 } from './protocol';
@@ -57,6 +58,20 @@ interface OpenMessage {
   partial: { kind: 'text' | 'thinking'; text: string } | null;
 }
 
+/** 没能挂到助手消息上的用量：CLI 自带子代理的请求、CLI 自己的附带请求、被打断没留下消息的回复 */
+export interface CliExtraUsage {
+  model: string;
+  usage: Usage;
+  /** 大约是几次请求：子代理按见到的回复数算，其余算一次 */
+  requests: number;
+  /** 这一段里跑过子代理。为否时是主对话自己的零头 */
+  subagent: boolean;
+}
+
+const EMPTY_USAGE = (): Required<Usage> => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
+const USAGE_KEYS = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const;
+const sumUsage = (u: Usage): number => USAGE_KEYS.reduce((n, k) => n + (u[k] ?? 0), 0);
+
 export interface MapperOptions {
   runId: string;
   providerId: string;
@@ -66,6 +81,8 @@ export interface MapperOptions {
   hideThinking?: boolean;
   /** 落库和显示前补充结果：CLI 不会带回只给界面看的产物 */
   decorateResult?(result: ToolResultBlock): ToolResultBlock;
+  /** 不在助手消息里的用量（见 CliExtraUsage），每个 result 结一次账 */
+  onExtraUsage?(u: CliExtraUsage): void;
 }
 
 /**
@@ -94,14 +111,24 @@ export class CliEventMapper {
   private readonly seen = new Set<string>();
   private waiters = new Map<string, () => void>();
   private answered: (() => void) | null = null;
+  /** 上次结账之后，已经随助手消息记下的用量 */
+  private recorded = EMPTY_USAGE();
+  /** 主对话实际用的模型名（CLI 报的），和 result 里按模型分的用量对得上 */
+  private wireModel: string | undefined;
+  /** 上次结账之后见到的子代理回复，按消息 ID 留最新的一份用量 */
+  private subagentSeen = new Map<string, { model: string; usage: Usage }>();
+  private ranSubagent = false;
 
   constructor(private readonly o: MapperOptions) {}
 
   handle(ev: CliEvent): void {
     if (ev.session_id) this.sessionId = ev.session_id;
     if (ev.type === 'system') return this.onSystem(ev);
-    // 子代理内部的消息不属于主对话，进度走 task_progress
-    if (ev.parent_tool_use_id) return;
+    // 子代理内部的消息不属于主对话，进度走 task_progress；只留下它的用量
+    if (ev.parent_tool_use_id) {
+      if (ev.type === 'assistant') this.noteSubagent(ev.message);
+      return;
+    }
     switch (ev.type) {
       case 'stream_event':
         return this.onStream(ev.event);
@@ -114,6 +141,7 @@ export class CliEventMapper {
         return;
       case 'result':
         this.flush();
+        this.settleUsage(ev.model_usage_since_last_result);
         this.result = ev;
         return;
       case 'control_response':
@@ -198,6 +226,69 @@ export class CliEventMapper {
     }
     this.flush();
     this.closeBatch(cancelled ? '用户中断了操作。' : '没有收到执行结果。');
+    // 被停掉的一轮等不到 result：子代理已经花掉的按见到的记，总比不记强
+    this.settleUsage(null);
+  }
+
+  private noteSubagent(msg: Extract<CliEvent, { type: 'assistant' }>['message']): void {
+    if (msg.model === SYNTHETIC_MODEL || !msg.usage) return;
+    this.ranSubagent = true;
+    const u = msg.usage;
+    this.subagentSeen.set(msg.id, {
+      model: msg.model ?? this.o.model,
+      usage: {
+        inputTokens: u.input_tokens ?? 0,
+        outputTokens: u.output_tokens ?? 0,
+        cacheReadTokens: u.cache_read_input_tokens ?? 0,
+        cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
+      },
+    });
+  }
+
+  /**
+   * 把没挂到助手消息上的用量报给宿主。
+   * 有 CLI 的分模型账单时：账单减去已经随消息记下的，剩下的就是子代理和附带请求，数字是准的。
+   * 没有时（旧版 CLI、被停掉的一轮）：只有子代理回复里带的那份，输入准、输出偏少（那是回复刚开始时的快照）。
+   */
+  private settleUsage(billed: WireModelUsage | null | undefined): void {
+    const seen = this.subagentSeen;
+    const recorded = this.recorded;
+    this.subagentSeen = new Map();
+    this.recorded = EMPTY_USAGE();
+    const report = this.o.onExtraUsage;
+    if (!report) return;
+    const requestsOf = (model: string): number => [...seen.values()].filter((s) => s.model === model).length;
+
+    const models = billed ? Object.entries(billed) : [];
+    if (!models.length) {
+      const byModel = new Map<string, Required<Usage>>();
+      for (const s of seen.values()) {
+        const sum = byModel.get(s.model) ?? EMPTY_USAGE();
+        for (const k of USAGE_KEYS) sum[k] += s.usage[k] ?? 0;
+        byModel.set(s.model, sum);
+      }
+      for (const [model, usage] of byModel) if (sumUsage(usage) > 0) report({ model, usage, requests: requestsOf(model), subagent: true });
+      return;
+    }
+
+    const bills = models.map(([model, u]) => ({
+      model,
+      usage: { inputTokens: u.inputTokens ?? 0, outputTokens: u.outputTokens ?? 0, cacheReadTokens: u.cacheReadInputTokens ?? 0, cacheWriteTokens: u.cacheCreationInputTokens ?? 0 },
+    }));
+    // 主对话的消息记在哪个模型名下：CLI 报过就按它，没报过（整轮没有主对话回复）就算在用得最多的那个上
+    const main = bills.find((b) => b.model === this.wireModel) ?? bills.reduce((a, b) => (sumUsage(b.usage) > sumUsage(a.usage) ? b : a));
+    for (const b of bills) {
+      const rest = { ...b.usage };
+      if (b === main) for (const k of USAGE_KEYS) rest[k] = Math.max(0, rest[k] - recorded[k]);
+      if (sumUsage(rest) === 0) continue;
+      report({
+        // 和主对话的消息用同一个名字，报表里才不会拆成两行
+        model: b === main ? this.o.model : b.model,
+        usage: rest,
+        requests: Math.max(1, requestsOf(b.model)),
+        subagent: this.ranSubagent,
+      });
+    }
   }
 
   private closeTail(): void {
@@ -241,6 +332,7 @@ export class CliEventMapper {
       this.apiError = msg.content.map((b) => TextBlockSchema.safeParse(b).data?.text ?? '').join('') || undefined;
       return;
     }
+    if (msg.model) this.wireModel = msg.model;
     if (this.open?.apiId !== msg.id) {
       this.start(msg.id, false);
       this.addUsage(msg.usage);
@@ -319,7 +411,10 @@ export class CliEventMapper {
     if (m?.content.length) {
       const calls = m.content.filter((b): b is ToolCallBlock => b.type === 'tool_call');
       const stopReason: StopReason = m.stopReason ?? (calls.length ? 'tool_use' : 'end');
-      if (m.usage) this.o.emit({ type: 'usage', runId: this.o.runId, usage: { ...m.usage } });
+      if (m.usage) {
+        this.o.emit({ type: 'usage', runId: this.o.runId, usage: { ...m.usage } });
+        for (const k of USAGE_KEYS) this.recorded[k] += m.usage[k] ?? 0;
+      }
       this.steps++;
       this.push({
         id: m.id,

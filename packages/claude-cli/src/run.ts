@@ -6,7 +6,7 @@ import type { LastAnswer, StepInterrupter } from '@huaye/agent-core';
 import { killProcessTree } from '@huaye/sandbox';
 import { messageText, newId, type AgentEvent, type CanonicalMessage, type RunEndReason, type ToolResultBlock } from '@huaye/shared';
 import { historyContent, mergeText, userContent } from './attachments';
-import { CliEventMapper } from './event-mapper';
+import { CliEventMapper, type CliExtraUsage } from './event-mapper';
 import { startGate, type GateHandler, type PostToolHandler } from './gate';
 import { buildCliArgs, buildCliEnv, buildCliSettings, buildMcpConfig, cliTmpDir, type CliEndpoint, type CliMcpServer, type CliThinking } from './launch';
 import type { CliCommand } from './locate';
@@ -34,6 +34,8 @@ export interface ClaudeCliParams {
   /** 服务名 → 本机 MCP 服务 */
   mcpServers?: Record<string, CliMcpServer>;
   decorateResult?(result: ToolResultBlock): ToolResultBlock;
+  /** 不在助手消息里的用量：CLI 自带的子代理、CLI 自己的附带请求 */
+  onExtraUsage?(u: CliExtraUsage): void;
   /** 不填则由 CLI 按模型决定 */
   thinking?: CliThinking;
   /** 把附件引用换成 base64；只在真正要发送时调用，逐条对应 */
@@ -97,6 +99,7 @@ export async function runClaudeCli(p: ClaudeCliParams): Promise<ClaudeCliResult>
       emit: p.emit,
       ...(p.thinking?.enabled === false ? { hideThinking: true } : {}),
       ...(p.decorateResult ? { decorateResult: p.decorateResult } : {}),
+      ...(p.onExtraUsage ? { onExtraUsage: p.onExtraUsage } : {}),
     });
 
   let mapper = newMapper();

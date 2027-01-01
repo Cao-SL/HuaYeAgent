@@ -231,6 +231,25 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_memories_scope ON memories(scope, project_id);
   `,
+  // M7-18：不产生助手消息的模型请求（标题、子代理、审核、压缩、建议、旁聊）的用量。
+  // 产生消息的请求仍记在 messages.meta.usage 里，报表把两边拼起来。跟着会话一起删：和消息里的用量一致
+  `
+  CREATE TABLE usage_extra (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    provider_id TEXT,
+    model TEXT NOT NULL,
+    input INTEGER NOT NULL DEFAULT 0,
+    output INTEGER NOT NULL DEFAULT 0,
+    cache_read INTEGER NOT NULL DEFAULT 0,
+    cache_write INTEGER NOT NULL DEFAULT 0,
+    requests INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_usage_extra_time ON usage_extra(created_at);
+  CREATE INDEX idx_usage_extra_conv ON usage_extra(conversation_id, created_at);
+  `,
 ];
 
 export type Db = DatabaseSync;

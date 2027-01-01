@@ -3,7 +3,8 @@ import type { EngineKind } from './engine';
 import type { HookRule } from './hooks';
 import type { LocalizedText } from './localized';
 import type { ModelLimitOverrides } from './model-limits';
-import type { ModelCapabilityOverrides, ModelInfo, Protocol, ThinkingEffort } from './models';
+import type { Usage } from './messages';
+import type { ModelCapabilityOverrides, ModelInfo, ModelPricing, Protocol, ThinkingEffort } from './models';
 import type { PermissionMode, Verdict } from './permissions';
 import type { SandboxLevel } from './runtime';
 
@@ -219,6 +220,47 @@ export interface UsageTotals {
   cacheReadTokens: number;
   cacheWriteTokens: number;
   requests: number;
+  /** 按公开价估算的费用；这一组里没有一个请求的模型有价格时没有这一项（不是 0） */
+  cost?: UsageCost;
+}
+
+/** 估算的费用。按官方公开价算，第三方服务的实际收费可能不同 */
+export interface UsageCost {
+  /** 美元 */
+  usd: number;
+  /** 这一组里有的请求所用的模型没有价格，金额只是有价格的那一部分 */
+  partial: boolean;
+}
+
+/**
+ * 一次模型请求是为了什么。chat 是产生了助手消息的请求（主对话的每一步）；
+ * 其余的不产生消息，单独记在用量流水里（M7-18）。
+ */
+export const USAGE_KINDS = ['chat', 'subagent', 'title', 'review', 'compact', 'quick'] as const;
+export type UsageKind = (typeof USAGE_KINDS)[number];
+
+/**
+ * 一条没有挂在助手消息上的用量。
+ * kind 为 chat 的是主对话自己的零头：CLI 引擎的附带请求、被打断而没留下消息的回复。
+ */
+export interface ExtraUsageInput {
+  conversationId: string;
+  kind: UsageKind;
+  providerId?: string;
+  model: string;
+  usage: Usage;
+  /** 这条记录合计了几次请求，默认 1（CLI 自带的子代理一轮只报一个合计） */
+  requests?: number;
+  /** 毫秒时间戳，默认现在 */
+  at?: number;
+}
+
+/** 查某个服务商的某个模型的价格；没有价格返回 undefined。providerId 可能已经不存在 */
+export type PriceLookup = (providerId: string | undefined, model: string) => Required<ModelPricing> | undefined;
+
+/** 一次请求（或一组请求的合计）按给定价格是多少美元 */
+export function usageCostUsd(u: Pick<Usage, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens'>, p: Required<ModelPricing>): number {
+  return (u.inputTokens * p.input + u.outputTokens * p.output + (u.cacheReadTokens ?? 0) * p.cacheRead + (u.cacheWriteTokens ?? 0) * p.cacheWrite) / 1_000_000;
 }
 
 export interface UsageQuery {
@@ -238,15 +280,21 @@ export interface UsageReport {
   byModel: Array<UsageTotals & { model: string }>;
   /** 按总 token 降序，最多 USAGE_REPORT_CONVERSATION_LIMIT 个 */
   byConversation: Array<UsageTotals & { conversationId: string; title: string; lastAt: number }>;
+  /** 按用途，顺序同 USAGE_KINDS；没有请求的用途不出现 */
+  byKind: Array<UsageTotals & { kind: UsageKind }>;
 }
 
 export const USAGE_REPORT_CONVERSATION_LIMIT = 50;
 
 /** 一次请求的明细 */
 export interface UsageRequestRecord {
-  messageId: string;
+  /** 助手消息的 ID，或流水记录的 ID */
+  id: string;
+  kind: UsageKind;
   createdAt: number;
   model: string;
+  /** 估算的费用（美元）；模型没有价格时没有 */
+  costUsd?: number;
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;

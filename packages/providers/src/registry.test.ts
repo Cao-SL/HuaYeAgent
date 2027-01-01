@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUILTIN_MODELS, RECOMMENDED_MODELS, findModelSpec, getModelInfo, mergeModelInfo, pickRecommendedModel } from './registry';
+import { BUILTIN_MODELS, RECOMMENDED_MODELS, findModelSpec, getModelInfo, mergeModelInfo, modelPricing, pickRecommendedModel } from './registry';
 
 describe('模型注册表', () => {
   it('覆盖要求的常见模型', () => {
@@ -34,7 +34,7 @@ describe('模型注册表', () => {
       maxOutputTokens: 128_000,
       limitsSource: 'builtin',
       capabilities: { vision: true, tools: true, thinking: true },
-      pricing: { input: 4, output: 20 },
+      pricing: { input: 4, output: 20, cacheRead: 0.2 },
     });
     expect(getModelInfo('gemini', 'gemini-2.5-flash-image').capabilities).toEqual({ vision: true, tools: false, thinking: false, imageOutput: true });
   });
@@ -118,5 +118,41 @@ describe('推荐模型', () => {
       if (protocol === 'mock') continue;
       for (const id of ids) expect(findModelSpec(protocol as 'openai', id), `${protocol}/${id}`).toBeDefined();
     }
+  });
+});
+
+describe('modelPricing', () => {
+  it('补全缓存价：有单独标价的用标价，没有的按服务商的通行比例', () => {
+    expect(modelPricing('claude-fable-5-2', 'anthropic')).toEqual({ input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 });
+    expect(modelPricing('claude-sonnet-4-6', 'anthropic')).toEqual({ input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 });
+    expect(modelPricing('gpt-5', 'openai')).toEqual({ input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25 });
+    expect(modelPricing('gemini-2.5-pro', 'gemini')).toEqual({ input: 1.25, output: 10, cacheRead: 0.3125, cacheWrite: 1.25 });
+    expect(modelPricing('claude-opus-5-6')).toMatchObject({ input: 4, output: 20, cacheRead: 0.2 });
+    expect(modelPricing('claude-sonnet-5-6')).toMatchObject({ input: 2, output: 10, cacheRead: 0.1 });
+  });
+
+  it('日期、-latest、网关路由后缀和中转前缀仍算同一个模型', () => {
+    const sonnet = modelPricing('claude-sonnet-4-5', 'anthropic');
+    expect(modelPricing('claude-sonnet-4-5-20250929', 'anthropic')).toEqual(sonnet);
+    expect(modelPricing('us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'anthropic')).toEqual(sonnet);
+    expect(modelPricing('claude-opus-5-5@300k', 'anthropic')).toEqual(modelPricing('claude-opus-5-5', 'anthropic'));
+    expect(modelPricing('openai/gpt-4o-mini-2024-07-18', 'openai')).toEqual(modelPricing('gpt-4o-mini', 'openai'));
+    expect(modelPricing('claude-fable-5-2[1m]', 'anthropic')).toEqual(modelPricing('claude-fable-5-2', 'anthropic'));
+  });
+
+  it('名字只是前缀相同的另一个模型不套用价格', () => {
+    // 查规格时 gpt-5.1、gpt-5-pro 会继承 gpt-5 的上下文大小；价格不能继承
+    expect(modelPricing('gpt-5-pro', 'openai')).toBeUndefined();
+    expect(modelPricing('gpt-5.1', 'openai')).toBeUndefined();
+    expect(modelPricing('claude-opus-4-9', 'anthropic')).toBeUndefined();
+    expect(modelPricing('deepseek-chat', 'openai')).toBeUndefined();
+    expect(modelPricing('mock-model', 'mock')).toBeUndefined();
+  });
+
+  it('协议对不上或没给时，按模型名到别的表里找', () => {
+    // 第三方网关用 OpenAI 协议转发 Claude；服务商已经删掉、不知道协议
+    expect(modelPricing('claude-sonnet-5', 'openai')).toEqual(modelPricing('claude-sonnet-5', 'anthropic'));
+    expect(modelPricing('gpt-4o')).toEqual(modelPricing('gpt-4o', 'openai'));
+    expect(modelPricing('gemini-2.5-flash', 'anthropic')).toEqual(modelPricing('gemini-2.5-flash', 'gemini'));
   });
 });
