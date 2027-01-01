@@ -1,7 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -512,6 +514,91 @@ for (const engine of ['cli', 'builtin'] as const) {
     expect(replyText(turn)).toContain('42');
     await expect(win.locator('main').getByRole('region', { name: /^编排进度/ }).last()).toBeVisible();
     await expect(win.locator('main').getByRole('region', { name: /^编排进度/ }).last().getByText('3 / 3 个子代理已完成')).toBeVisible();
+  });
+}
+
+// 深度研究：搜索结果固定指向本机的几个网页（内容是虚构的，模型没法凭记忆回答），不访问真实的搜索服务。
+// 两种情形：问题很小，模型自己读（规程允许）；用户点名要用编排，模型派子代理去读。
+// 后一种点名是因为语料只有三个网页：只说「分头调查」时模型有时仍然自己读，那样测不到子代理读的网页进没进账本
+for (const [engine, split] of [
+  ['cli', false],
+  ['builtin', false],
+  ['cli', true],
+  ['builtin', true],
+] as const) {
+  const how = split ? '用户要求分头调查时用编排派子代理去读' : '问题很小时自己读';
+  test(`官方端点，深度研究（${engine === 'cli' ? 'Claude CLI 引擎' : '自研引擎'}）：${how}，写出带来源的回答，引用的都是读过的`, async () => {
+    test.setTimeout(LONG_TEST_TIMEOUT * 2);
+    const page = (title: string, body: string): string =>
+      `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body><h1>${title}</h1><p>${body}</p></body></html>`;
+    const pages: Record<string, string> = {
+      '/history': page('青岚镇志：建置沿革', '青岚镇于 1847 年建镇，最初是山间的一处驿站，1902 年通了公路。'),
+      '/census': page('青岚镇 2020 年人口普查公报', '2020 年人口普查时，青岚镇常住人口为 13100 人。'),
+      '/travel': page('青岚镇旅游指南', '青岚镇建于 1847 年，特产是蓝莓酒和山核桃。镇上人口约 12400 人（2015 年的估计）。'),
+    };
+    const server = createServer((req, res) => {
+      const hit = pages[(req.url ?? '').split('?')[0] ?? ''];
+      res.writeHead(hit ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(hit ?? 'not found');
+    });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const searchFile = join(tmpdir(), `huaye-live-search-${process.pid}.json`);
+    writeFileSync(
+      searchFile,
+      JSON.stringify([
+        { title: '青岚镇志：建置沿革', url: `${base}/history`, snippet: '青岚镇的建置沿革…' },
+        { title: '青岚镇 2020 年人口普查公报', url: `${base}/census`, snippet: '常住人口…' },
+        { title: '青岚镇旅游指南', url: `${base}/travel`, snippet: '特产、交通…' },
+      ]),
+    );
+    process.env.HUAYE_MOCK_SEARCH = searchFile;
+    try {
+      const conversationId = await open();
+      await expectOpened();
+      const conv = await call('conversations', 'get', conversationId);
+      if (engine === 'builtin') {
+        expectedEngine = 'builtin';
+        await call('providers', 'setModelEngine', conv!.providerId!, model, 'builtin');
+      }
+      await call('conversations', 'update', conversationId, { mode: 'full' });
+      expect(await call('research', 'availability', conv!.providerId!, model)).toBe('ok');
+
+      const question = '/research 青岚镇是哪一年建镇的？现在有多少人口？特产是什么？' + (split ? '请用编排工具（orchestrate）派子代理分头调查这三个问题，再交叉核对。' : '');
+      const turn = await askTurn(conversationId, question, REPLY_TIMEOUT * 3);
+      const user = turn.find((m) => m.role === 'user');
+      expect(user?.meta?.research).toBe(true);
+      expect(plainText(user!)).not.toContain('/research');
+
+      const sources = turn.findLast((m) => m.role === 'assistant' && m.meta?.sources)?.meta?.sources;
+// 失败时要能看出模型是怎么做的：依次调了哪些工具、被退回了什么、最后说了什么
+      const steps = turn
+        .flatMap((m) => m.content.flatMap((c) => (c.type === 'tool_call' ? [`${c.name}(${JSON.stringify(c.input).slice(0, 90)})`] : [])))
+        .join(' → ');
+      const bounced = turn.flatMap((m) => m.meta?.check?.urls ?? []).join(', ');
+      const detail = scrub(`来源：${JSON.stringify(sources)}\n步骤：${steps}\n退回：${bounced || '无'}\n回答：${replyText(turn).slice(-1500)}`).slice(0, 5000);
+      expect(sources, '这一轮没有记下来源').toBeTruthy();
+      const read = sources!.sources.filter((x) => x.status === 'read' && x.url.startsWith(base));
+      expect(read.length, detail).toBeGreaterThanOrEqual(2);
+      // 引用的都是这一轮见过的；至少引用了一个读过原文的
+      // 子代理读过的网页同样记在这一轮的账本里，所以后面对来源的断言两种情形一样
+      const orchestrated = turn.some((m) => m.content.some((b) => b.type === 'tool_result' && (b.display ?? []).some((d) => d.type === 'orchestration')));
+      if (split) expect(orchestrated, `没有用编排。${detail}`).toBe(true);
+      expect(sources!.sources.filter((x) => x.cited && x.status === 'unseen'), detail).toEqual([]);
+      expect(sources!.sources.filter((x) => x.cited && x.status === 'read').length, detail).toBeGreaterThanOrEqual(1);
+      const reply = replyText(turn);
+      expect(reply).toContain('1847');
+      expect(reply).toContain('蓝莓酒');
+
+      const region = win.locator('main').getByRole('region', { name: '来源' }).last();
+      await expect(region).toBeVisible();
+      await expect(region.getByRole('button', { name: /^来源 · 引用 \d+ 个 · 读取 \d+ 个/ })).toBeVisible();
+      await expect(win.locator('main').getByText('深度研究', { exact: true }).first()).toBeVisible();
+    } finally {
+      delete process.env.HUAYE_MOCK_SEARCH;
+      server.close();
+      rmSync(searchFile, { force: true });
+    }
   });
 }
 

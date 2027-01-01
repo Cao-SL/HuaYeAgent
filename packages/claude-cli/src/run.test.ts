@@ -250,12 +250,14 @@ describe('用户配置的钩子', () => {
       { body: { stop_hook_active: true }, reply: null },
     ]);
     expect(calls).toHaveLength(1);
+    expect(stop.mock.calls.map(([, last]) => last.text)).toEqual(['改完了', '修好了']);
   });
 
   it('端点不支持流式时，回答也排在反馈之前', async () => {
     const stop = vi.fn<NonNullable<ClaudeCliParams['stop']>>().mockResolvedValueOnce(feedback('没过')).mockResolvedValue(null);
     const { result } = await hooked([{ out: wire.block('a', { type: 'text', text: '改完了' }) }, { stop: true }, { out: wire.block('b', { type: 'text', text: '修好了' }) }, { stop: true }], { stop });
     expect(result.messages.map((m) => (m.content[0] as { text: string }).text)).toEqual(['改完了', '没过', '修好了']);
+    expect(stop.mock.calls.map(([, last]) => last.text)).toEqual(['改完了', '修好了']);
   });
 
   it('一轮结束的钩子运行期间停止：通知钩子，反馈不并入', async () => {

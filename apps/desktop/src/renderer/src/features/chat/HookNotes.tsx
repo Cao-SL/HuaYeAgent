@@ -1,9 +1,9 @@
-import type { ReactElement, ReactNode } from 'react';
-import { ChevronRight, MessageSquareReply, Pause, ShieldX, TriangleAlert, Webhook } from 'lucide-react';
+import type { ReactElement } from 'react';
+import { MessageSquareReply, Pause, ShieldX, TriangleAlert, Webhook } from 'lucide-react';
 import { Tooltip, cn } from '@huaye/ui';
 import { HOOK_MAX_CONTINUES, messageText, type CanonicalMessage, type HookNote, type HookOutcome } from '@huaye/shared';
 import { useT, type MessageKey } from '../../i18n';
-import { useExpanded } from './expanded';
+import { LineIcon, NoteLine } from './NoteLine';
 import { hookPreview } from './tool-status';
 
 const OUTCOME_LABELS: Record<Exclude<HookOutcome, 'capped'>, MessageKey> = {
@@ -92,38 +92,6 @@ function Output({ text }: { text: string }): ReactElement {
   );
 }
 
-/** 一行说明，点开看输出 */
-function NoteLine({ id, icon, label, command, output }: { id: string; icon: ReactNode; label: string; command: string; output: string }): ReactElement {
-  const [open, toggle] = useExpanded(id);
-  return (
-    <div className="msg-in">
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={open}
-        className="group flex max-w-full items-center gap-2 rounded-md py-1 pr-2 text-left text-sm text-secondary outline-none transition-colors duration-fast hover:text-primary focus-visible:ring-2 focus-visible:ring-accent"
-      >
-        {icon}
-        <span className="shrink-0">{label}</span>
-        <Command>{command}</Command>
-        <ChevronRight
-          aria-hidden
-          className={cn(
-            'size-3.5 shrink-0 text-tertiary opacity-0 transition-all duration-fast group-hover:opacity-100 group-focus-visible:opacity-100',
-            open && 'rotate-90 opacity-100',
-          )}
-          strokeWidth={1.75}
-        />
-      </button>
-      {open && (
-        <div className="selectable mb-1 pl-7 text-xs">
-          <Output text={output} />
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** 「一轮结束时」钩子的反馈。协议上是一条用户消息，但不是用户说的话，所以不显示成气泡，也没有编辑和复制 */
 export function HookMessage({ message }: { message: CanonicalMessage }): ReactElement {
   const t = useT();
@@ -136,9 +104,10 @@ export function HookMessage({ message }: { message: CanonicalMessage }): ReactEl
         </LineIcon>
       }
       label={t('hooks.continued')}
-      command={message.meta?.hook?.command ?? ''}
-      output={messageText(message)}
-    />
+      aside={<Command>{message.meta?.hook?.command ?? ''}</Command>}
+    >
+      <Output text={messageText(message)} />
+    </NoteLine>
   );
 }
 
@@ -174,25 +143,12 @@ export function TurnHookNotes({ runId, notes }: { runId: string; notes: readonly
               </LineIcon>
             }
             label={t(n.event === 'turn_end' ? 'hooks.turnFailed' : SUBAGENT_LABELS[n.outcome])}
-            command={n.command}
-            output={n.detail}
-          />
+            aside={<Command>{n.command}</Command>}
+          >
+            <Output text={n.detail} />
+          </NoteLine>
         );
       })}
     </div>
-  );
-}
-
-function LineIcon({ warn, children }: { warn?: boolean; children: ReactNode }): ReactElement {
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        'flex size-5 shrink-0 items-center justify-center rounded-md [&_svg]:size-3.5 [&_svg]:[stroke-width:1.75]',
-        warn ? 'bg-warning-soft text-warning' : 'bg-subtle text-secondary',
-      )}
-    >
-      {children}
-    </span>
   );
 }

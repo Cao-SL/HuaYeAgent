@@ -15,12 +15,13 @@ import {
   Sparkles,
   Square,
   Target,
+  Telescope,
   X,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
 import { Badge, IconButton, Kbd, Tooltip, cn, formatShortcut, toast, toastUndo } from '@huaye/ui';
-import type { PermissionMode } from '@huaye/shared';
+import { RESEARCH_COMMAND, type PermissionMode } from '@huaye/shared';
 import { QUEUE_LIMIT, TEXT_ATTACHMENT_MAX_CHARS, type Attachment, type SkillSummary } from '../../../../shared/api';
 import { startCodeReview } from '../../lib/code-review';
 import { filterByQuery, isGoalClear, matchCommands, parseSlash } from '../../lib/slash';
@@ -37,6 +38,7 @@ import { joinDraft } from './composer/append-text';
 import { COMMANDS, type ComposerCommand } from './composer/commands';
 import { EnvironmentRow } from './composer/EnvironmentRow';
 import { PlusMenu } from './composer/PlusMenu';
+import { RESEARCH_PREFIX, researchQuestion, restoredText } from './composer/research-command';
 import { useVoiceInput } from './composer/use-voice-input';
 import { VoiceBar } from './composer/VoiceBar';
 import { formatInterval, loopAction } from './loop-format';
@@ -50,6 +52,8 @@ export interface ComposerValue {
   attachments: Attachment[];
   /** 运行中立即插话：打断当前步骤，马上交给 AI */
   steer?: boolean;
+  /** 这一轮做深度研究；text 是问题本身，不带 `/research` */
+  research?: boolean;
 }
 
 export interface LoopRequest {
@@ -255,8 +259,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   /** 排队项放回输入框：它们先写，排在当前草稿前面 */
   const restore = (items: QueuedItem[]) => {
     if (!items.length) return;
-    const texts = items.map((i) => i.text).filter((x) => x.trim());
-    setText((cur) => [...texts, cur].filter((x) => x.trim()).join('\n\n'));
+    setText((cur) => restoredText(items, cur));
     setFiles((cur) => [...items.flatMap((i) => i.attachments.map(toPending)), ...cur]);
     if (focusedSide.current) requestAnimationFrame(() => taRef.current?.focus());
   };
@@ -443,6 +446,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
           return [{ key: 'loop-hint', icon: Repeat, title: action.text, detail: action.detail, disabled: true }];
       }
     }
+    // 只在还没写内容时提示：问题可能很长、要换行，弹层会占用回车和方向键
+    if (name === 'research' && !arg) {
+      return [{ key: 'research-hint', icon: Telescope, title: translate('research.cmd.usage'), detail: translate('research.cmd.usage.detail'), disabled: true }];
+    }
     return [];
   };
 
@@ -601,6 +608,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     }
     // 从这里往下都会改写输入框
     if (keepText) offerDraftUndo();
+    if (c.cmd === RESEARCH_COMMAND) return replaceText(RESEARCH_PREFIX);
     if (c.cmd === '/model' || c.cmd === '/skills' || c.cmd === '/goal' || c.cmd === '/loop') {
       // 进入参数输入；/goal 带上现有目标，直接改就行
       replaceText(c.cmd === '/goal' && goal ? `/goal ${goal}` : `${c.cmd} `);
@@ -647,6 +655,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
       else if (row) toast(row.title, row.detail ? { description: row.detail } : undefined);
       return;
     }
+    const question = researchQuestion(trimmed);
+    if (question === '') return void toast(translate('research.cmd.usage'));
     if (running && queued.length >= QUEUE_LIMIT) {
       toast.error(translate('composer.queue.full', { count: QUEUE_LIMIT }));
       return;
@@ -654,9 +664,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     setSending(true);
     try {
       const ok = await props.onSend({
-        text: trimmed,
+        text: question ?? trimmed,
         attachments: files.map(({ name, mimeType, data }) => ({ name, mimeType, data })),
         ...(steer && running ? { steer: true } : {}),
+        ...(question !== null ? { research: true } : {}),
       });
       if (ok) {
         setText('');
@@ -805,6 +816,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
                       {label}
                     </button>
                   </Tooltip>
+                  {q.research && (
+                    <span className="flex shrink-0 items-center gap-1 text-xs text-secondary">
+                      <Telescope className="size-3" strokeWidth={1.75} aria-hidden />
+                      {t('research.label')}
+                    </span>
+                  )}
                   {source && (
                     <Tooltip content={t('cross.queue.from', { title: source })}>
                       <span className="flex max-w-[35%] shrink-0 items-center gap-1 text-xs text-secondary">

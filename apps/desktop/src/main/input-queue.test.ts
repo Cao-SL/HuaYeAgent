@@ -14,6 +14,14 @@ describe('InputQueue', () => {
     expect(q.size('c2')).toBe(1);
   });
 
+  it('只取前几条时，剩下的留在队里', () => {
+    const q = new InputQueue<{ text: string }>(10);
+    for (const text of ['a', 'b', 'c']) q.add('c', { text });
+    expect(q.take('c', 0)).toEqual([]);
+    expect(q.take('c', 2).map((i) => i.text)).toEqual(['a', 'b']);
+    expect(q.items('c').map((i) => i.text)).toEqual(['c']);
+  });
+
   it('remove fails once an item has been taken', () => {
     const q = new InputQueue<{ text: string }>(10);
     const a = q.add('c', { text: 'a' })!;

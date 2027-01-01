@@ -1,5 +1,5 @@
 import { canSendToCli, isAttachment, isCliArtifact, isSteeredResult, runClaudeCli, type ClaudeCliParams, type ClaudeCliResult, type CliCommand, type CliSessionState, type CliThinking, type FinishedCall, type GateCall, type GateDecision } from '@huaye/claude-cli';
-import { ANTHROPIC_STYLE, askReason, diffContext, memorySection, reminderBlock, reviewAsk, runAfterTool, runBeforeEnd, runBeforeTool, type AgentDeps, type BeforeEnd, type HarnessProfile, type StepInterrupter, type Tool, type ToolOutput } from '@huaye/agent-core';
+import { ANTHROPIC_STYLE, askReason, diffContext, memorySection, reminderBlock, researchSection, reviewAsk, runAfterTool, runBeforeEnd, runBeforeTool, type AgentDeps, type BeforeEnd, type HarnessProfile, type LastAnswer, type ResearchStyle, type StepInterrupter, type Tool, type ToolOutput } from '@huaye/agent-core';
 import {
   newId,
   type ActionDescriptor,
@@ -30,6 +30,8 @@ export interface CliSystemPromptInput {
   memory?: boolean;
   /** 已有的记忆（renderMemories 的结果）；只在记忆开着时带上 */
   memories?: string;
+  /** 这一轮是深度研究时给出做法；其他轮不给 */
+  research?: ResearchStyle;
   globalInstructions?: string;
   custom?: string;
   /** 额外文件夹的说明（extraDirsSection） */
@@ -44,6 +46,7 @@ export function buildCliSystemPrompt(i: CliSystemPromptInput): string {
     parts.push(memorySection(hostToolName, '下面'));
     if (i.memories) parts.push(`### 已有的记忆\n它们是当时的情况，可能已经过时：用到里面提到的文件、函数、命令之前先核对。与用户当前的话冲突时，以用户当前的话为准。\n\n${i.memories}`);
   }
+  if (i.research) parts.push(researchSection(i.research, hostToolName));
   if (i.globalInstructions?.trim()) parts.push(`## 用户的通用指示\n${i.globalInstructions.trim()}`);
   if (i.custom?.trim()) parts.push(`## 本会话的额外指示\n${i.custom.trim()}`);
   if (i.extraDirs) parts.push(i.extraDirs);
@@ -94,7 +97,7 @@ export interface CliTurnParams {
   /** 立即插话；与自研引擎共用同一个打断器和队列 */
   interrupter: StepInterrupter;
   takeQueued(): Promise<CanonicalMessage[]>;
-  /** 「一轮结束时」的钩子；含义与自研引擎的同名参数相同 */
+  /** 一轮结束前的检查；含义与自研引擎的同名参数相同 */
   beforeEnd?: BeforeEnd;
   signal: AbortSignal;
   /** 越界与敏感目录检查；不要传带快照的包装 */
@@ -283,7 +286,7 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
       signal: p.signal,
       gate,
       ...(deps.hooks ? { postTool } : {}),
-      ...(p.beforeEnd ? { stop: (signal: AbortSignal) => runBeforeEnd(p.beforeEnd, signal) } : {}),
+      ...(p.beforeEnd ? { stop: (signal: AbortSignal, last: LastAnswer) => runBeforeEnd(p.beforeEnd, signal, last) } : {}),
       emit,
       ...(p.baseEnv ? { baseEnv: p.baseEnv } : {}),
     });

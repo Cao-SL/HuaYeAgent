@@ -339,6 +339,7 @@ describe('runCliTurn', () => {
       const r = await turn([...answer('a'), { stop: true }, ...answer('b'), { stop: true }], { beforeEnd, env: env() });
       expect(r.result.messages.map((m) => m.role)).toEqual(['assistant', 'user', 'assistant']);
       expect(r.result.messages[1]).toBe(message);
+      expect(beforeEnd.mock.calls.map(([, last]) => last.text)).toEqual(['a', 'b']);
       expect(await asked()).toEqual([(message.content[0] as { text: string }).text, null]);
     });
   });
@@ -698,6 +699,7 @@ describe('上下文', () => {
   it('系统提示词只含有内容的部分', () => {
     expect(buildCliSystemPrompt({ globalInstructions: ' ', custom: '角色' })).toBe('## 本会话的额外指示\n角色');
     expect(buildCliSystemPrompt({ memory: false })).toBe('');
+    expect(buildCliSystemPrompt({ research: 'orchestrate' })).toMatch(/^## 深度研究[\s\S]*mcp__huaye__orchestrate[\s\S]*mcp__huaye__web_search[\s\S]*mcp__huaye__web_fetch/);
     expect(buildCliSystemPrompt({ memory: true })).toMatch(/^## 记忆[\s\S]*mcp__huaye__memory_save[\s\S]*mcp__huaye__memory_delete/);
     expect(buildCliSystemPrompt({ extraDirs: '## 额外的文件夹\n- /lib', projectMemory: '用 pnpm' })).toMatch(/^## 额外的文件夹\n- \/lib\n\n## 项目说明/);
   });

@@ -2,6 +2,7 @@
  * 统一内部消息格式。三家协议只在 @huaye/providers 中出现，其余代码只认这里的类型。
  */
 
+import type { ResearchSummary } from './research';
 import type { EngineFallback, EngineKind } from './engine';
 import type { PermissionMode } from './permissions';
 import type { MemoryNoteBlock } from './memory';
@@ -164,6 +165,16 @@ export interface CanonicalMessage {
      * 界面不显示成用户气泡、不能编辑重发；自动模式的判断器也不把它当作授权
      */
     hook?: { command: string };
+    /** 这条用户消息开启了深度研究（/research）：这一轮带研究的规程，记来源，结束前核对引用。重新生成、编辑重发时照旧 */
+    research?: boolean;
+    /** 研究的这一轮的来源（仅这一轮最后一条助手消息带） */
+    sources?: ResearchSummary;
+    /**
+     * 这条「用户消息」是宿主核对引用后写给模型的话，不是用户说的话。
+     * urls 是回答里引用了、这一轮却没见过的链接；为空表示另一种情况：读了网页，回答里却没有标出任何来源。
+     * 和 hook 一样：界面不显示成用户气泡、不能编辑重发，自动模式的判断器不把它当作授权
+     */
+    check?: { kind: 'citations'; urls: string[] };
     /** 用户消息发出时的环境快照；请求时与上一条用户消息对比，变化部分渲染为 system-reminder（ADR 0002 §4） */
     context?: TurnContext;
   };
@@ -195,6 +206,12 @@ export interface TurnContext {
   /** 本会话有循环在运行时给模型的说明（成文的一段，循环不变时文本不变） */
   loop?: string;
 }
+
+/**
+ * 宿主的检查（钩子、引用核对）写给模型的话：角色是 user，但不是用户说的。
+ * 找「用户的上一句话」、数轮次、判断授权的地方都要用它排除
+ */
+export const isHostCheckMessage = (msg: Pick<CanonicalMessage, 'meta'>): boolean => !!(msg.meta?.hook || msg.meta?.check);
 
 /** 取出消息中的纯文本（用于标题、搜索、导出）。 */
 export function messageText(msg: Pick<CanonicalMessage, 'content'>): string {

@@ -19,3 +19,4 @@ export * from './loops';
 export * from './speech';
 export * from './hooks';
 export * from './orchestration';
+export * from './research';

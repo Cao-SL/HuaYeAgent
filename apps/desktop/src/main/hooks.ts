@@ -34,7 +34,8 @@ export interface RunHooksOptions {
 
 export interface RunHooks {
   tool?: ToolHooks;
-  beforeEnd?: BeforeEnd;
+  /** 不看回答的文字，所以比 BeforeEnd 少一个参数 */
+  beforeEnd?: (signal: AbortSignal) => ReturnType<BeforeEnd>;
 }
 
 /** 与 shell 工具的上限相同；超出后只剩开头，所以要比交给 AI 的长度宽裕得多 */
@@ -177,7 +178,7 @@ export function createRunHooks(o: RunHooksOptions): RunHooks {
   let capped = false;
   /** 最近一次没通过的命令；达到上限时告诉用户是哪一条 */
   let lastObjected = '';
-  const beforeEnd: BeforeEnd = async (signal) => {
+  const beforeEnd = async (signal: AbortSignal): ReturnType<BeforeEnd> => {
     if (continues >= HOOK_MAX_CONTINUES) {
       if (!capped) note('turn_end', lastObjected, 'capped', '');
       capped = true;

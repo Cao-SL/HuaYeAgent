@@ -12,9 +12,11 @@ import {
   ScanSearch,
   Sparkles,
   Target,
+  Telescope,
   Video,
   type LucideIcon,
 } from 'lucide-react';
+import { RESEARCH_COMMAND } from '@huaye/shared';
 import type { MessageKey } from '../../../i18n';
 
 export interface ComposerCommand {
@@ -29,6 +31,7 @@ export const COMMANDS: readonly ComposerCommand[] = [
   { cmd: '/ppt', label: 'composer.cmd.ppt', icon: Presentation, template: 'composer.cmd.ppt.template' },
   { cmd: '/image', label: 'composer.cmd.image', icon: ImagePlus, template: 'composer.cmd.image.template' },
   { cmd: '/video', label: 'composer.cmd.video', icon: Video, template: 'composer.cmd.video.template' },
+  { cmd: RESEARCH_COMMAND, label: 'research.label', icon: Telescope },
   { cmd: '/plan', label: 'composer.cmd.plan', icon: ClipboardList },
   { cmd: '/code-review', label: 'review.command', icon: ScanSearch },
   { cmd: '/new', label: 'common.newChat', icon: MessageSquarePlus },

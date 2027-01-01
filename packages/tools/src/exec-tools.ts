@@ -75,6 +75,22 @@ function htmlToMarkdown(html: string): string {
   return turndown.turndown(html);
 }
 
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+/** 网页的标题；没有时为 undefined */
+export function htmlTitle(html: string): string | undefined {
+  const raw = html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1];
+  const text = raw
+    ?.replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (all: string, dec?: string, hex?: string, name?: string) => {
+      if (name) return ENTITIES[name.toLowerCase()] ?? all;
+      const code = dec ? parseInt(dec, 10) : parseInt(hex ?? '', 16);
+      // 超出范围时 fromCodePoint 会抛错，不能因为标题写坏了就读不了网页
+      return code <= 0x10ffff ? String.fromCodePoint(code) : all;
+    })
+    .trim();
+  return text || undefined;
+}
+
 export const webFetchTool = defineTool<{ url: string }, ToolServices>({
   name: 'web_fetch',
   title: '读取网页',
@@ -99,7 +115,7 @@ export const webFetchTool = defineTool<{ url: string }, ToolServices>({
     if (r.status >= 400) return textResult(`请求失败：HTTP ${r.status}`, true);
     let text = r.body;
     if (r.contentType.includes('html')) {
-      const title = r.body.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim();
+      const title = htmlTitle(r.body);
       text = (title ? `# ${title}\n\n` : '') + htmlToMarkdown(r.body);
     }
     text = text.replace(/\n{3,}/g, '\n\n').trim();
@@ -119,7 +135,7 @@ export const webSearchTool = defineTool<{ query: string }, ToolServices>({
   describe: (i) => ({ tool: 'web_search', kind: 'network', ...summaryOf('action.webSearch', { query: i.query }), hosts: ['search'] }),
   async execute(i, ctx) {
     const search = ctx.services.web?.search;
-    if (!search) return textResult('未配置搜索服务，请在设置 → 工具 中配置搜索 API Key。', true);
+    if (!search) return textResult('未配置搜索服务，请在设置 → 通用 中配置搜索 API Key。', true);
     const results = await search(i.query, ctx.signal);
     if (!results.length) return textResult('没有搜索结果');
     return textResult(results.map((r, n) => `${n + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`).join('\n\n'));

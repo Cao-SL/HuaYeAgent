@@ -331,6 +331,7 @@ const SCHEMAS: Schemas = {
         thinking: z.boolean().optional(),
         thinkingEffort: thinkingEffortSchema.optional(),
         steer: z.boolean().optional(),
+        research: z.boolean().optional(),
       }),
     ),
     unqueue: t(id, id),
@@ -500,6 +501,9 @@ const SCHEMAS: Schemas = {
     runNow: t(id),
     runs: t(id),
   },
+  research: {
+    availability: t(z.string().max(200), z.string().max(500)),
+  },
   loops: {
     list: none,
     start: t(LoopStartSchema),
@@ -556,7 +560,7 @@ function toMarkdown(conv: ConversationRecord, messages: CanonicalMessage[]): str
     const text = messageText(m).trim();
     const tools = m.content.filter((b) => b.type === 'tool_call').map((b) => (b.type === 'tool_call' ? `> 🔧 ${b.name}` : ''));
     if (!text && !tools.length) continue;
-    out.push(`## ${mt(m.meta?.hook ? 'export.hook' : m.role === 'user' ? 'export.user' : 'export.assistant')}`, '');
+    out.push(`## ${mt(m.meta?.hook ? 'export.hook' : m.meta?.check ? 'export.check' : m.role === 'user' ? 'export.user' : 'export.assistant')}`, '');
     if (tools.length) out.push(...tools, '');
     if (text) out.push(text, '');
   }
@@ -1165,6 +1169,9 @@ export function registerIpc(d: IpcDeps): void {
       setEnabled: async (sid, enabled) => d.scheduler.setEnabled(sid, enabled),
       runNow: (sid) => d.scheduler.runNow(sid),
       runs: async (sid) => d.scheduler.runs(sid),
+    },
+    research: {
+      availability: async (providerId, model) => d.agent.researchAvailability(providerId, model),
     },
     loops: {
       list: async () => d.loops.list(),

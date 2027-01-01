@@ -9,6 +9,7 @@ import { formatDuration } from '../../lib/format';
 import { useActiveConversation, useApp, useIsFocusedSide, useScopedConversationId } from '../../stores/app';
 import { indexToolResults, isToolResultMessage, isUserTurn, useChat } from '../../stores/chat';
 import { placeTurnHooks } from '../../stores/hook-notes';
+import { activeResearch } from '../../stores/research';
 import { Header } from './Header';
 import { useChanges } from '../../stores/changes';
 import { ApprovalCard } from './ApprovalCard';
@@ -16,6 +17,7 @@ import { Composer, type ComposerHandle, type ComposerValue, type LoopRequest } f
 import { APPEND_TO_COMPOSER_EVENT, type ComposerAppend } from './composer/append-text';
 import { ContextMeter } from './ContextMeter';
 import { HookMessage, TurnHookNotes } from './HookNotes';
+import { CheckMessage, LiveSources } from './Sources';
 import { AssistantMessage, LiveAssistant, UserMessage, WorkingIndicator, type BranchControl } from './Messages';
 import type { ToolContextInfo } from './tool-status';
 import { useTurnChanges } from './turn-changes-store';
@@ -24,6 +26,7 @@ import { layoutTranscript } from '../../lib/tool-summary';
 import { placeTurnChanges } from '../../lib/turn-changes';
 import type { BranchInfo } from '../../../../shared/api';
 import { useModelOptions, type ModelChoice } from './pickers';
+import { ensureResearchable } from './research-availability';
 import { thinkingLevelOf, thinkingLevelPatch } from '../../lib/thinking';
 import { Welcome } from './Welcome';
 import { ContextDivider, GoalBar } from './SessionBars';
@@ -230,10 +233,15 @@ function MessageList({
       .flatMap(([id, o]) => (o.ended ? [] : [`orchestration:${id}`]))
       .join(),
   );
+  const liveResearch = useChat((s) => s.research[conversationId]);
+  // 核对引用的那条消息也在这一轮里，所以从用户的上一句话算起
+  const research = useMemo(() => activeResearch(liveResearch, runId, visible.slice(visible.findLastIndex(isUserTurn) + 1)), [liveResearch, runId, visible]);
+  // 来源是补进最后一条回复里的，没有新消息，出现时也要跟着滚到底
+  const sourced = visible.findLast((m) => m.meta?.sources)?.id;
   const content = useFollowGrowth(
     scroll.ref,
     scroll.atBottom,
-    [...(run?.approvals.map((a) => a.id) ?? []), ...[...changes.values()].map((c) => c.runId), ...[...turnHooks.values()].map((h) => `hook:${h.runId}`), ...widgets, ...(orchestrating ? [orchestrating] : [])].join(),
+    [...(run?.approvals.map((a) => a.id) ?? []), ...[...changes.values()].map((c) => c.runId), ...[...turnHooks.values()].map((h) => `hook:${h.runId}`), ...widgets, ...(orchestrating ? [orchestrating] : []), ...(research ? [`research:${research.runId}`] : []), ...(sourced ? [`sources:${sourced}`] : [])].join(),
   );
 
   return (
@@ -250,6 +258,8 @@ function MessageList({
           <Fragment key={m.id}>
           {m.meta?.hook ? (
             <HookMessage message={m} />
+          ) : m.meta?.check ? (
+            <CheckMessage message={m} />
           ) : m.role === 'user' ? (
             <UserMessage
               key={m.id}
@@ -295,6 +305,7 @@ function MessageList({
             continuation={visible.some((m, i) => i > turnStart && !layout.byId.get(m.id)?.blank)}
           />
         )}
+        {research && <LiveSources {...research} />}
         {run?.approvals.map((a, i) => <ApprovalCard key={a.id} request={a} primary={i === 0 && focused} />)}
         {idle && <WorkingIndicator label={t('chat.thinkingFor', { time: formatDuration(Date.now() - run.startedAt) })} />}
       </div>
@@ -394,14 +405,16 @@ export function ChatView(): ReactElement {
     return created.id;
   };
 
-  const send = async ({ text, attachments, steer }: ComposerValue): Promise<boolean> => {
+  const send = async ({ text, attachments, steer, research }: ComposerValue): Promise<boolean> => {
     if (!hasModel()) return false;
     try {
+      // 在创建会话之前查，发不出去时不留下空会话
+      if (research && !(await ensureResearchable(model))) return false;
       const cid = await ensureConversation(text);
       scroll.pin();
-      const r = await api.chat.send({ conversationId: cid, text, attachments, providerId: model.providerId, model: model.model, mode, thinking: settings.thinkingEnabled, thinkingEffort: settings.thinkingEffort, ...(steer ? { steer } : {}) });
+      const r = await api.chat.send({ conversationId: cid, text, attachments, providerId: model.providerId, model: model.model, mode, thinking: settings.thinkingEnabled, thinkingEffort: settings.thinkingEffort, ...(steer ? { steer } : {}), ...(research ? { research } : {}) });
       if (r.steerDeferred) noticeSteerDeferred();
-      if (r.queuedId) useChat.getState().addQueued(cid, { id: r.queuedId, text, attachments });
+      if (r.queuedId) useChat.getState().addQueued(cid, { id: r.queuedId, text, attachments, ...(research ? { research } : {}) });
       return true;
     } catch (e) {
       toast.error((e as Error).message);

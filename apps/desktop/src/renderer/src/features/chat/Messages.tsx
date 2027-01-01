@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Repeat,
   Settings2,
+  Telescope,
   TriangleAlert,
   Zap,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ import type { MessageLayout } from '../../lib/tool-summary';
 import type { TurnChange } from '../../lib/turn-changes';
 import { useApp } from '../../stores/app';
 import type { LiveMessage } from '../../stores/chat';
+import { Sources } from './Sources';
 import { ToolGroup } from './ToolGroup';
 import { TurnSummary } from './TurnSummary';
 import { useExpanded } from './expanded';
@@ -211,6 +213,12 @@ export const UserMessage = memo(function UserMessage({
             />
           )}
         </span>
+        {message.meta?.research && (
+          <span className="flex items-center gap-1 pr-1 text-xs text-tertiary">
+            <Telescope className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
+            {t('research.label')}
+          </span>
+        )}
         {message.meta?.loop && (
           <span className="flex items-center gap-1 pr-1 text-xs text-tertiary">
             <Repeat className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
@@ -363,10 +371,13 @@ export const AssistantMessage = memo(function AssistantMessage({
   const usage = message.meta?.usage;
   const model = message.meta?.model;
   const runEnd = message.meta?.runEnd;
+  const saved = message.meta?.sources;
+  // 停止或出错时多半还没开始读，这时说「没有读取网页」只是添乱；正常写完却没有来源才值得说
+  const sources = saved && (saved.sources.length > 0 || runEnd?.reason === 'done') ? saved : undefined;
   const t = useT();
   const actions = showActions && (text || calls.length > 0);
   // 空的 div 也会占一份行距
-  if (layout.blank && !actions && !change) return null;
+  if (layout.blank && !actions && !change && !sources) return null;
 
   return (
     <div className={cn('group', layout.continuation && '-mt-3')}>
@@ -399,6 +410,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       {message.meta?.stopReason === 'max_tokens' && runEnd?.reason !== 'incomplete' && (
         <div className="my-1 text-xs text-warning">{t('message.truncated')}</div>
       )}
+      {sources && <Sources id={message.id} summary={sources} />}
       {change && <TurnSummary conversationId={conversationId} change={change} />}
       {runEnd && runEnd.reason !== 'done' && <RunEndNotice info={runEnd} onContinue={onContinue} />}
       {(actions || runEnd?.reason === 'done') && (

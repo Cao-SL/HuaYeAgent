@@ -1,4 +1,4 @@
-import { newId, type ActionDescriptor, type CanonicalMessage, type ModelProvider } from '@huaye/shared';
+import { isHostCheckMessage, newId, type ActionDescriptor, type CanonicalMessage, type ModelProvider } from '@huaye/shared';
 import { z } from 'zod';
 
 /**
@@ -59,7 +59,7 @@ function ownWords(text: string): string {
 
 /**
  * 从对话记录里取出判断器能看的部分。要传存下来的原始消息，不能传压缩过的历史：摘要是 AI 写的。
- * 附件的内容不算用户说的话（那是别人写的文件），只留下文件名；别的会话送来的消息、钩子的输出整条跳过。
+ * 附件的内容不算用户说的话（那是别人写的文件），只留下文件名；别的会话送来的消息、钩子的输出、引用核对的消息整条跳过。
  *
  * exceptCallId 是正在审核的调用：它自己、以及同一条回复里排在它后面还没轮到的，都不算「之前的调用」。
  */
@@ -70,8 +70,8 @@ export function reviewEvents(history: readonly CanonicalMessage[], exceptCallId?
     exceptCallId === undefined ? undefined : history.findLast((m) => m.content.some((b) => b.type === 'tool_call' && b.id === exceptCallId));
   for (const msg of history) {
     if (msg.role === 'user') {
-      // 钩子的输出是命令打印的，里面写什么都不是用户的授权
-      if (msg.meta?.fromSession || msg.meta?.hook) continue;
+      // 钩子的输出是命令打印的，引用核对的消息里有 AI 写的链接，里面写什么都不是用户的授权
+      if (msg.meta?.fromSession || isHostCheckMessage(msg)) continue;
       const parts: string[] = [];
       for (const b of msg.content) {
         if (b.type === 'text') {

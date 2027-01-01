@@ -41,6 +41,7 @@ import {
   Minimize2,
   Sparkles,
   Target,
+  Telescope,
   RefreshCw,
   Webhook,
   Zap,
@@ -57,6 +58,7 @@ import { useActiveConversation, useApp } from '../../stores/app';
 import { openInNewWindow } from '../../lib/open-window';
 import { useChat } from '../../stores/chat';
 import { runCommand, focusComposer } from './use-shortcuts';
+import { RESEARCH_PREFIX } from '../chat/composer/research-command';
 import { OPEN_CHAPTERS_EVENT } from '../chat/ChapterMenu';
 import { chaptersOf } from '../chat/chapters';
 import { OPEN_CONTEXT_METER_EVENT } from '../chat/ContextMeter';
@@ -205,6 +207,7 @@ export function CommandMenu(): ReactElement {
       items: [
         { id: 'slash-model', label: t('composer.cmd.model'), icon: <Cpu {...ICON} />, keywords: ['/model', 'model', 'moxing', '模型'], onSelect: () => compose('/model ') },
         { id: 'slash-goal', label: t('composer.cmd.goal'), icon: <Target {...ICON} />, keywords: ['/goal', 'goal', 'mubiao', '目标'], onSelect: () => compose(goal ? `/goal ${goal}` : '/goal ') },
+        { id: 'slash-research', label: t('research.label'), icon: <Telescope {...ICON} />, keywords: ['/research', 'research', 'deep research', 'sources', 'yanjiu', '研究', '深度研究'], onSelect: () => compose(RESEARCH_PREFIX) },
         ...(goal
           ? [{ id: 'slash-goal-clear', label: t('slash.goal.clear'), description: goal, icon: <Eraser {...ICON} />, keywords: ['/goal', 'goal', 'clear', '目标', '清除'], onSelect: () => void session().setGoal(conv?.id ?? null, null) }]
           : []),

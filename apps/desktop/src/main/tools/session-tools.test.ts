@@ -153,6 +153,7 @@ describe('session tools', () => {
       expect(r.text.startsWith('用户：第25条')).toBe(true);
 
       expect(renderTranscript([{ ...msg('user', '测试没过'), meta: { hook: { command: 'npm test' } } }], 5).text).toBe('钩子：测试没过');
+      expect(renderTranscript([{ ...msg('user', '没见过'), meta: { check: { kind: 'citations', urls: [] } } }], 5).text).toBe('引用核对：没见过');
 
       const long = renderTranscript([msg('user', 'a'.repeat(9000)), msg('user', 'b'.repeat(9000))], 5);
       expect(long.text.length).toBeLessThan(12_100);

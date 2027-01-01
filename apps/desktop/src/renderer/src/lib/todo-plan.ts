@@ -1,4 +1,4 @@
-import type { CanonicalMessage, ToolCallBlock } from '@huaye/shared';
+import { isHostCheckMessage, type CanonicalMessage, type ToolCallBlock } from '@huaye/shared';
 
 export interface TodoView {
   content: string;
@@ -62,8 +62,8 @@ export function currentTodoPlan(messages: CanonicalMessage[], liveInputs: unknow
   }
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
-    // 「一轮结束时」钩子的输出不是用户说的话，没有开始新的一轮
-    if (m.role === 'user' && !m.meta?.hook && !m.content.some((b) => b.type === 'tool_result')) {
+    // 钩子的输出、引用核对的结果不是用户说的话，没有开始新的一轮
+    if (m.role === 'user' && !isHostCheckMessage(m) && !m.content.some((b) => b.type === 'tool_result')) {
       // 找到清单后，目标只在同一轮里找
       if (todos) return { todos };
       // 越过了本轮用户消息：只在运行中沿用上一轮未完成的清单

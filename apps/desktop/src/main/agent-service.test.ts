@@ -8,6 +8,7 @@ import { MockProvider } from '@huaye/providers';
 import { detectShell } from '@huaye/sandbox';
 import { Store } from '@huaye/storage';
 import { AgentService } from './agent-service';
+import type { FetchResult, SearchResult, WebService } from './web-service';
 import { AssetStore } from './assets';
 import { CheckpointManager } from './checkpoints';
 import { LoopService } from './loops';
@@ -20,7 +21,6 @@ import type { HostToolFactory } from './tools';
 import { askTools } from './tools/ask-tools';
 import { loopTools } from './tools/loop-tools';
 import { memoryTools } from './tools/memory-tools';
-import type { WebService } from './web-service';
 import { wire } from '../../../../packages/claude-cli/src/testing/wire';
 
 const FAKE = fileURLToPath(new URL('../../../../packages/claude-cli/src/testing/fake-cli.mjs', import.meta.url));
@@ -35,11 +35,14 @@ let composer: InboundMessage[] | null;
 /** CLI 忙闲的每次变化：设置里据此禁用「更新」 */
 let cliBusy: boolean[];
 let hostTools: HostToolFactory | null;
+/** 真实实现依赖 electron 的 net */
+let web: { searchAvailable(): boolean; fetch(url: string): Promise<FetchResult>; search(q: string): Promise<SearchResult[]> };
 let loops: LoopService | null;
 
 beforeEach(async () => {
   cliBusy = [];
   hostTools = null;
+  web = { searchAvailable: () => false, fetch: () => Promise.reject(new Error('没有联网')), search: () => Promise.reject(new Error('没有联网')) };
   loops = null;
   dir = await mkdtemp(join(tmpdir(), 'huaye-agent-'));
   store = new Store(':memory:');
@@ -52,8 +55,7 @@ beforeEach(async () => {
     assets: new AssetStore(dir, store),
     checkpoints: new CheckpointManager(dir, store),
     media: new MediaService(store),
-    // 真实实现依赖 electron 的 net；这里用不到网页工具
-    web: { searchAvailable: () => false } as unknown as WebService,
+    web: web as unknown as WebService,
     skills: new SkillsService(dir),
     // 指向假 CLI：不依赖本机是否安装，也不会误用真的
     cli: new ClaudeCliService(async () => ({ ok: true, version: '2.1.358', command: { path: process.execPath, prefixArgs: [FAKE] } }), {
@@ -588,6 +590,203 @@ describe('编排', () => {
   });
 });
 
+describe('深度研究', () => {
+  vi.setConfig({ testTimeout: 30_000 });
+  const A = 'https://a.test/page';
+  const MADE_UP = 'https://made.up/x';
+  type Research = Extract<AgentEvent, { type: 'research' }>;
+  let events: AgentEvent[];
+  beforeEach(() => {
+    events = [];
+    onEvent = (e) => {
+      events.push(e);
+      // 联网要批准；事件先发出、之后才登记等待
+      if (e.type === 'approval_request') setTimeout(() => agent.respondApproval({ requestId: e.request.id, choice: 'allow_once' }));
+    };
+    web.searchAvailable = () => true;
+    web.fetch = async (url) => ({ status: 200, contentType: 'text/html', body: `<title>标题 ${url.slice(-4)}</title>正文`, finalUrl: url });
+    web.search = async () => [{ title: '摘要', url: 'https://s.test/1', snippet: '…' }];
+  });
+  const research = async (id: string, text: string) => {
+    await agent.send({ conversationId: id, text, research: true });
+    await idle();
+  };
+  const summaries = () => events.filter((e): e is Research => e.type === 'research').map((e) => e.summary);
+  const fetchPage = (url: string) => `/tool web_fetch ${JSON.stringify({ url })}`;
+  const kinds = (id: string) => store.listMessages(id).map((m) => (m.meta?.check ? 'check' : m.role));
+  const requests = () => vi.spyOn(MockProvider.prototype, 'stream');
+  const systems = (spy: ReturnType<typeof requests>) => spy.mock.calls.map(([r]) => r.system ?? '');
+
+  it('读过的网页进账本、发事件，写在这一轮最后一条助手消息上；只有研究的轮才有这些', async () => {
+    const c = conversation('mock://fast');
+    const spy = requests();
+    await research(c.id, fetchPage(A));
+    const messages = store.listMessages(c.id);
+    expect(messages[0]?.meta?.research).toBe(true);
+    const source = { url: A, title: '标题 page', status: 'read' };
+    expect(summaries()[0]).toEqual({ sources: [{ ...source, cited: false }], checks: 0 });
+    // 演示模型的回复里带着网页的地址
+    const last = { sources: [{ ...source, cited: true }], checks: 0 };
+    expect(summaries().at(-1)).toEqual(last);
+    expect(messages.map((m) => m.meta?.sources)).toEqual([undefined, undefined, undefined, last]);
+    expect(messages.at(-1)?.meta?.runEnd?.reason).toBe('done');
+    // 最后一次事件在这一轮结束之前
+    expect(events.findLastIndex((e) => e.type === 'research')).toBeLessThan(events.findIndex((e) => e.type === 'run_end'));
+    for (const s of systems(spy)) expect(s).toContain('## 深度研究');
+
+    spy.mockClear();
+    events.length = 0;
+    await agent.send({ conversationId: c.id, text: fetchPage(A) });
+    await idle();
+    for (const s of systems(spy)) expect(s).not.toContain('## 深度研究');
+    expect(spy.mock.calls[0]![0].tools?.map((t) => t.name)).not.toContain('orchestrate');
+    expect(summaries()).toEqual([]);
+    expect(store.listMessages(c.id).at(-1)?.meta?.sources).toBeUndefined();
+  });
+
+  it('引用了没见过的链接：退回两次，之后标为没见过；退回的消息不能编辑重发；重新生成时一起替换，仍是研究', async () => {
+    const c = conversation('mock://fast');
+    await research(c.id, `${MADE_UP} 说了什么`);
+    expect(kinds(c.id)).toEqual(['user', 'assistant', 'check', 'assistant', 'check', 'assistant']);
+    const messages = store.listMessages(c.id);
+    expect(messages[2]?.meta?.check).toEqual({ kind: 'citations', urls: [MADE_UP] });
+    expect(messages.at(-1)?.meta?.sources).toEqual({ sources: [{ url: MADE_UP, status: 'unseen', cited: true }], checks: 2 });
+    expect(await agent.editAndResend(c.id, messages[2]!.id, '改掉')).toBeNull();
+
+    const spy = requests();
+    await agent.regenerate(c.id);
+    await idle();
+    expect(kinds(c.id)).toEqual(['user', 'assistant', 'check', 'assistant', 'check', 'assistant']);
+    expect(store.listMessages(c.id)[0]?.id).toBe(messages[0]?.id);
+    expect(systems(spy)[0]).toContain('## 深度研究');
+
+    // 从核对之后重新生成：触发这一轮的仍是最初那句话
+    spy.mockClear();
+    await agent.regenerate(c.id, store.listMessages(c.id)[3]!.id);
+    await idle();
+    expect(systems(spy)[0]).toContain('## 深度研究');
+
+    spy.mockClear();
+    await agent.editAndResend(c.id, messages[0]!.id, '换个问题');
+    await idle();
+    expect(kinds(c.id)).toEqual(['user', 'assistant']);
+    expect(store.listMessages(c.id)[0]?.meta?.research).toBe(true);
+    expect(systems(spy)[0]).toContain('## 深度研究');
+  });
+
+  it('没有项目也能编排：子代理只有只读的工具，它们读过、搜到的也进账本，规程不给子代理', async () => {
+    const c = conversation('mock://fast');
+    const spy = requests();
+    const stages = [
+      { title: '调查', agents: [{ label: '甲', prompt: fetchPage(A) }, { label: '乙', prompt: '/tool web_search {"query":"q"}' }, { label: '丙', prompt: '/tool create_deck {}', subagent_type: 'general' }] },
+      { title: '核对', agents: [{ label: '丁', prompt: '核对 {{上一阶段}}' }] },
+    ];
+    await research(c.id, `/tool orchestrate ${JSON.stringify({ title: '研究', stages })}`);
+    const subs = spy.mock.calls.map(([r]) => r).filter((r) => r.system?.includes('## 子代理'));
+    expect(subs.length).toBeGreaterThanOrEqual(4);
+    for (const r of subs) {
+      expect(r.system).not.toContain('## 深度研究');
+      expect(r.tools?.map((t) => t.name)).toEqual(['ToolSearch', 'WebFetch', 'WebSearch']);
+    }
+    expect(messageText(subs.at(-1)!.messages[0]!)).toContain(A);
+    const block = store.listMessages(c.id).flatMap((m) => m.content).flatMap((b) => (b.type === 'tool_result' ? (b.display ?? []) : []))[0];
+    expect(block).toMatchObject({ type: 'orchestration', state: { stages: [{ agents: [{ status: 'done' }, { status: 'done' }, {}] }, { agents: [{ status: 'done' }] }] } });
+    expect(store.listMessages(c.id).at(-1)?.meta?.sources?.sources).toMatchObject([{ url: A, status: 'read' }]);
+    // 没有项目时仍然没有单独的子代理工具
+    expect(spy.mock.calls[0]![0].tools?.map((t) => t.name)).not.toContain('Task');
+  });
+
+  it('不能做研究时：发送被拒绝，不留下消息和改动；重新生成时在对话里说明', async () => {
+    const c = conversation('mock://fast');
+    await research(c.id, '问题');
+    const before = store.listMessages(c.id).length;
+    expect(agent.researchAvailability(c.providerId!, 'mock-fast')).toBe('ok');
+    web.searchAvailable = () => false;
+    expect(agent.researchAvailability(c.providerId!, 'mock-fast')).toBe('no-search');
+    await expect(agent.send({ conversationId: c.id, text: '问题', research: true, mode: 'full' })).rejects.toThrow('搜索服务');
+    expect(store.listMessages(c.id)).toHaveLength(before);
+    expect(store.getConversation(c.id)?.mode).toBe(c.mode);
+    await agent.regenerate(c.id);
+    await idle();
+    expect(store.listMessages(c.id).at(-1)?.meta?.runEnd).toMatchObject({ reason: 'error', error: expect.stringContaining('搜索服务') as string });
+
+    web.searchAvailable = () => true;
+    const real = ProviderService.prototype.modelInfo.bind(new ProviderService(store));
+    vi.spyOn(ProviderService.prototype, 'modelInfo').mockImplementation((p, m) => {
+      const info = real(p, m);
+      return { ...info, capabilities: { ...info.capabilities, tools: false } };
+    });
+    expect(agent.researchAvailability(c.providerId!, 'mock-fast')).toBe('no-tools');
+    await expect(agent.send({ conversationId: c.id, text: '问题', research: true })).rejects.toThrow('不能使用工具');
+  });
+
+  it('运行中发起：不并进正在进行的一轮，也不打断它，等它结束后单独成一轮；排在后面的接着处理', async () => {
+    const c = conversation('mock://slow');
+    const spy = requests();
+    let queued = false;
+    const forward = onEvent;
+    onEvent = (e) => {
+      forward(e);
+      if (e.type !== 'text_delta' || queued) return;
+      queued = true;
+      void (async () => {
+        await agent.send({ conversationId: c.id, text: '研究一下', research: true, steer: true });
+        expect(agent.steer(c.id)).toBe('none');
+      })();
+    };
+    await agent.send({ conversationId: c.id, text: '你好' });
+    await vi.waitFor(() => expect(events.filter((e) => e.type === 'run_end')).toHaveLength(2), { timeout: 20_000 });
+    await idle();
+    const messages = store.listMessages(c.id);
+    expect(messages.map((m) => [m.role, m.meta?.research ?? false, m.meta?.interrupted ?? false, !!m.meta?.runEnd])).toEqual([
+      ['user', false, false, false],
+      ['assistant', false, false, true],
+      ['user', true, false, false],
+      ['assistant', false, false, true],
+    ]);
+    expect(systems(spy).map((s) => s.includes('## 深度研究'))).toEqual([false, true]);
+  });
+
+  it('停止时也留下已经读过的来源', async () => {
+    const c = conversation('mock://fast');
+    const forward = onEvent;
+    onEvent = (e) => {
+      forward(e);
+      if (e.type === 'tool_result') agent.stop(c.id);
+    };
+    await research(c.id, fetchPage(A));
+    const last = store.listMessages(c.id).findLast((m) => m.meta?.runEnd);
+    expect(last?.meta).toMatchObject({ runEnd: { reason: 'cancelled' }, sources: { sources: [{ url: A, status: 'read', cited: false }], checks: 0 } });
+  });
+
+  it('CLI 引擎，没有项目：带规程，宿主工具读过的进账本，引用没见过的退回', async () => {
+    const name = 'mcp__huaye__web_fetch';
+    const answer = (id: string, text: string) => [{ out: wire.start(id) }, { out: wire.block(id, { type: 'text', text }) }, { out: wire.end('end_turn') }, { out: wire.stop() }, { stop: true }];
+    await writeFile(
+      join(dir, 'scenario.json'),
+      JSON.stringify([
+        { out: wire.start('a') },
+        { out: wire.block('a', wire.use('t1', name, { url: A })) },
+        { out: wire.end('tool_use') },
+        { out: wire.stop() },
+        { gate: { tool_name: name, tool_input: { url: A }, tool_use_id: 't1' } },
+        ...answer('b', `[甲](${A}) [乙](${MADE_UP})`),
+        ...answer('c', `[甲](${A})`),
+      ]),
+    );
+    vi.stubEnv('FAKE_CLI_SCENARIO', join(dir, 'scenario.json'));
+    vi.stubEnv('FAKE_CLI_DUMP', join(dir, 'dump.jsonl'));
+    const p = store.upsertProvider({ name: 'gw', protocol: 'anthropic', baseURL: 'http://127.0.0.1:9', apiKey: 'sk-test' });
+    const c = store.createConversation({ title: 't', providerId: p.id, model: 'claude-test' });
+    await research(c.id, '问题');
+    expect(kinds(c.id)).toEqual(['user', 'assistant', 'tool', 'assistant', 'check', 'assistant']);
+    const last = store.listMessages(c.id).at(-1);
+    expect(last?.meta).toMatchObject({ engine: 'cli', runEnd: { reason: 'done' }, sources: { sources: [{ url: A, status: 'read', cited: true }], checks: 1 } });
+    const { system } = JSON.parse((await readFile(join(dir, 'dump.jsonl'), 'utf8')).trim()) as { system: string };
+    expect(system).toMatch(/## 深度研究[\s\S]*mcp__huaye__orchestrate/);
+  });
+});
+
 describe('会话内循环', () => {
   let ended: Array<string | undefined>;
   /** 与 index.ts 的接法一致 */
@@ -934,6 +1133,19 @@ describe.skipIf(detectShell().kind === 'powershell')('钩子', () => {
     await agent.regenerate(c.id, store.listMessages(c.id)[3]!.id);
     await vi.waitFor(() => expect(store.getConversation(c.id)?.title).not.toBe('新对话'), { timeout: 30_000 });
     expect(messageText(spy.mock.calls.at(-1)![0].messages[0]!)).toMatch(/^用户：修一下登录页\n/);
+  });
+
+  it('研究的轮里先跑钩子：它有意见时不核对引用，两边的次数各算各的', async () => {
+    const { project, open } = projectChat(dir);
+    use(rule({ event: 'turn_end' }));
+    web.searchAvailable = () => true;
+    const c = open(project.id);
+    await agent.send({ conversationId: c.id, text: 'https://made.up/x 说了什么', research: true });
+    await idle();
+    const messages = store.listMessages(c.id).filter((m) => m.role === 'user').map((m) => (m.meta?.hook ? 'hook' : m.meta?.check ? 'check' : 'user'));
+    // 钩子的反馈里没有链接，演示模型复述它时也就没有可核对的
+    expect(messages).toEqual(['user', 'hook', 'hook', 'hook']);
+    expect(store.listMessages(c.id).at(-1)?.meta?.sources?.checks).toBe(0);
   });
 
   it('CLI 引擎：同样接着做，反馈落库', async () => {
