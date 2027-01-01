@@ -36,7 +36,7 @@ function cancelled(): Error {
   return Object.assign(new Error('cancelled'), { name: 'AbortError' });
 }
 
-const Reply = z.object({ id: z.number().optional(), ok: z.boolean().optional(), ready: z.boolean().optional(), error: z.string().optional(), detail: z.string().optional() }).passthrough();
+const Reply = z.object({ id: z.number().optional(), ok: z.boolean().optional(), ready: z.boolean().optional(), error: z.string().nullish(), detail: z.string().optional() }).passthrough();
 
 /** 系统自带的 Windows PowerShell。写绝对路径：不按 PATH 找，免得被同名的程序顶替 */
 function systemPowerShell(): string {
@@ -164,7 +164,7 @@ export class ComputerHelper {
         if (msg.ready !== undefined) {
           clearTimeout(startTimer);
           if (msg.ready) gate.resolve();
-          else fail(new HelperError('start-failed', msg.error));
+          else fail(new HelperError('start-failed', msg.error ?? undefined));
           continue;
         }
         const w = msg.id === undefined ? undefined : r.waiters.get(msg.id);

@@ -358,8 +358,6 @@ public static class HuayeWin {
   static string Focus(IntPtr h, uint pid) {
     // 弹着对话框的窗口不收输入
     if (!IsWindowEnabled(h)) return "disabled";
-    // 一个前台窗口都没有：锁屏了，或者远程桌面的客户端最小化了，这时系统不收输入。切换窗口的一瞬间也会是空的，所以多看几次
-    for (int i = 0; GetForegroundWindow() == IntPtr.Zero; i++) { if (i >= 10) return "blocked"; Thread.Sleep(50); }
     if (!InFront(h, pid)) {
       // 用户正在别处打字时抢前台，后半句就打进目标窗口里了
       for (int i = 0; UserActive(); i++) { if (i >= 80) return "user-busy"; Thread.Sleep(100); }
@@ -372,7 +370,8 @@ public static class HuayeWin {
         try { BringWindowToTop(h); SetForegroundWindow(h); } finally { if (attached) AttachThreadInput(me, other, false); }
         for (int i = 0; i < 10 && !InFront(h, pid); i++) Thread.Sleep(50);
       }
-      if (!InFront(h, pid)) return "not-foreground";
+      // 切过之后仍然一个前台窗口都没有：锁屏了，或者远程桌面的客户端最小化了，系统这时不收输入
+      if (!InFront(h, pid)) return GetForegroundWindow() == IntPtr.Zero ? "blocked" : "not-foreground";
       // 刚切过来，等它把自己画好、焦点落定
       Thread.Sleep(120);
     }
@@ -503,7 +502,7 @@ while ($true) {
       }
       'act' {
         $a = [HuayeWin]::Act([long]$req.hwnd, [string]$req.path, [int]$req.frameW, [int]$req.frameH, [string]$req.kind, [int]$req.dx, [int]$req.dy, [string]$req.text, [int[]]@($req.keys), [int]$req.amount, [bool]$req.sideways)
-        Send @{ id = $id; ok = $true; error = $a.error; sent = $a.sent; by = $a.by }
+        Send @{ id = $id; ok = $true; error = [string]$a.error; sent = $a.sent; by = $a.by }
       }
       default { Send @{ id = $id; ok = $false; error = 'unknown-op' } }
     }

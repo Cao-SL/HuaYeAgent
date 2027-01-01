@@ -144,6 +144,20 @@ describe('ComputerHelper（假的辅助进程）', () => {
     h.dispose();
   });
 
+  it('操作成功的回应里 error 是空的：照样对上，不会等到超时', async () => {
+    for (const error of ['', null]) {
+      const f = fakeProcess();
+      const s = new ComputerService(new ComputerHelper({ spawn: () => f.proc }));
+      const p = s.act({ hwnd: 1, path: 'C:\\a.exe' }, { width: 10, height: 10 }, { kind: 'key', keys: [0x0d], amount: 1 });
+      await f.started();
+      f.say({ ready: true });
+      await vi.waitFor(() => expect(f.lines).toHaveLength(2));
+      expect(JSON.parse(f.lines[1]!)).toMatchObject({ op: 'act', path: 'C:\\a.exe', frameW: 10, frameH: 10, kind: 'key', keys: [13], amount: 1 });
+      f.say({ id: 1, ok: true, error, sent: 1, by: 0 });
+      expect(await p).toEqual({ error: null, sent: 1 });
+    }
+  });
+
   it('取消：马上结束进程（正在输入的字立刻断掉）；还没发出去的请求不再发', async () => {
     const f = fakeProcess();
     const g = fakeProcess();
