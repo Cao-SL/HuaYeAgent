@@ -5,7 +5,7 @@ import type { SandboxLevel } from './runtime';
 export type EngineKind = 'cli' | 'builtin';
 
 /** 模型设为由 CLI 运行、实际却用了内置引擎的原因 */
-export type EngineFallback = 'docker' | 'attachments' | 'cli_missing' | 'cli_outdated' | 'cli_unusable';
+export type EngineFallback = 'docker' | 'remote' | 'attachments' | 'cli_missing' | 'cli_outdated' | 'cli_unusable';
 
 export type CliAvailability = 'ok' | 'not_found' | 'too_old' | 'unusable';
 
@@ -29,6 +29,8 @@ export interface EngineRouteInput {
   /** 用户的手动设置；没有则按默认值 */
   engine?: EngineKind;
   sandbox?: SandboxLevel;
+  /** 项目在 SSH 主机或 WSL 里。CLI 只能在本机运行，碰不到远程的文件（ADR 0004） */
+  remote?: boolean;
   /** 本轮消息带有 CLI 传不了的附件（常见图片和 PDF 以外的格式） */
   unsupportedAttachments: boolean;
   cli: CliAvailability;
@@ -49,6 +51,7 @@ const CLI_FALLBACK: Record<Exclude<CliAvailability, 'ok'>, EngineFallback> = {
 /** 决定这一轮用哪个引擎（ADR 0003 §1）。 */
 export function routeEngine(i: EngineRouteInput): EngineRoute {
   if (!canUseCli(i.protocol) || (i.engine ?? defaultEngine(i.modelId)) !== 'cli') return { engine: 'builtin' };
+  if (i.remote) return { engine: 'builtin', fallback: 'remote' };
   if (i.sandbox === 'docker') return { engine: 'builtin', fallback: 'docker' };
   if (i.unsupportedAttachments) return { engine: 'builtin', fallback: 'attachments' };
   if (i.cli !== 'ok') return { engine: 'builtin', fallback: CLI_FALLBACK[i.cli] };

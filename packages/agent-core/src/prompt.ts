@@ -26,6 +26,8 @@ export interface SystemPromptInput {
   projectMemory?: string;
   shell?: { kind: string; path: string } | null;
   sandboxLevel?: string;
+  /** 项目在远程（SSH 主机或 WSL 发行版）时给出它的名字；platform、shell、projectRoot 此时都是远程的 */
+  remoteHost?: string;
   /** 全局自定义指示（设置里填写） */
   globalInstructions?: string;
   /** 模型拿得到记忆工具时为 true。记忆的内容会变，走 reminders.ts，这里只放固定的用法说明 */
@@ -75,10 +77,10 @@ export function hooksSection(): string {
 
 export function buildSystemPrompt(i: SystemPromptInput): string {
   const t = (id: string) => externalName(i.profile, id);
-  const os = i.platform === 'win32' ? 'Windows' : i.platform === 'darwin' ? 'macOS' : i.platform;
+  const os = i.platform === 'win32' ? 'Windows' : i.platform === 'darwin' ? 'macOS' : i.platform === 'linux' ? 'Linux' : i.platform;
   const parts: string[] = [];
   parts.push(
-    `你是 HuaYe Agent，一个运行在用户电脑上的 AI 助手，擅长回答问题、编写和修改代码、处理文件、生成图片视频和制作演示文稿。操作系统：${os}。`,
+    `你是 HuaYe Agent，一个运行在用户电脑上的 AI 助手，擅长回答问题、编写和修改代码、处理文件、生成图片视频和制作演示文稿。${i.remoteHost ? `当前项目在远程主机上，那里的操作系统：${os}` : `操作系统：${os}`}。`,
   );
 
   parts.push(`## 回复风格
@@ -91,7 +93,7 @@ export function buildSystemPrompt(i: SystemPromptInput): string {
     parts.push(`## 当前项目
 - 项目：${i.projectName ?? ''}
 - 根目录：${i.projectRoot}
-- 相对路径均相对于项目根目录。${i.shell ? `\n- 命令执行环境：${i.shell.kind}（${i.shell.path}），请使用该 shell 的语法。` : ''}${i.sandboxLevel ? `\n- 沙箱级别：${i.sandboxLevel}` : ''}
+${i.remoteHost ? `- 位置：远程主机 ${i.remoteHost}。文件工具和命令都在那台主机上执行，路径都是那台主机上的路径；用户电脑上的文件在这个项目里访问不到。\n` : ''}- 相对路径均相对于项目根目录。${i.shell ? `\n- 命令执行环境：${i.shell.kind}（${i.shell.path}），请使用该 shell 的语法。` : ''}${i.sandboxLevel ? `\n- 沙箱级别：${i.sandboxLevel}` : ''}
 
 ## 编程工作准则
 - 修改代码前先阅读相关文件，理解现有结构和风格，保持一致。

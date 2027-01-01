@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { ChevronRight, FolderOpen, Plus, X } from 'lucide-react';
+import { ChevronRight, FolderOpen, Plus, Server, X } from 'lucide-react';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -14,6 +14,7 @@ import {
 import type { ConversationRecord, ProjectRecord } from '@huaye/shared';
 import { useT, type Translator } from '../../i18n';
 import { api, isMac } from '../../lib/api';
+import { isRemoteProject, projectPlace, remotePlace } from '../../lib/project-place';
 import { PROJECT_PREVIEW_COUNT, toggleKey, useExpandedGroups, visibleItems, type SidebarGroup } from '../../lib/sidebar-list';
 import { useApp } from '../../stores/app';
 import { focusComposer } from '../command/use-shortcuts';
@@ -50,10 +51,14 @@ function ProjectMenu({ project, children }: { project: ProjectRecord; children: 
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent aria-label={t('sidebar.projectActions')}>
-        <ContextMenuItem icon={<FolderOpen />} onSelect={() => void api.system.showItemInFolder(project.path)}>
-          {isMac ? t('common.showInFinder') : t('common.showInExplorer')}
-        </ContextMenuItem>
-        <ContextMenuSeparator />
+        {!isRemoteProject(project) && (
+          <>
+            <ContextMenuItem icon={<FolderOpen />} onSelect={() => void api.system.showItemInFolder(project.path)}>
+              {isMac ? t('common.showInFinder') : t('common.showInExplorer')}
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        )}
         <ContextMenuItem danger icon={<X />} onSelect={() => void removeProject(project, t)}>
           {t('sidebar.removeFromList')}
         </ContextMenuItem>
@@ -73,6 +78,7 @@ export function GroupSortBar(): ReactElement {
 
 function GroupHeader({ group, collapsed, first }: { group: SidebarGroup; collapsed: boolean; first: boolean }): ReactElement {
   const { key, project } = group;
+  const remote = remotePlace(project);
   const filtered = useApp((s) => s.sidebar.filter !== 'all');
   const t = useT();
   const header = (
@@ -82,7 +88,7 @@ function GroupHeader({ group, collapsed, first }: { group: SidebarGroup; collaps
         'hover:bg-subtle hover:text-secondary data-[state=open]:bg-subtle',
       )}
     >
-      <Tooltip content={project?.path} side="right" disabled={!project}>
+      <Tooltip content={project && projectPlace(project).text} side="right" disabled={!project}>
         <button
           type="button"
           aria-expanded={!collapsed}
@@ -90,6 +96,11 @@ function GroupHeader({ group, collapsed, first }: { group: SidebarGroup; collaps
           className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-md px-2 outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           <span className="truncate">{project ? project.name : group.label && t(group.label)}</span>
+          {remote && (
+            <span role="img" aria-label={remote.label} className="ml-0.5 flex shrink-0">
+              <Server className="size-3" strokeWidth={1.75} />
+            </span>
+          )}
           <ChevronRight
             strokeWidth={1.75}
             className={cn(

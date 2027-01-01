@@ -38,6 +38,7 @@ describe('currentEngine', () => {
     expect(currentEngine([], claude)).toEqual({ engine: 'cli' });
     expect(currentEngine([], { ...claude, engine: 'builtin' })).toEqual({ engine: 'builtin' });
     expect(currentEngine([], { ...claude, sandbox: 'docker' })).toEqual({ engine: 'builtin', fallback: 'docker' });
+    expect(currentEngine([], { ...claude, remote: true })).toEqual({ engine: 'builtin', fallback: 'remote' });
     expect(currentEngine([], { ...claude, cli: 'not_found' })).toEqual({ engine: 'builtin', fallback: 'cli_missing' });
   });
 

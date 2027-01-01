@@ -50,6 +50,22 @@ import type {
   UsageTotals,
 } from '@huaye/shared';
 
+/** 远程项目连到哪里：一台 SSH 主机，或本机 WSL 的一个发行版 */
+export type RemoteTargetInput = { kind: 'ssh'; host: string; port?: number } | { kind: 'wsl'; distro: string };
+
+/**
+ * 远程项目连不上或不能用的原因，界面按它给出不同的提示：
+ * auth 没有配好免密登录；host-key 主机指纹没确认过或变了；unreachable 连不上；no-client 本机没有 ssh 或 WSL；
+ * no-distro 发行版不存在；missing-commands 远程缺必需的命令；no-folder 文件夹不存在；not-folder 不是文件夹；
+ * invalid 填的内容不合规
+ */
+export type RemoteProblem = 'auth' | 'host-key' | 'unreachable' | 'no-client' | 'no-distro' | 'missing-commands' | 'no-folder' | 'not-folder' | 'invalid' | 'unknown';
+
+export type RemoteAddResult =
+  | { ok: true; project: ProjectRecord }
+  /** message 是按界面语言写好、可以直接显示的一句话；detail 是 ssh / wsl.exe 的原话或缺少的命令 */
+  | { ok: false; problem: RemoteProblem; message: string; detail: string };
+
 export interface ProviderInput {
   id?: string;
   name: string;
@@ -121,6 +137,8 @@ export type LocalLinkResult =
   | { action: 'revealed' }
   /** path 为链接里写的路径 */
   | { action: 'missing'; path: string }
+  /** 项目在远程，链接指的是那边的文件，本机上打不开 */
+  | { action: 'remote' }
   /** 不是本地路径（未知协议等） */
   | { action: 'ignored' };
 
@@ -529,6 +547,15 @@ export interface HuayeApi {
      */
     pickDir(extraFor?: { projectId: string; dirs: string[] }): Promise<string | null>;
   };
+  remote: {
+    /** 本机装了哪些 WSL 发行版；不是 Windows、或没装 WSL 时是空数组 */
+    wslDistros(): Promise<string[]>;
+    /**
+     * 连到远程并确认文件夹存在，成功才登记为项目（已经添加过的返回原来那个）。
+     * path 是远程的绝对路径，可以用 ~ 开头。连不上、文件夹不对时不抛错，返回原因
+     */
+    addProject(input: RemoteTargetInput & { path: string }): Promise<RemoteAddResult>;
+  };
   files: {
     list(projectId: string, dir: string): Promise<FileNode[]>;
     read(projectId: string, path: string): Promise<{ content: string; binary: boolean; size: number }>;
@@ -825,6 +852,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   chat: ['send', 'unqueue', 'steer', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'answerQuestion', 'activeRuns', 'suggestNext'],
   side: ['ask', 'cancel'],
   projects: ['list', 'add', 'update', 'remove', 'pickDir'],
+  remote: ['wslDistros', 'addProject'],
   files: ['list', 'read', 'readForApproval', 'readPdf', 'previewDocument', 'write', 'create', 'rename', 'delete', 'reveal', 'open', 'search', 'openLink'],
   assets: ['import', 'get', 'list', 'saveAs', 'delete'],
   decks: ['get', 'list', 'save', 'exportPptx'],

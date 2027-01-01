@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { Badge, Button, EmptyState, Textarea } from '@huaye/ui';
 import type { SkillSummary } from '../../../../shared/api';
 import { api } from '../../lib/api';
-import { useApp } from '../../stores/app';
+import { isRemoteProjectId, useApp } from '../../stores/app';
 import { Field, SettingsGroup, SettingsPage, SettingsRow } from './parts';
 import { useT } from '../../i18n';
 
@@ -13,7 +13,9 @@ import { useT } from '../../i18n';
  */
 export function SkillsPane(): ReactElement {
   const settings = useApp((s) => s.settings);
-  const projectId = useApp((s) => s.currentProjectId());
+  const currentId = useApp((s) => s.currentProjectId());
+  // 远程项目里的技能暂时读不到，只列个人的
+  const projectId = isRemoteProjectId(currentId) ? null : currentId;
   const [skills, setSkills] = useState<SkillSummary[] | null>(null);
   const [draft, setDraft] = useState(settings.globalInstructions ?? '');
   const t = useT();

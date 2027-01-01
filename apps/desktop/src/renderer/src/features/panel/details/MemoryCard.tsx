@@ -11,6 +11,19 @@ import { NEW_MEMORY_FILE, affectsMemory } from './details';
 
 const openFile = (filePath: string): void => useApp.getState().openPanel('files', { filePath });
 
+/** 远程项目的说明文件列不出来：只说明情况，生成照常可用（由 AI 在远程查看和写入） */
+export function RemoteMemoryCard({ projectId, conversationId }: { projectId: string; conversationId: string | null }): ReactElement {
+  const t = useT();
+  return (
+    <DetailCard id="memory" title={t('details.memory')} className="flex flex-col gap-2">
+      <CardNote>{t('remote.memory.note')}</CardNote>
+      <Button size="sm" className="self-start" icon={<Sparkles />} onClick={() => void startInitInstructions(conversationId, projectId)}>
+        {t('details.memory.generate')}
+      </Button>
+    </DetailCard>
+  );
+}
+
 /** 项目说明文件的入口。换项目时由外层用 key 重建 */
 export function MemoryCard({ projectId, conversationId, visible }: { projectId: string; conversationId: string | null; visible: boolean }): ReactElement {
   const t = useT();

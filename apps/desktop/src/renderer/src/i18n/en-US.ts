@@ -27,6 +27,7 @@ import { orchestrationEn } from './parts/orchestration';
 import { researchEn } from './parts/research';
 import { documentsEn } from './parts/documents';
 import { visualsEn } from './parts/visuals';
+import { remoteEn } from './parts/remote';
 import type { Messages } from './types';
 
 /** 英文文案：类型为 Messages，缺少或多出 key 都会编译报错。菜单项用 Title Case，其余用 sentence case。 */
@@ -201,6 +202,7 @@ export const enUS: Messages = {
   'engine.cli.hint': 'Ran with the Claude CLI on this computer',
   'engine.builtin': 'Built-in engine',
   'engine.fallback.docker': 'This project uses a Docker sandbox, which Claude CLI cannot use, so the built-in engine ran this turn',
+  'engine.fallback.remote': 'This project is on a remote host, where Claude CLI cannot be used, so the built-in engine ran this turn',
   'engine.fallback.attachments': 'This message has a file type that Claude CLI cannot read, so the built-in engine ran this turn',
   'engine.fallback.missing': 'Claude CLI was not found, so the built-in engine ran this turn. See Settings → Models to install it',
   'engine.fallback.outdated': 'Claude CLI is outdated, so the built-in engine ran this turn. See Settings → Models to update it',
@@ -911,4 +913,5 @@ export const enUS: Messages = {
   ...orchestrationEn,
   ...researchEn,
   ...documentsEn,
+  ...remoteEn,
 };

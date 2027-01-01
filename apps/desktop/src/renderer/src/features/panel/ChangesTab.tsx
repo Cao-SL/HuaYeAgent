@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { ChevronRight, FileDiff, RefreshCw, Undo2 } from 'lucide-react';
 import { Badge, Button, DiffView, EmptyState, IconButton, ScrollArea, Skeleton, Tooltip, cn, toast } from '@huaye/ui';
+import { parseProjectLocation } from '@huaye/shared';
 import type { CheckpointInfo } from '../../../../shared/api';
 import { api, onEvent } from '../../lib/api';
 import { useApp } from '../../stores/app';
@@ -21,7 +22,7 @@ interface DiffTarget {
 function relOf(cp: CheckpointInfo, i: number, abs: string): string {
   const rel = cp.relFiles[i];
   if (rel) return rel;
-  const root = cp.projectRoot.replace(/\\/g, '/').replace(/\/$/, '');
+  const root = parseProjectLocation(cp.projectRoot).root.replace(/\\/g, '/').replace(/\/$/, '');
   const p = abs.replace(/\\/g, '/');
   return p.startsWith(`${root}/`) ? p.slice(root.length + 1) : p;
 }

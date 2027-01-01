@@ -49,7 +49,7 @@ export function browserTools(d: BrowserToolsDeps): HostToolFactory {
   /** 会话 → 批准打开过的主机。打开时批准过，再看这个页面就不重复问；点击和输入每次仍按网络权限判断 */
   const visited = new Map<string, Set<string>>();
 
-  return ({ conversationId, projectId, projectRoot }) => {
+  return ({ conversationId, projectId, projectRoot, remote }) => {
     /**
      * 审批时页面所在的主机。批准之后、执行之前页面可能自己跳到别的网站，那次批准就不算数了；
      * describe 拿不到调用 ID，所以按工具名和参数对应。
@@ -197,7 +197,8 @@ export function browserTools(d: BrowserToolsDeps): HostToolFactory {
       }),
     ];
 
-    if (projectId && projectRoot) {
+    // 开发服务器在本机启动、读本机的配置文件，远程项目没有
+    if (projectId && projectRoot && !remote) {
       /** 审批时看到的命令；批准之后配置文件又被改过的话，要重新批准 */
       const approvedCommands = new Map<string, string | null>();
       const describeStart = (i: z.infer<typeof NameInput>, ctx: ToolDescribeContext): ActionDescriptor => {

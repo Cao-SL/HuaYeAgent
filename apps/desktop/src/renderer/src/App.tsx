@@ -23,6 +23,7 @@ import { useUpdateReadyNotice } from './features/settings/use-update-status';
 import { Onboarding } from './features/onboarding/Onboarding';
 import { CommandMenu } from './features/command/CommandMenu';
 import { ShortcutsDialog } from './features/command/ShortcutsDialog';
+import { ConnectRemoteDialog } from './features/remote/ConnectRemoteDialog';
 import { useGlobalShortcuts } from './features/command/use-shortcuts';
 import { ResizeHandle } from './components/ResizeHandle';
 import { useT, type Translator } from './i18n';
@@ -240,6 +241,7 @@ export function App(): ReactElement | null {
         <SettingsDialog />
         <CommandMenu />
         <ShortcutsDialog />
+        <ConnectRemoteDialog />
         {needsOnboarding && <Onboarding />}
         <Toaster />
       </TooltipProvider>

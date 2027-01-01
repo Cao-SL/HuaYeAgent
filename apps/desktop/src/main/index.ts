@@ -29,6 +29,7 @@ import { CheckpointManager } from './checkpoints';
 import { ClaudeCliService } from './claude-cli-service';
 import { parseFileUrl, previewMime, resolveInProject, watchProject } from './files';
 import { registerIpc } from './ipc';
+import { localProjectRoot, localProjectRootOrNull, localShellTransport, remoteLocationOf, RemoteProjects } from './remote-projects';
 import { McpService } from './mcp-service';
 import { MediaService } from './media-service';
 import { SpeechService } from './speech-service';
@@ -145,7 +146,10 @@ async function bootstrap(): Promise<void> {
   const store = new Store(join(dataDir, 'huaye.db'), codec);
   initMainI18n(() => store.getSettings().language);
   const assets = new AssetStore(dataDir, store);
-  const checkpoints = new CheckpointManager(dataDir, store);
+  // HUAYE_REMOTE_TEST_SHELL 只给端到端测试用：把本机的 sh 当远程，不需要真实的 SSH 主机
+  const testShell = process.env.HUAYE_REMOTE_TEST_SHELL;
+  const remote = new RemoteProjects(testShell ? { transportFor: () => localShellTransport(testShell) } : {});
+  const checkpoints = new CheckpointManager(dataDir, store, remote);
   const providers = new ProviderService(store);
   try {
     providers.reinferLimits();
@@ -190,6 +194,7 @@ async function bootstrap(): Promise<void> {
     providers,
     assets,
     checkpoints,
+    remote,
     media,
     web,
     documents: createDocumentService(),
@@ -272,7 +277,7 @@ async function bootstrap(): Promise<void> {
     projectRoot: (pid) => {
       const p = store.getProject(pid);
       if (!p) throw new Error(mt('error.projectMissing'));
-      return p.path;
+      return localProjectRoot(p);
     },
     kv: { get: (key) => store.getKv<boolean | null>(key, null), set: (key, value) => store.setKv(key, value) },
     onChanged: (projectId) => send('devserver:changed', { projectId }),
@@ -369,7 +374,7 @@ async function bootstrap(): Promise<void> {
 
   protocol.handle('huaye-file', async (req) => {
     const target = parseFileUrl(req.url);
-    const root = target ? store.getProject(target.projectId)?.path : undefined;
+    const root = target ? localProjectRootOrNull(store.getProject(target.projectId)) : null;
     if (!target || !root) return new Response('not found', { status: 404 });
     const mime = previewMime(target.path);
     if (!mime) return new Response('forbidden', { status: 403 });
@@ -414,7 +419,8 @@ async function bootstrap(): Promise<void> {
       }
     }
     for (const p of projects) {
-      if (watchers.has(p.id)) continue;
+      // 远程项目没有文件监听（ADR 0004）
+      if (watchers.has(p.id) || remoteLocationOf(p)) continue;
       try {
         watchers.set(p.id, watchProject(p.path, (paths) => send('files:changed', { projectId: p.id, paths })));
       } catch {
@@ -438,6 +444,7 @@ async function bootstrap(): Promise<void> {
     agent,
     assets,
     checkpoints,
+    remote,
     media,
     mcp,
     terminal,
@@ -556,6 +563,7 @@ async function bootstrap(): Promise<void> {
     prWatch.stop();
     quickAsk.stopAll();
     agent.stopAll();
+    void remote.closeAll();
     // 排在会话之后：先停掉会启动命令的一方
     void backgroundTasks.stopAll();
     terminal.killAll();

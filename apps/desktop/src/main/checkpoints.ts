@@ -1,22 +1,35 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync } from 'node:fs';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, posix, relative } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { realpathNearest, touchesForeignHost } from '@huaye/sandbox';
-import { newId, type CheckpointRecord, type GuardedFs } from '@huaye/shared';
+import { realpathNearest, RemoteFsError, touchesForeignHost } from '@huaye/sandbox';
+import { newId, parseProjectLocation, type CheckpointRecord, type GuardedFs } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
 import type { ChangeSummary, ChangeSummaryFile, CheckpointInfo } from '../shared/api';
 import { mt } from './i18n';
 import { countLineChanges } from './line-diff';
+import type { RemoteLocation } from './remote-projects';
 
 /** 超过这个大小只列出文件、不数行：合计会随对话频繁刷新，不值得为大文件反复读盘 */
 const COUNT_MAX_BYTES = 2 * 1024 * 1024;
 
-/** 比较的一侧：文件在哪、多大；null 表示当时不存在 */
-type Side = { file: string; size: number; hash?: string } | null;
+/** 比较的一侧：多大、怎么取内容；null 表示当时不存在。file 是本机上的文件，有它时算哈希不用整个读进内存 */
+type Side = { size: number; load: () => Promise<Buffer>; file?: string; hash?: string } | null;
 
-const pathKey = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p);
+/** 检查点里 projectRoot 是远程项目的位置串时给出位置，否则 null */
+function remoteOf(projectRoot: string): RemoteLocation | null {
+  const loc = parseProjectLocation(projectRoot);
+  return loc.kind === 'local' ? null : loc;
+}
+
+const isMissing = (e: unknown): boolean => {
+  const code = e instanceof RemoteFsError ? e.code : (e as NodeJS.ErrnoException | null)?.code;
+  return code === 'ENOENT';
+};
+
+/** 远程的路径区分大小写；本机在 Windows 上不区分 */
+const pathKey = (p: string, remote = false): string => (!remote && process.platform === 'win32' ? p.toLowerCase() : p);
 
 function relInside(root: string, p: string): string | null {
   const rel = relative(root, p).replace(/\\/g, '/');
@@ -25,6 +38,12 @@ function relInside(root: string, p: string): string | null {
 
 /** 相对项目根，/ 分隔；不在项目内时原样返回：`../../lib/a.ts` 这种写法看不出是哪个文件夹 */
 async function relPathOf(root: string, p: string): Promise<string> {
+  const remote = remoteOf(root);
+  if (remote) {
+    // 远程的真实路径在快照前已经由远程解析过，这里只按写法算；位置串不能交给本机的路径函数
+    const rel = posix.relative(remote.root, p);
+    return !rel || rel.startsWith('..') || posix.isAbsolute(rel) ? p : rel;
+  }
   const literal = relInside(root, p);
   if (literal !== null) return literal;
   // 文件路径在快照前解析成了真实路径，项目根却是用户添加时的写法：
@@ -42,7 +61,7 @@ async function relPathOf(root: string, p: string): Promise<string> {
 async function diskSide(file: string): Promise<Side> {
   try {
     const s = await stat(file);
-    return s.isFile() ? { file, size: s.size } : null;
+    return s.isFile() ? { file, size: s.size, load: () => readFile(file) } : null;
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return null;
@@ -50,10 +69,17 @@ async function diskSide(file: string): Promise<Side> {
   }
 }
 
+async function remoteSide(fs: GuardedFs, file: string): Promise<Side> {
+  const s = await fs.stat(file);
+  if (!s || s.type !== 'file') return null;
+  return { size: s.size, load: async () => Buffer.from(await fs.readBytes(file)) };
+}
+
 async function hashOf(side: NonNullable<Side>): Promise<string> {
   if (side.hash) return side.hash;
   const h = createHash('sha256');
-  await pipeline(createReadStream(side.file), h);
+  if (side.file) await pipeline(createReadStream(side.file), h);
+  else h.update(await side.load());
   return h.digest('hex');
 }
 
@@ -71,6 +97,8 @@ export class CheckpointManager {
   constructor(
     dataDir: string,
     private readonly store: Store,
+    /** 远程项目的文件接口。撤销、对比时要回到远程去读写；快照内容本身仍存在本机 */
+    private readonly remote?: { fs(location: RemoteLocation): Promise<GuardedFs> },
   ) {
     this.blobDir = join(dataDir, 'checkpoints');
     if (!existsSync(this.blobDir)) mkdirSync(this.blobDir, { recursive: true });
@@ -90,27 +118,42 @@ export class CheckpointManager {
     return join(this.blobDir, hash.slice(0, 2), hash);
   }
 
+  private remoteFs(location: RemoteLocation): Promise<GuardedFs> {
+    if (!this.remote) throw new Error(mt('error.remoteUnsupported'));
+    return this.remote.fs(location);
+  }
+
   /**
    * 在修改 absPath 之前调用。排队执行：并行的子代理会同时改文件，
    * 不排队会为同一轮各建一份检查点，同一个文件还可能把别人改过的内容记成原样
    */
-  snapshot(ctx: { conversationId: string; runId: string; projectRoot: string }, absPath: string): Promise<void> {
-    const next = this.pending.then(() => this.take(ctx, absPath));
+  snapshot(
+    ctx: { conversationId: string; runId: string; projectRoot: string },
+    absPath: string,
+    /** 怎么读这个文件的当前内容；不给就读本机的文件。远程项目由 wrapFs 给出 */
+    read: (p: string) => Promise<Uint8Array> = (p) => readFile(p),
+  ): Promise<void> {
+    const next = this.pending.then(() => this.take(ctx, absPath, read));
     this.pending = next.catch(() => undefined);
     return next;
   }
 
-  private async take(ctx: { conversationId: string; runId: string; projectRoot: string }, absPath: string): Promise<void> {
+  private async take(
+    ctx: { conversationId: string; runId: string; projectRoot: string },
+    absPath: string,
+    read: (p: string) => Promise<Uint8Array>,
+  ): Promise<void> {
     let ck = this.active.get(ctx.runId);
-    const norm = pathKey(absPath);
-    if (ck?.files.some((f) => pathKey(f.path) === norm)) return;
+    const remote = !!remoteOf(ctx.projectRoot);
+    const norm = pathKey(absPath, remote);
+    if (ck?.files.some((f) => pathKey(f.path, remote) === norm)) return;
     let data: Buffer | null = null;
     try {
-      data = await readFile(absPath);
+      data = Buffer.from(await read(absPath));
     } catch (e) {
       // 只有确实不存在才能记成 null：撤销时 null 会删除文件。
-      // 被占用、没权限时宁可让这次修改失败，也不能留下一条「撤销 = 删除」的错误记录
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+      // 被占用、没权限、连接断了时宁可让这次修改失败，也不能留下一条「撤销 = 删除」的错误记录
+      if (!isMissing(e)) throw e;
     }
     const blob = data && (await this.saveBlob(data));
     if (!ck) {
@@ -143,8 +186,13 @@ export class CheckpointManager {
     // 从新到旧依次恢复，最终每个文件回到最早快照的状态
     let restored = 0;
     for (const ck of all.reverse()) {
+      const location = remoteOf(ck.projectRoot);
+      const remote = location ? await this.remoteFs(location) : null;
       for (const f of ck.files) {
-        if (f.blob) {
+        if (remote) {
+          if (f.blob) await remote.writeBytes(f.path, await readFile(this.blobPath(f.blob)));
+          else await remote.remove(f.path).catch((e: unknown) => (isMissing(e) ? undefined : Promise.reject(e)));
+        } else if (f.blob) {
           await mkdir(dirname(f.path), { recursive: true });
           await writeFile(f.path, await readFile(this.blobPath(f.blob)));
         } else {
@@ -161,7 +209,12 @@ export class CheckpointManager {
     const ck = this.findCheckpoint(checkpointId);
     const f = ck?.files.find((x) => x.path === absPath);
     const before = f?.blob ? (await readFile(this.blobPath(f.blob))).toString('utf8') : '';
-    const after = await readFile(absPath, 'utf8').catch(() => '');
+    const location = ck ? remoteOf(ck.projectRoot) : null;
+    const after = location
+      ? await this.remoteFs(location)
+          .then((fs) => fs.readText(absPath))
+          .catch(() => '')
+      : await readFile(absPath, 'utf8').catch(() => '');
     return { before, after };
   }
 
@@ -185,8 +238,9 @@ export class CheckpointManager {
     all.forEach((ck, i) => {
       if (runId !== undefined && ck.runId !== runId) return;
       last = i;
+      const remote = !!remoteOf(ck.projectRoot);
       for (const f of ck.files) {
-        const key = pathKey(f.path);
+        const key = pathKey(f.path, remote);
         if (!firsts.has(key)) firsts.set(key, { path: f.path, blob: f.blob, root: ck.projectRoot });
       }
     });
@@ -194,8 +248,9 @@ export class CheckpointManager {
     const nexts = new Map<string, string | null>();
     if (runId !== undefined) {
       for (const ck of all.slice(last + 1)) {
+        const remote = !!remoteOf(ck.projectRoot);
         for (const f of ck.files) {
-          const key = pathKey(f.path);
+          const key = pathKey(f.path, remote);
           if (!nexts.has(key)) nexts.set(key, f.blob);
         }
       }
@@ -204,7 +259,9 @@ export class CheckpointManager {
     const out: ChangeSummary = { files: [], added: 0, removed: 0 };
     for (const [key, f] of firsts) {
       const next = nexts.get(key);
-      const change = await this.compare(f.blob, next === undefined ? () => diskSide(f.path) : () => this.blobSide(next));
+      const location = remoteOf(f.root);
+      const current = location ? async () => remoteSide(await this.remoteFs(location), f.path) : () => diskSide(f.path);
+      const change = await this.compare(f.blob, next === undefined ? current : () => this.blobSide(next));
       if (!change) continue;
       out.files.push({ path: f.path, relPath: await relPathOf(f.root, f.path), ...change });
       out.added += change.added;
@@ -216,7 +273,7 @@ export class CheckpointManager {
   private async blobSide(hash: string | null): Promise<Side> {
     if (hash === null) return null;
     const file = this.blobPath(hash);
-    return { file, size: (await stat(file)).size, hash };
+    return { file, size: (await stat(file)).size, hash, load: () => readFile(file) };
   }
 
   /** 内容相同返回 null */
@@ -231,7 +288,7 @@ export class CheckpointManager {
       if (before && after && before.size === after.size && (await hashOf(before)) === (await hashOf(after))) return null;
       const status = !before ? 'added' : !after ? 'deleted' : 'modified';
       if (Math.max(before?.size ?? 0, after?.size ?? 0) > COUNT_MAX_BYTES) return { status, added: 0, removed: 0 };
-      const [a, b] = await Promise.all([before, after].map((s) => (s ? readFile(s.file) : Buffer.alloc(0))));
+      const [a, b] = await Promise.all([before, after].map((s) => (s ? s.load() : Buffer.alloc(0))));
       if (a!.includes(0) || b!.includes(0)) return { status, added: 0, removed: 0 };
       return { status, ...countLineChanges(a!.toString('utf8'), b!.toString('utf8')) };
     } catch {
@@ -250,7 +307,9 @@ export class CheckpointManager {
 
   /** 包装 GuardedFs：写入/删除/重命名前自动快照 */
   wrapFs(fs: GuardedFs, ctx: { conversationId: string; runId: string; projectRoot: string }): GuardedFs {
-    const snap = async (p: string) => this.snapshot(ctx, await fs.resolve(p, 'write'));
+    // 远程项目的文件只能经文件接口读到
+    const read = remoteOf(ctx.projectRoot) ? (p: string) => fs.readBytes(p) : undefined;
+    const snap = async (p: string) => this.snapshot(ctx, await fs.resolve(p, 'write'), read);
     return {
       get cwd() {
         return fs.cwd;
@@ -261,6 +320,7 @@ export class CheckpointManager {
       stat: (p) => fs.stat(p),
       list: (p) => fs.list(p),
       glob: (p, o) => fs.glob(p, o),
+      ...(fs.readMany ? { readMany: (p: string[], o: { maxBytes: number }) => fs.readMany!(p, o) } : {}),
       mkdir: (p) => fs.mkdir(p),
       writeText: async (p, c) => {
         await snap(p);

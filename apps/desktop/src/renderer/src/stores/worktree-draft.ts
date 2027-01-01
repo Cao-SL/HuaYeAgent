@@ -3,7 +3,7 @@ import { toast } from '@huaye/ui';
 import { api } from '../lib/api';
 import { t } from '../i18n/core';
 import { skippedText } from '../lib/worktree-notice';
-import { useApp } from './app';
+import { isRemoteProjectId, useApp } from './app';
 
 interface WorktreeDraftState {
   /** 草稿所在项目 → 首条消息是否要先建一个独立副本 */
@@ -22,7 +22,7 @@ export const useWorktreeDraft = create<WorktreeDraftState>((set, get) => ({
  */
 export async function resolveDraftProject(projectId: string | null, text: string): Promise<string | undefined> {
   if (!projectId) return undefined;
-  if (!useWorktreeDraft.getState().enabled[projectId]) return projectId;
+  if (!useWorktreeDraft.getState().enabled[projectId] || isRemoteProjectId(projectId)) return projectId;
   // 大仓库签出要好几秒，得让人知道在做什么
   const toastId = toast.loading(t('worktree.creating'));
   try {

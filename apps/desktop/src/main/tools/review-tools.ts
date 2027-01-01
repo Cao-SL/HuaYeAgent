@@ -1,4 +1,4 @@
-import { isAbsolute } from 'node:path';
+import { isAbsolute, posix } from 'node:path';
 import { z } from 'zod';
 import { defineTool, textResult } from '@huaye/agent-core';
 import { newId, summaryOf, type ReviewFinding } from '@huaye/shared';
@@ -22,13 +22,18 @@ export const ReviewInput = z.object({
 });
 
 /** 界面按相对路径打开文件，模型有时会给绝对路径 */
-async function projectPath(file: string, root: string): Promise<string> {
+async function projectPath(file: string, root: string, remote: boolean): Promise<string> {
+  if (remote) {
+    // 远程的路径不能交给本机的路径函数，也没法在本机解析真实路径，只按写法算
+    const rel = posix.isAbsolute(file) ? posix.relative(root, posix.normalize(file)) : '';
+    return (rel && !rel.startsWith('..') ? rel : file).replace(/^\.\//, '');
+  }
   const rel = isAbsolute(file) ? await relInProject(root, file) : null;
   return (rel || file).replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
 /** 代码审查：把问题列成卡片，修不修由用户逐条决定 */
-export const reviewTools: HostToolFactory = ({ projectRoot }) =>
+export const reviewTools: HostToolFactory = ({ projectRoot, remote }) =>
   projectRoot
     ? [
         defineTool<z.infer<typeof ReviewInput>, ToolServices>({
@@ -44,7 +49,7 @@ export const reviewTools: HostToolFactory = ({ projectRoot }) =>
           describe: (i) => ({ tool: 'report_review', kind: 'meta', ...summaryOf('action.reportReview', { count: i.findings.length }) }),
           async execute(i) {
             const findings: ReviewFinding[] = await Promise.all(
-              i.findings.map(async (f) => ({ ...f, id: newId('rvw'), file: await projectPath(f.file, projectRoot) })),
+              i.findings.map(async (f) => ({ ...f, id: newId('rvw'), file: await projectPath(f.file, projectRoot, !!remote) })),
             );
             const text = findings.length ? `已向用户展示 ${findings.length} 个问题，等待用户决定处理哪些。` : '已告诉用户没有发现问题。';
             return { ...textResult(text), display: [{ type: 'review', ...(i.summary ? { summary: i.summary } : {}), findings }] };

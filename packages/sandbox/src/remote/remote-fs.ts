@@ -22,12 +22,19 @@ export interface RemoteFsOptions {
   ignore?: string[];
   /** 额外禁止访问的远程路径（绝对路径） */
   denyPaths?: string[];
+  /**
+   * 同上，但按不分大小写比较，只看路径的写法。给 WSL 里挂载的 Windows 盘用：
+   * 那里的文件名不分大小写，而远程的检查是区分的，换个大小写就绕过去了。
+   */
+  denyPathsIgnoreCase?: string[];
 }
 
 /** 一行请求里 base64 的长度是它的 4/3，即 32000 字符。取 3 的倍数，每块各自编码后可以直接拼接 */
 const WRITE_CHUNK_BYTES = 24_000;
 /** 一行里最多放多少字节的路径 */
 const MAX_ARGS_BYTES = 32_000;
+/** readMany 一次回应里文件内容的总量上限：太大的回应要整个放进内存，还要经过 base64 */
+const READ_MANY_BUDGET = 4 * 1024 * 1024;
 /** glob 工具会接着对每个结果调 stat；缓存只为省掉这一轮往返，时间短到不影响「文件被别的程序改了」的判断 */
 const STAT_CACHE_MS = 5000;
 
@@ -145,6 +152,7 @@ class RemoteFs implements GuardedFs {
   readonly cwd: string;
   private readonly session: RemoteSession;
   private readonly sensitive: string[];
+  private readonly sensitiveIgnoreCase: string[];
   private readonly context: RemoteContext;
   private readonly ignores: string[];
   private readonly statCache = new Map<string, FileStat>();
@@ -159,6 +167,9 @@ class RemoteFs implements GuardedFs {
     const read = roots(opts.readRoots);
     const write = roots(opts.writeRoots);
     this.sensitive = [...remoteSensitivePaths(absoluteRemotePath(opts.home, '主目录')), ...(opts.denyPaths ?? []).map((p) => absoluteRemotePath(p, '禁止访问的路径'))];
+    this.sensitiveIgnoreCase = (opts.denyPathsIgnoreCase ?? []).map((p) => absoluteRemotePath(p, '禁止访问的路径').toLowerCase());
+    // 这些路径同时按普通规则登记：经符号链接绕过去的由远程的检查拦住
+    this.sensitive.push(...(opts.denyPathsIgnoreCase ?? []).map((p) => absoluteRemotePath(p, '禁止访问的路径')));
     this.ignores = [...DEFAULT_GLOB_IGNORES, ...(opts.ignore ?? [])];
     this.context = remoteContext({
       sensitive: this.sensitive,
@@ -174,6 +185,8 @@ class RemoteFs implements GuardedFs {
     if (LINE_BREAKS.test(p)) throw new PathViolationError(p, '路径包含非法字符');
     const abs = posix.resolve(this.cwd, p);
     if (this.sensitive.some((s) => isWithinRemote(abs, s))) throw new PathViolationError(p, `禁止访问敏感目录：${p}`);
+    const lower = abs.toLowerCase();
+    if (this.sensitiveIgnoreCase.some((s) => isWithinRemote(lower, s))) throw new PathViolationError(p, `禁止访问敏感目录：${p}`);
     return abs;
   }
 
@@ -207,6 +220,50 @@ class RemoteFs implements GuardedFs {
 
   async readText(p: string): Promise<string> {
     return (await this.call('hy_read', p, [this.lexical(p)])).toString('utf8');
+  }
+
+  /**
+   * 一次往返读一批文件。内容之间用这次请求随机生成的分隔行隔开，所以不依赖事先量好的大小：
+   * 量完到读之间文件变了也不会错位。
+   */
+  async readMany(paths: string[], opts: { maxBytes: number }): Promise<Array<{ path: string; text: string | null }>> {
+    const results: Array<{ path: string; text: string | null }> = [];
+    const send: string[] = [];
+    let bytes = 0;
+    for (const p of paths) {
+      let abs: string;
+      try {
+        abs = this.lexical(p);
+      } catch {
+        // 不允许访问的直接算跳过；为了保持「按顺序返回前面若干个」，它后面的留到下一次
+        if (send.length > 0) break;
+        results.push({ path: p, text: null });
+        continue;
+      }
+      const size = Buffer.byteLength(quoteLineArg(abs)) + 1;
+      if (send.length > 0 && bytes + size > MAX_ARGS_BYTES) break;
+      send.push(abs);
+      bytes += size;
+      results.push({ path: p, text: null });
+    }
+    if (send.length === 0) return results;
+    const first = results.length - send.length;
+    const sep = randomBytes(24).toString('hex');
+    const out = await this.call('hy_readmany', paths[first]!, [sep, String(Math.max(0, Math.floor(opts.maxBytes))), String(READ_MANY_BUDGET), ...send]);
+    const needle = Buffer.from(`\n${sep} `);
+    let at = out.indexOf(needle);
+    let i = first;
+    while (at >= 0 && i < results.length) {
+      const status = String.fromCharCode(out[at + needle.length] ?? 0);
+      const start = at + needle.length + 2;
+      const next = out.indexOf(needle, start);
+      // 总量到了上限：这个和后面的都没读，留给调用方下一次要
+      if (status === 'm') break;
+      if (status === 'f') results[i]!.text = out.toString('utf8', start, next < 0 ? out.length : next);
+      i += 1;
+      at = next;
+    }
+    return results.slice(0, Math.max(i, first + 1));
   }
 
   async writeText(p: string, content: string): Promise<void> {
@@ -298,7 +355,9 @@ class RemoteFs implements GuardedFs {
     const headerEnd = out.indexOf('\0\0');
     const [real = base, ...realSensitive] = out.slice(0, headerEnd).split('\0');
     const blocked = (rel: string): boolean =>
-      this.sensitive.some((s) => isWithinRemote(posix.join(base, rel), s)) || realSensitive.some((s) => isWithinRemote(posix.join(real, rel), s));
+      this.sensitive.some((s) => isWithinRemote(posix.join(base, rel), s)) ||
+      realSensitive.some((s) => isWithinRemote(posix.join(real, rel), s)) ||
+      this.sensitiveIgnoreCase.some((s) => isWithinRemote(posix.join(base, rel).toLowerCase(), s) || isWithinRemote(posix.join(real, rel).toLowerCase(), s));
     const files = out
       .slice(headerEnd + 2)
       .split('\0')

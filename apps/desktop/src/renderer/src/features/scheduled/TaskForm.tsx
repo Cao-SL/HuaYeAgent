@@ -5,6 +5,7 @@ import type { ProjectRecord } from '@huaye/shared';
 import type { ScheduledTaskInfo } from '../../../../shared/api';
 import { api } from '../../lib/api';
 import { MODES } from '../../lib/modes';
+import { projectPlace } from '../../lib/project-place';
 import type { MessageKey } from '../../i18n/core';
 import { useT } from '../../i18n';
 import { useApp } from '../../stores/app';
@@ -139,7 +140,7 @@ export function TaskForm({ task, onCancel, onSaved }: { task?: ScheduledTaskInfo
             placeholder={t('scheduled.projectGone')}
             options={[
               { value: '', label: t('scheduled.field.noProject') },
-              ...projects.map((p) => ({ value: p.id, label: p.name, description: <span className="block truncate">{p.path}</span> })),
+              ...projects.map((p) => ({ value: p.id, label: p.name, description: <span className="block truncate">{projectPlace(p).text}</span> })),
             ]}
           />
         </FormField>

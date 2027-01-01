@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
-import { Container, Folder, FolderOpen, GitBranch, GitFork, Monitor } from 'lucide-react';
+import { Container, Folder, FolderOpen, GitBranch, GitFork, Monitor, Server } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,6 +9,9 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Switch,
   Tooltip,
   cn,
@@ -17,6 +20,7 @@ import {
 import type { PermissionMode, ProjectRecord } from '@huaye/shared';
 import { api } from '../../../lib/api';
 import type { ThinkingLevel } from '../../../lib/thinking';
+import { projectPlace, remotePlace, type RemotePlace } from '../../../lib/project-place';
 import { homeProject } from '../../../lib/worktree';
 import { useApp } from '../../../stores/app';
 import { useWorktreeDraft } from '../../../stores/worktree-draft';
@@ -118,6 +122,28 @@ function LocationMenu({ project }: { project: ProjectRecord | undefined }): Reac
   );
 }
 
+/** 远程项目在哪里运行是定好的：同一个位置只说明情况，没有可选的 */
+function RemoteLocation({ place }: { place: RemotePlace }): ReactElement {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const label = t('composer.env.location', { name: place.label });
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <MenuTooltip menuOpen={open} content={label}>
+        <PopoverTrigger aria-label={label} className={cn(triggerClass, 'max-w-[200px]')}>
+          <Server className="size-3.5 shrink-0" strokeWidth={1.75} />
+          <span className="truncate @max-[32rem]:hidden">{place.label}</span>
+          <TriggerChevron />
+        </PopoverTrigger>
+      </MenuTooltip>
+      <PopoverContent align="start" aria-label={t('composer.env.location.title')} className="w-[300px] p-3">
+        <p className="selectable font-medium break-all text-primary">{place.text}</p>
+        <p className="mt-1 text-xs break-words text-secondary">{t('remote.location.note', { place: place.label })}</p>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 // 文件夹名比分支重要，窄的时候给它留一个固定上限，其余空间让给模型名
 const folderClass = cn(triggerClass, 'max-w-[200px] @max-[30rem]:max-w-[120px]');
 
@@ -126,7 +152,7 @@ function useFolderLabels(project: ProjectRecord | undefined): { name?: string; l
   const t = useT();
   const name = useApp((s) => homeProject(s.projects, project)?.name);
   if (!project || name === undefined) return { label: t('composer.env.folder.choose') };
-  if (!project.parentId) return { name, label: t('composer.env.folder', { name }), tip: project.path };
+  if (!project.parentId) return { name, label: t('composer.env.folder', { name }), tip: projectPlace(project).text };
   const branch = project.branch ?? project.name;
   return { name, label: t('worktree.folderLabel', { name, branch }), tip: t('worktree.badge', { branch }) };
 }
@@ -236,16 +262,17 @@ function FolderMenu({
       >
         <DropdownMenuRadioGroup value={project?.id ?? NO_FOLDER} onValueChange={pick}>
           {projects.length > 0 && <DropdownMenuLabel>{t('composer.env.folder.recent')}</DropdownMenuLabel>}
-          {recentProjects(projects, homeProject(projects, project)?.id).map((p) => (
-            <DropdownMenuRadioItem key={p.id} value={p.id} title={p.path}>
-              <span className="flex items-baseline gap-2">
-                <span className="max-w-[60%] shrink-0 truncate">{p.name}</span>
-                <span className="min-w-0 truncate text-xs text-tertiary group-data-[highlighted]/item:text-on-accent/90">
-                  {p.path}
+          {recentProjects(projects, homeProject(projects, project)?.id).map((p) => {
+            const place = projectPlace(p).text;
+            return (
+              <DropdownMenuRadioItem key={p.id} value={p.id} title={place}>
+                <span className="flex items-baseline gap-2">
+                  <span className="max-w-[60%] shrink-0 truncate">{p.name}</span>
+                  <span className="min-w-0 truncate text-xs text-tertiary group-data-[highlighted]/item:text-on-accent/90">{place}</span>
                 </span>
-              </span>
-            </DropdownMenuRadioItem>
-          ))}
+              </DropdownMenuRadioItem>
+            );
+          })}
           <DropdownMenuRadioItem value={NO_FOLDER}>{t('composer.env.folder.none')}</DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
@@ -258,7 +285,10 @@ function FolderMenu({
         >
           {t('composer.env.folder.open')}
         </DropdownMenuItem>
-        {project && (
+        <DropdownMenuItem inset onSelect={() => onSwitchFolder(() => useApp.getState().setConnectRemoteOpen(true))}>
+          {t('remote.connect.menu')}
+        </DropdownMenuItem>
+        {project && !remotePlace(project) && (
           <>
             <DropdownMenuSeparator />
             <ExtraFoldersGroup projectId={project.id} conversationId={undefined} dirs={extra} />
@@ -292,6 +322,19 @@ function ConversationFolderMenu({ project, conversationId }: { project: ProjectR
         <ExtraFoldersGroup projectId={project.id} conversationId={conversationId} dirs={extra} />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** 已有的远程会话：看文件、加文件夹都还做不到，菜单里没有东西可放，只显示是哪个文件夹 */
+function RemoteFolder({ project }: { project: ProjectRecord }): ReactElement {
+  const { name, label, tip } = useFolderLabels(project);
+  return (
+    <Tooltip content={tip}>
+      {/* aria-disabled 的理由同 LocationMenu */}
+      <button type="button" aria-label={label} aria-disabled className={cn(folderClass, 'cursor-default hover:bg-transparent hover:text-secondary')}>
+        <FolderFace project={project} name={name} />
+      </button>
+    </Tooltip>
   );
 }
 
@@ -386,11 +429,18 @@ export function EnvironmentRow({
   focusInput(): void;
 }): ReactElement {
   const t = useT();
+  const remote = remotePlace(project);
   return (
     <div role="group" aria-label={t('composer.env.label')} className="mt-1 flex items-center">
-      <LocationMenu project={project} />
+      {remote ? <RemoteLocation place={remote} /> : <LocationMenu project={project} />}
       {conversationId ? (
-        project ? <ConversationFolderMenu project={project} conversationId={conversationId} /> : <ChooseFolderButton />
+        !project ? (
+          <ChooseFolderButton />
+        ) : remote ? (
+          <RemoteFolder project={project} />
+        ) : (
+          <ConversationFolderMenu project={project} conversationId={conversationId} />
+        )
       ) : (
         <FolderMenu project={project} onSwitchFolder={onSwitchFolder} focusInput={focusInput} />
       )}

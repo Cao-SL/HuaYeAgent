@@ -7,6 +7,7 @@ import { actionsRunId, buildPrFixMessage, checksSummary } from '../shared/pr';
 import type { AgentService } from './agent-service';
 import * as gh from './gh';
 import { mt } from './i18n';
+import { localProjectRootOrNull, remoteLocationOf } from './remote-projects';
 
 const ENABLED_KEY = 'pr.autofix';
 const SENT_KEY = 'pr.autofix.sent';
@@ -158,7 +159,7 @@ const pathKey = (p: string): string => (process.platform === 'win32' ? resolve(p
 export function conversationsAt(store: Pick<Store, 'listProjects' | 'listConversations'>, path: string): string[] {
   return store
     .listProjects()
-    .filter((p) => pathKey(p.path) === pathKey(path))
+    .filter((p) => !remoteLocationOf(p) && pathKey(p.path) === pathKey(path))
     .flatMap((p) => store.listConversations({ projectId: p.id, limit: -1 }).map((c) => c.id));
 }
 
@@ -168,7 +169,8 @@ export function createPrWatcher(store: Store, agent: AgentService, notify: PrWat
     setKv: (key, value) => store.setKv(key, value),
     projectPath: (id) => {
       const conv = store.getConversation(id);
-      return conv?.projectId && !conv.archivedAt ? store.getProject(conv.projectId)?.path : undefined;
+      // 远程项目没有本机目录，不看 PR
+      return (conv?.projectId && !conv.archivedAt ? localProjectRootOrNull(store.getProject(conv.projectId)) : null) ?? undefined;
     },
     conversationsAt: (path) => conversationsAt(store, path),
     isRunning: (id) => agent.activeRuns().some((r) => r.conversationId === id),

@@ -27,7 +27,7 @@ function isCovered(el: HTMLElement): boolean {
  * 并在有东西要显示在它上面时让它让开。返回值表示现在是不是因为被遮挡而隐藏着。
  */
 export function useNativeView(ref: RefObject<HTMLElement | null>, show: boolean): boolean {
-  const modal = useApp((s) => s.settingsOpen || s.commandOpen || s.shortcutsOpen);
+  const modal = useApp((s) => s.settingsOpen || s.commandOpen || s.shortcutsOpen || s.connectRemoteOpen);
   const [overlay, setOverlay] = useState(false);
   const [dragging, setDragging] = useState(false);
   const active = show && !modal && !overlay && !dragging;

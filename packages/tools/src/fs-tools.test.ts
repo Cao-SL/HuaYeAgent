@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FileReadState, type Tool, type ToolContext, type ToolOutput } from '@huaye/agent-core';
 import { createGuardedFs } from '@huaye/sandbox';
+import type { GuardedFs } from '@huaye/shared';
 import type { ToolServices } from './services';
 import { editFileTool, globTool, grepTool, readFileTool, writeFileTool } from './fs-tools';
 
@@ -170,6 +171,35 @@ describe('glob / grep', () => {
   it('grep 默认只返回文件名，支持 type 过滤', async () => {
     const r = await run(grepTool, { pattern: 'foo', type: 'ts' });
     expect(r.text.split('\n').sort()).toEqual(['new.ts', 'old.ts']);
+  });
+
+  it('文件接口能成批读时 grep 用它，不再逐个 stat 和读；结果和逐个读一样', async () => {
+    const plain = await run(grepTool, { pattern: 'const|foo|bar', output_mode: 'content' });
+    const base = ctx.fs;
+    const calls = { many: 0, stat: 0, read: 0 };
+    // 文件接口是类的实例，方法在原型上，所以用原型链包一层而不是展开
+    const wrapped: GuardedFs = Object.assign(Object.create(base) as GuardedFs, {
+      stat: (p: string) => {
+        calls.stat += 1;
+        return base.stat(p);
+      },
+      readText: (p: string) => {
+        calls.read += 1;
+        return base.readText(p);
+      },
+      // 每次只回前两个：调用方要从没返回的那个接着要
+      readMany: async (paths: string[]) => {
+        calls.many += 1;
+        return Promise.all(paths.slice(0, 2).map(async (path) => ({ path, text: await base.readText(path).catch(() => null) })));
+      },
+    });
+    ctx = { ...ctx, fs: wrapped };
+    const batched = await run(grepTool, { pattern: 'const|foo|bar', output_mode: 'content' });
+    expect(batched.text).toBe(plain.text);
+    expect(batched.text.length).toBeGreaterThan(0);
+    expect(calls.many).toBeGreaterThan(1);
+    // 只有读取本身经过原来的接口（上面的 readMany 自己调的），grep 没有再逐个 stat
+    expect(calls.stat).toBe(0);
   });
 
   it('grep content 模式带行号与上下文，count 模式计数', async () => {

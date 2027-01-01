@@ -5,4 +5,4 @@ export { RemoteFsError } from './frame';
 export { RemoteSession, RemoteSessionError, createRemoteSession, type RemoteSessionOptions } from './session';
 export { createRemoteFs, remoteSensitivePaths, type RemoteFsOptions } from './remote-fs';
 export { RemoteExecutor, type RemoteExecutorOptions } from './remote-executor';
-export { probeRemote, listWslDistros, type RemoteInfo, type ProbeOptions, type ProbeResult, type ListWslDistrosOptions } from './probe';
+export { probeRemote, readRemoteInfo, listWslDistros, type RemoteInfo, type ProbeOptions, type ProbeResult, type ListWslDistrosOptions } from './probe';
