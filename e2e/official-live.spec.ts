@@ -483,6 +483,38 @@ for (const engine of ['cli', 'builtin'] as const) {
   });
 }
 
+// 编排：两个阶段，第二阶段用 {{标签}} 引用第一阶段的结果。Claude CLI 引擎下这个工具在权限闸门里执行，子代理由自研循环跑
+for (const engine of ['cli', 'builtin'] as const) {
+  test(`官方端点，编排（${engine === 'cli' ? 'Claude CLI 引擎' : '自研引擎'}）：分两个阶段派子代理，后一阶段用到前一阶段的结果`, async () => {
+    test.setTimeout(TEST_TIMEOUT);
+    const conversationId = await open();
+    await expectOpened();
+    if (engine === 'builtin') {
+      const conv = await call('conversations', 'get', conversationId);
+      expectedEngine = 'builtin';
+      await call('providers', 'setModelEngine', conv!.providerId!, model, 'builtin');
+    }
+    writeFileSync(join(project, 'a.txt'), '17\n');
+    writeFileSync(join(project, 'b.txt'), '25\n');
+    const turn = await askTurn(
+      conversationId,
+      '请用编排工具（orchestrate）分两个阶段做这件事。第一阶段并行派两个只读子代理，标签分别是「读甲」和「读乙」：读甲读取项目根目录的 a.txt 并回报里面的数字，读乙读取 b.txt 并回报里面的数字。' +
+        '第二阶段派一个子代理，标签是「求和」，它的任务说明里用 {{读甲}} 和 {{读乙}} 引用前面两个结果，让它算出两个数字的和。全部结束后告诉我和是多少。',
+      REPLY_TIMEOUT * 3,
+    );
+    const blocks = turn.flatMap((m) => m.content.flatMap((b) => (b.type === 'tool_result' ? (b.display ?? []) : []))).filter((d) => d.type === 'orchestration');
+    expect(blocks.length, scrub(`没有编排的结果：${toolResults(turn).join(' | ').slice(0, 600)}`)).toBeGreaterThan(0);
+    const state = (blocks.at(-1) as { state: { stages: Array<{ agents: Array<{ label: string; status: string; result?: string }> }> } }).state;
+    const agents = state.stages.flatMap((st) => st.agents);
+    expect(agents.map((a) => `${a.label}:${a.status}`), scrub(JSON.stringify(agents).slice(0, 900))).toEqual(['读甲:done', '读乙:done', '求和:done']);
+    expect(state.stages.map((st) => st.agents.length)).toEqual([2, 1]);
+    expect(agents[2]!.result ?? '').toContain('42');
+    expect(replyText(turn)).toContain('42');
+    await expect(win.locator('main').getByRole('region', { name: /^编排进度/ }).last()).toBeVisible();
+    await expect(win.locator('main').getByRole('region', { name: /^编排进度/ }).last().getByText('3 / 3 个子代理已完成')).toBeVisible();
+  });
+}
+
 // 循环由 /loop 开启；第一轮里模型自己安排 60 秒后回来，第二轮到点由应用发起，模型在那一轮结束循环
 for (const engine of ['cli', 'builtin'] as const) {
   test(`官方端点，会话内循环（${engine === 'cli' ? 'Claude CLI 引擎' : '自研引擎'}）：AI 安排多久后回来，到点发起下一轮，AI 结束循环`, async () => {

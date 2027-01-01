@@ -58,6 +58,11 @@ export interface Tool<I = unknown, S = unknown> {
    * MCP 调用挂几分钟就会被 CLI 中断，闸门不会。子代理不提供这类工具。
    */
   awaitsUser?: boolean;
+  /**
+   * 一次执行可能要很多分钟（如编排一批子代理）。CLI 引擎据此改在权限闸门里执行，理由同 awaitsUser；
+   * 和它不同的是这类工具不等用户操作
+   */
+  longRunning?: boolean;
   /** 只给主代理用。子代理看不到完整的对话，不该由它做影响以后会话的决定（如存、删记忆） */
   mainAgentOnly?: boolean;
   /**

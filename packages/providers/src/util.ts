@@ -92,6 +92,8 @@ export function placeholderText(block: DisplayBlock): string {
   if (block.type === 'chart') return `[已显示图表${block.spec.title ? `：${block.spec.title}` : ''}]`;
   if (block.type === 'chapter') return `[章节：${block.title}]`;
   if (block.type === 'widget') return `[已显示可视化内容：${block.title}]`;
+  // 各子代理的结论已经在工具结果的文字里
+  if (block.type === 'orchestration') return `[已完成编排：${block.state.title}]`;
   const what = block.kind === 'image' ? '图片' : '视频';
   return block.prompt ? `[已生成${what}：${block.prompt}]` : `[已生成${what}]`;
 }

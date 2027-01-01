@@ -23,6 +23,7 @@ import { loopsEn } from './parts/loops';
 import { speechEn } from './parts/speech';
 import { autoModeEn } from './parts/auto-mode';
 import { hooksEn } from './parts/hooks';
+import { orchestrationEn } from './parts/orchestration';
 import { visualsEn } from './parts/visuals';
 import type { Messages } from './types';
 
@@ -905,4 +906,5 @@ export const enUS: Messages = {
   ...speechEn,
   ...autoModeEn,
   ...hooksEn,
+  ...orchestrationEn,
 };

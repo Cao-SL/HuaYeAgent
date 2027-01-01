@@ -93,7 +93,8 @@ function Detail({ call, result, progress, hooks, blocked }: Pick<Props, 'call' |
     case 'todo_write':
     case 'tool_search':
     case 'skill':
-      // 这几个是 harness 内部动作，结果对用户没有阅读价值，展开只看参数
+    case 'orchestrate':
+      // 前三个是 harness 内部动作，结果对用户没有阅读价值；编排的结论在下面的进度块里逐个看。展开都只看参数
       body = <CodeBlock code={JSON.stringify(call.input, null, 2)} lang="json" collapseAfter={12} />;
       break;
     default:

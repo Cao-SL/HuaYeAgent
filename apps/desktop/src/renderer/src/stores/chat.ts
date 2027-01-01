@@ -13,6 +13,7 @@ import { isAskUserTool } from '@huaye/shared';
 import { api } from '../lib/api';
 import { nextReviews, type CallReviews } from './call-reviews';
 import { nextHookNotes, NO_HOOK_NOTES, type HookNotes } from './hook-notes';
+import { nextOrchestrations, NO_ORCHESTRATIONS, type Orchestrations } from './orchestrations';
 import type { Attachment, BranchInfo } from '../../../shared/api';
 
 /** 没有审核过的会话共用同一个空对象，选择器的结果才稳定 */
@@ -76,6 +77,8 @@ interface ChatState {
   reviews: Record<string, CallReviews>;
   /** 会话 → 钩子的结果，见 hook-notes.ts。按会话分开存的原因同上 */
   hookNotes: Record<string, HookNotes>;
+  /** 会话 → 编排的进度，见 orchestrations.ts。按会话分开存的原因同上 */
+  orchestrations: Record<string, Orchestrations>;
   /** 最近一次运行的结束原因（用于错误提示） */
   lastEnd: Record<string, { reason: string; error?: string } | undefined>;
   /** 会话 → 排队中的输入（按发送顺序） */
@@ -116,6 +119,7 @@ export const useChat = create<ChatState>((set, get) => ({
   failedCalls: {},
   reviews: {},
   hookNotes: {},
+  orchestrations: {},
   lastEnd: {},
   branches: {},
   queued: {},
@@ -209,10 +213,16 @@ export const useChat = create<ChatState>((set, get) => ({
     const noted = s.hookNotes[cid] ?? NO_HOOK_NOTES;
     const hookNotes = nextHookNotes(noted, e);
     if (hookNotes !== noted) set({ hookNotes: { ...s.hookNotes, [cid]: hookNotes } });
-    if (e.type === 'auto_review' && !e.outcome && (e.callId in s.durations || s.failedCalls[e.callId])) {
-      // 开始审核说明这是一次新的调用。编号和以前某次调用重复时，那次的耗时和成败不能算在它头上
-      const { [e.callId]: _duration, ...durations } = s.durations;
-      const { [e.callId]: _failed, ...failedCalls } = s.failedCalls;
+    const tracked = s.orchestrations[cid] ?? NO_ORCHESTRATIONS;
+    const orchestrations = nextOrchestrations(tracked, e);
+    if (orchestrations !== tracked) set({ orchestrations: { ...s.orchestrations, [cid]: orchestrations } });
+    // 编排的进度可能比结果晚到，那时它已经结束，不算在执行
+    const orchestrating = e.type === 'orchestration' && !orchestrations[e.callId]?.ended && !run?.running[e.callId] ? e.callId : undefined;
+    const fresh = e.type === 'auto_review' && !e.outcome ? e.callId : orchestrating;
+    if (fresh !== undefined && (fresh in s.durations || s.failedCalls[fresh])) {
+      // 开始审核、开始编排说明这是一次新的调用。编号和以前某次调用重复时，那次的耗时和成败不能算在它头上
+      const { [fresh]: _duration, ...durations } = s.durations;
+      const { [fresh]: _failed, ...failedCalls } = s.failedCalls;
       set({ durations, failedCalls });
     }
 
@@ -275,6 +285,10 @@ export const useChat = create<ChatState>((set, get) => ({
             running: run.running[e.callId] ? run.running : { ...run.running, [e.callId]: Date.now() },
           });
         }
+        break;
+      case 'orchestration':
+        // 编排不一定发 tool_progress，靠它自己的进度知道已经开始执行
+        if (run && orchestrating) patchRun({ running: { ...run.running, [orchestrating]: Date.now() } });
         break;
       case 'tool_result': {
         set({

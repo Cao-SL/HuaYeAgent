@@ -26,6 +26,7 @@ import {
   SquareTerminal,
   TableOfContents,
   Video,
+  Workflow,
   Wrench,
 } from 'lucide-react';
 import { basename } from '../../lib/format';
@@ -93,6 +94,7 @@ const META: Record<string, ToolDef> = {
     },
   },
   task: { icon: <Bot {...I} />, verb: ['tool.task.active', 'tool.task'], target: (i) => str(i.description) },
+  orchestrate: { icon: <Workflow {...I} />, verb: ['tool.orchestrate.active', 'tool.orchestrate'], target: (i) => str(i.title) },
   shell_background: { icon: <SquareTerminal {...I} />, verb: ['tool.shell_background.active', 'tool.shell_background'], target: (i) => str(i.description) || str(i.command) },
   shell_output: { icon: <SquareTerminal {...I} />, verb: ['tool.shell_output.active', 'tool.shell_output'], target: (i) => str(i.id) },
   shell_kill: { icon: <SquareTerminal {...I} />, verb: ['tool.shell_kill.active', 'tool.shell_kill'], target: (i) => str(i.id) },

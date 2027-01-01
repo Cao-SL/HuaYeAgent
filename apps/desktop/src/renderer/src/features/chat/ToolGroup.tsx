@@ -5,7 +5,9 @@ import type { ToolCallBlock } from '@huaye/shared';
 import { asInput, type ToolCategory } from '../../lib/tool-call';
 import { displayBlocks, splitSteps, summarizeSteps, type ToolStep } from '../../lib/tool-summary';
 import { useT, type MessageKey } from '../../i18n';
+import { useScopedConversationId } from '../../stores/app';
 import type { CallReview } from '../../stores/call-reviews';
+import { useChat } from '../../stores/chat';
 import { ChapterDivider } from './ChapterDivider';
 import { chapterPhase, splitChapters, type ChapterSegment } from './chapters';
 import { DisplayBlocks } from './DisplayBlocks';
@@ -13,6 +15,8 @@ import { useExpanded } from './expanded';
 import { LineCount } from './LineCount';
 import { memoryPhase, splitMemoryNotes, type MemorySegment } from './memory-note';
 import { MemoryNote, MemoryWorking } from './MemoryNote';
+import { shownOrchestration, splitOrchestrations, type OrchestrationSegment } from './orchestration';
+import { OrchestrationPanel } from './OrchestrationPanel';
 import { AnsweredQuestions, QuestionCard, UnansweredQuestions } from './QuestionCard';
 import { questionPhase, splitQuestions, type CallSegment } from './question-card';
 import { useQuestionDrafts } from './question-drafts';
@@ -31,7 +35,7 @@ const COUNT_LABELS: Record<ToolCategory, MessageKey> = {
   other: 'transcript.count.other',
 };
 
-function Step({ step, tools, hideDisplay }: { step: ToolStep; tools: ToolContextInfo; hideDisplay?: boolean }): ReactElement {
+function Step({ step, tools, hideDisplay, hideProgress }: { step: ToolStep; tools: ToolContextInfo; hideDisplay?: boolean; hideProgress?: boolean }): ReactElement {
   const { id } = step.call;
   return (
     <ToolCallItem
@@ -40,7 +44,7 @@ function Step({ step, tools, hideDisplay }: { step: ToolStep; tools: ToolContext
       status={step.status}
       review={shownReview(id, step.status, tools.reviews)}
       hooks={shownHooks(id, step.status, tools.hooks)}
-      progress={tools.run?.progress[id]}
+      progress={hideProgress ? undefined : tools.run?.progress[id]}
       durationMs={tools.durations[id] ?? tools.results.get(id)?.durationMs}
       hideDisplay={hideDisplay}
     />
@@ -186,7 +190,21 @@ function ChapterStep({ call, tools }: { call: ToolCallBlock; tools: ToolContextI
   }
 }
 
-/** 相邻的工具调用。提问、存删记忆、画图和章节标记始终单独显示，它们前后的调用各自成组 */
+function OrchestrationStep({ call, tools }: { call: ToolCallBlock; tools: ToolContextInfo }): ReactElement {
+  const conversationId = useScopedConversationId();
+  // 直接订阅这一次调用的：进度来得很勤，经 tools 传下来会让前面所有消息跟着重渲染
+  const live = useChat((s) => (conversationId ? s.orchestrations[conversationId]?.[call.id] : undefined));
+  const step = toStep(call, tools);
+  const state = shownOrchestration(step.status, step.result, live);
+  return (
+    <>
+      <Step step={step} tools={tools} hideDisplay hideProgress={!!state} />
+      {state && <OrchestrationPanel callId={call.id} state={state} />}
+    </>
+  );
+}
+
+/** 相邻的工具调用。提问、存删记忆、画图、章节标记和编排始终单独显示，它们前后的调用各自成组 */
 export function ToolGroup({ calls, tools }: { calls: ToolCallBlock[]; tools: ToolContextInfo }): ReactElement {
   return (
     <>
@@ -194,6 +212,7 @@ export function ToolGroup({ calls, tools }: { calls: ToolCallBlock[]; tools: Too
         .flatMap<CallSegment | MemorySegment>((s) => (s.kind === 'calls' ? splitMemoryNotes(s.calls) : [s]))
         .flatMap<CallSegment | MemorySegment | VisualSegment>((s) => (s.kind === 'calls' ? splitVisuals(s.calls) : [s]))
         .flatMap<CallSegment | MemorySegment | VisualSegment | ChapterSegment>((s) => (s.kind === 'calls' ? splitChapters(s.calls) : [s]))
+        .flatMap<CallSegment | MemorySegment | VisualSegment | ChapterSegment | OrchestrationSegment>((s) => (s.kind === 'calls' ? splitOrchestrations(s.calls) : [s]))
         .map((s) => {
           switch (s.kind) {
             case 'question':
@@ -204,6 +223,8 @@ export function ToolGroup({ calls, tools }: { calls: ToolCallBlock[]; tools: Too
               return <VisualStep key={s.call.id} call={s.call} tools={tools} />;
             case 'chapter':
               return <ChapterStep key={s.call.id} call={s.call} tools={tools} />;
+            case 'orchestration':
+              return <OrchestrationStep key={s.call.id} call={s.call} tools={tools} />;
             case 'calls':
               return <CallGroup key={s.calls[0]!.id} calls={s.calls} tools={tools} />;
           }

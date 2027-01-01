@@ -9,6 +9,7 @@ export * from './reminders';
 export * from './progress-reminders';
 export * from './tool-search';
 export * from './harness-tools';
+export * from './orchestrate';
 export * from './auto-review';
 export * from './review-ask';
 export * from './hooks';

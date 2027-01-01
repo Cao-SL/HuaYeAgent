@@ -66,6 +66,7 @@ export class CheckpointManager {
   private readonly blobDir: string;
   /** runId → 当前检查点 */
   private readonly active = new Map<string, CheckpointRecord>();
+  private pending: Promise<void> = Promise.resolve();
 
   constructor(
     dataDir: string,
@@ -89,8 +90,17 @@ export class CheckpointManager {
     return join(this.blobDir, hash.slice(0, 2), hash);
   }
 
-  /** 在修改 absPath 之前调用 */
-  async snapshot(ctx: { conversationId: string; runId: string; projectRoot: string }, absPath: string): Promise<void> {
+  /**
+   * 在修改 absPath 之前调用。排队执行：并行的子代理会同时改文件，
+   * 不排队会为同一轮各建一份检查点，同一个文件还可能把别人改过的内容记成原样
+   */
+  snapshot(ctx: { conversationId: string; runId: string; projectRoot: string }, absPath: string): Promise<void> {
+    const next = this.pending.then(() => this.take(ctx, absPath));
+    this.pending = next.catch(() => undefined);
+    return next;
+  }
+
+  private async take(ctx: { conversationId: string; runId: string; projectRoot: string }, absPath: string): Promise<void> {
     let ck = this.active.get(ctx.runId);
     const norm = pathKey(absPath);
     if (ck?.files.some((f) => pathKey(f.path) === norm)) return;

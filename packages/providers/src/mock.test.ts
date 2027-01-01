@@ -88,6 +88,34 @@ describe('mock 适配器', () => {
     });
   });
 
+  describe('普通回复里的触发词', () => {
+    const say = (text: string, s = signal()) => collect(fast.stream({ model: 'mock-fast', messages: [msg('user', text)] }, s));
+
+    it('mock-slow 先等三秒再回复，期间可以取消', async () => {
+      const t0 = Date.now();
+      const events = await say('调研 mock-slow');
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(2900);
+      expect(textOf(events)).toContain('演示回复');
+      const ac = new AbortController();
+      setTimeout(() => ac.abort(), 30);
+      const t1 = Date.now();
+      expect((await say('mock-slow mock-fail', ac.signal)).at(-1)).toMatchObject({ type: 'error', error: { kind: 'cancelled' } });
+      expect(Date.now() - t1).toBeLessThan(1500);
+    });
+
+    it('mock-fail 直接出错，不重试', async () => {
+      const t0 = Date.now();
+      expect(await say('调研 mock-fail')).toEqual([{ type: 'error', error: expect.objectContaining({ message: '演示：请求失败', retryable: false }) as unknown }]);
+      expect(Date.now() - t0).toBeLessThan(400);
+    });
+
+    it('只看最后一条用户消息；/tool 的参数里有也不算', async () => {
+      const later = await collect(fast.stream({ model: 'mock-fast', messages: [msg('user', 'mock-fail'), msg('assistant', '好'), msg('user', '继续')] }, signal()));
+      expect(later.at(-1)).toEqual({ type: 'done', stopReason: 'end' });
+      expect(toolCalls(await say('/tool task {"prompt":"mock-fail"}'))).toHaveLength(1);
+    });
+  });
+
   it('确定性：同样输入得到同样输出', async () => {
     const req = { model: 'mock-fast', messages: [msg('user', 'hello')] };
     expect(textOf(await collect(fast.stream(req, signal())))).toBe(textOf(await collect(fast.stream(req, signal()))));

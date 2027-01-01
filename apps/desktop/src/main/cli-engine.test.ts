@@ -5,7 +5,7 @@ import { setTimeout as realSleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineTool, FileReadState, hookBlockText, hookFeedbackText, hookTurnEndMessage, StepInterrupter, ToolRegistry, type AgentDeps, type AskReviewer, type BeforeEnd, type ReviewOutcome, type Tool, type ToolHooks } from '@huaye/agent-core';
+import { createOrchestrateTool, defineTool, FileReadState, hookBlockText, hookFeedbackText, hookTurnEndMessage, StepInterrupter, ToolRegistry, type AgentDeps, type AskReviewer, type BeforeEnd, type OrchestrateHost, type ReviewOutcome, type Tool, type ToolHooks } from '@huaye/agent-core';
 import { createPermissionChecker } from '@huaye/permissions';
 import { createGuardedFs } from '@huaye/sandbox';
 import type { AgentEvent, ApprovalResponse, CanonicalMessage, PermissionMode, ToolResultBlock } from '@huaye/shared';
@@ -94,7 +94,7 @@ const slowPicture = defineTool<{ prompt: string }, ToolServices>({
   },
 });
 
-async function turn(steps: object[], o: { mode?: PermissionMode; answer?: ApprovalResponse['choice']; stopOnApproval?: AbortController; steerOnApproval?: boolean; steerOnProgress?: boolean; projectRoot?: string | null; questions?: PendingQuestions; memory?: Store; loops?: LoopService; interrupter?: StepInterrupter; env?: NodeJS.ProcessEnv; reviewer?: AskReviewer; hooks?: Partial<ToolHooks>; beforeEnd?: BeforeEnd } = {}) {
+async function turn(steps: object[], o: { mode?: PermissionMode; answer?: ApprovalResponse['choice']; stopOnApproval?: AbortController; steerOnApproval?: boolean; steerOnProgress?: boolean; projectRoot?: string | null; questions?: PendingQuestions; memory?: Store; loops?: LoopService; orchestrate?: OrchestrateHost<ToolServices>; interrupter?: StepInterrupter; env?: NodeJS.ProcessEnv; reviewer?: AskReviewer; hooks?: Partial<ToolHooks>; beforeEnd?: BeforeEnd } = {}) {
   pictureRuns.mockClear();
   const scenario = join(dir, 'scenario.json');
   const dump = join(dir, 'dump.jsonl');
@@ -107,6 +107,7 @@ async function turn(steps: object[], o: { mode?: PermissionMode; answer?: Approv
   for (const t of visualTools()({ conversationId: 'c1', projectRoot: project })) tools.register(t);
   for (const t of chapterTools()({ conversationId: 'c1', projectRoot: project })) tools.register(t);
   if (o.loops) for (const t of loopTools(o.loops)({ conversationId: 'c1', projectRoot: project })) tools.register(t);
+  if (o.orchestrate) tools.register(createOrchestrateTool(o.orchestrate));
   if (o.memory) for (const t of memoryTools({ store: o.memory, enabled: () => true, changed: () => undefined })({ conversationId: 'c1', projectRoot: project })) tools.register(t);
   const interrupter = o.interrupter ?? new StepInterrupter();
   const events: AgentEvent[] = [];
@@ -436,6 +437,77 @@ describe('提问', () => {
     const r = await turn([...steps, ...done], { questions: new PendingQuestions(onWaiting) });
     expect(onWaiting).not.toHaveBeenCalled();
     expect(r.toolResults[0]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('子代理') as string }] });
+  });
+});
+
+describe('编排', () => {
+  const name = 'mcp__huaye__orchestrate';
+  const plan = { title: '审查', stages: [{ title: '查', agents: [{ label: '甲', prompt: '查甲' }] }, { title: '汇总', agents: [{ label: '乙', prompt: '看 {{甲}}' }] }] };
+  const host = (run: OrchestrateHost<ToolServices>['runAgent'], onState: OrchestrateHost<ToolServices>['onState'] = () => undefined): OrchestrateHost<ToolServices> => ({ runAgent: run, onState });
+
+  it.each<PermissionMode>(['ask', 'plan'])('%s 模式：在闸门里执行，不出审批；比 MCP 调用的上限更久也取得到结果', async (mode) => {
+    const prompts: string[] = [];
+    const states: string[] = [];
+    const run: OrchestrateHost<ToolServices>['runAgent'] = async (t, _ctx, onStep) => {
+      prompts.push(t.prompt);
+      onStep(1, '读文件');
+      // 两个阶段加起来超过假 CLI 的 MCP 上限：在 MCP 调用里执行的话会被中断
+      await realSleep(1_300);
+      return { content: [{ type: 'text', text: `${t.description}的结果` }] };
+    };
+    const r = await turn([...call('t1', name, plan), ...done], {
+      mode,
+      orchestrate: host(run, (ctx, s) => states.push(`${ctx.callId}:${s.stages.map((x) => x.agents[0]!.status).join()}`)),
+      env: { FAKE_CLI_MCP_TIMEOUT_MS: '2000' },
+    });
+    expect(prompts).toEqual(['查甲', '看 审查：甲的结果']);
+    expect(r.result.reason).toBe('done');
+    expect(r.events.some((e) => e.type === 'approval_request')).toBe(false);
+    expect([...new Set(states)]).toEqual(['t1:running,pending', 't1:done,pending', 't1:done,running', 't1:done,done']);
+    expect(r.toolResults).toHaveLength(1);
+    expect(r.toolResults[0]).toMatchObject({ callId: 't1', name: 'orchestrate', content: [{ text: expect.stringContaining('审查：乙的结果') as string }], display: [{ type: 'orchestration', state: { title: '审查' } }] });
+    expect(r.toolResults[0]?.isError).toBeUndefined();
+    expect(r.outcomes).toEqual(['ok']);
+  });
+
+  it('执行时插话：子代理收到取消，不再启动后面的，按取消记审计，运行继续', async () => {
+    const interrupter = new StepInterrupter();
+    const aborted = vi.fn();
+    const run = vi.fn((_t: unknown, ctx: { signal: AbortSignal }) => {
+      ctx.signal.addEventListener('abort', aborted);
+      setTimeout(() => interrupter.interrupt(), 50);
+      return new Promise<never>(() => undefined);
+    });
+    const states: string[] = [];
+    const r = await turn([...call('t1', name, plan), { turn: true }, ...done], { interrupter, orchestrate: host(run, (_c, s) => states.push(s.stages.map((x) => x.agents[0]!.status).join())) });
+    expect(r.result.reason).toBe('done');
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(aborted).toHaveBeenCalledTimes(1);
+    expect(states.at(-1)).toBe('cancelled,cancelled');
+    expect(r.outcomes).toEqual(['cancelled']);
+    expect(r.toolResults[0]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('已中断') as string }] });
+    expect(r.result.messages.map((m) => m.role)).toEqual(['assistant', 'tool', 'user', 'assistant']);
+  });
+
+  it('执行时停止：全部停下，这一轮以取消结束', async () => {
+    const stop = new AbortController();
+    const run = vi.fn(() => (stop.abort(), new Promise<never>(() => undefined)));
+    const r = await turn(call('t1', name, plan), { stopOnApproval: stop, orchestrate: host(run) });
+    expect(r.result.reason).toBe('cancelled');
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(r.outcomes).toEqual(['cancelled']);
+  });
+
+  it('计划有问题、全部失败：模型收到报错；CLI 的子代理不能用', async () => {
+    const run = vi.fn(async () => ({ content: [{ type: 'text' as const, text: '坏了' }], isError: true }));
+    const bad = await turn([...call('t1', name, { ...plan, stages: [plan.stages[1]] }), ...done], { orchestrate: host(run) });
+    expect(bad.toolResults[0]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('没有标签叫「甲」') as string }] });
+    const sub = await turn([...call('t1', name, plan).map((s) => ('gate' in s ? { gate: { ...s.gate, agent_id: 'a1' } } : s)), ...done], { orchestrate: host(run) });
+    expect(sub.toolResults[0]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('子代理不能使用') as string }] });
+    expect(run).not.toHaveBeenCalled();
+    const failed = await turn([...call('t1', name, plan), ...done], { orchestrate: host(run) });
+    expect(failed.toolResults[0]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('全部失败') as string }], display: [{ type: 'orchestration' }] });
+    expect(failed.outcomes).toEqual(['error']);
   });
 });
 

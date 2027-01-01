@@ -23,6 +23,7 @@ import { loopsZh } from './parts/loops';
 import { speechZh } from './parts/speech';
 import { autoModeZh } from './parts/auto-mode';
 import { hooksZh } from './parts/hooks';
+import { orchestrationZh } from './parts/orchestration';
 import { visualsZh } from './parts/visuals';
 
 /**
@@ -892,4 +893,5 @@ export const zhCN = {
   ...speechZh,
   ...autoModeZh,
   ...hooksZh,
+  ...orchestrationZh,
 } as const;
