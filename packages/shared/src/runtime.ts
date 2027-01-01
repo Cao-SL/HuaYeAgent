@@ -47,10 +47,14 @@ export interface ExecOptions {
   maxOutputBytes?: number;
 }
 
+/** 项目设置里可选的执行方式 */
 export type SandboxLevel = 'host-restricted' | 'docker';
 
+/** 执行器实际所在的位置。远程由项目的位置决定，不是用户在设置里选的，所以不并进 SandboxLevel */
+export type ExecutorLevel = SandboxLevel | 'remote';
+
 export interface SandboxExecutor {
-  readonly level: SandboxLevel;
+  readonly level: ExecutorLevel;
   run(command: string, opts: ExecOptions, signal: AbortSignal): AsyncIterable<ExecEvent>;
 }
 

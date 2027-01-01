@@ -14,3 +14,4 @@ export { detectShell, shellArgs, type ShellInfo, type ShellKind, type DetectShel
 export { sanitizeEnv, SECRET_ENV_PATTERN, FIXED_ENV, type SanitizeEnvOptions } from './env';
 export { killProcessTree, runProcess, DEFAULT_MAX_OUTPUT_BYTES, type SpawnFn, type RunProcessOptions } from './process-runner';
 export { realpathNearest, isWithin, isForeignNetworkPath, touchesForeignHost, defaultSensitivePaths } from './path-guard';
+export * from './remote';
