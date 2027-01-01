@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { Check, ChevronRight, ExternalLink, ShieldCheck, ShieldX, X } from 'lucide-react';
 import { Badge, CodeBlock, DiffView, Markdown, Spinner, Tooltip, cn } from '@huaye/ui';
-import type { ToolCallBlock, ToolResultBlock } from '@huaye/shared';
+import type { HookNote, ToolCallBlock, ToolResultBlock } from '@huaye/shared';
 import { formatDuration } from '../../lib/format';
 import { useApp } from '../../stores/app';
 import type { CallReview } from '../../stores/call-reviews';
@@ -9,6 +9,8 @@ import { asInput, editSegments, str, toolId, toolPath } from '../../lib/tool-cal
 import type { ToolStatus } from '../../lib/tool-summary';
 import { toolMeta } from './tool-meta';
 import { DisplayBlocks } from './DisplayBlocks';
+import { HookMarks, HookOutputs } from './HookNotes';
+import { hookHeadline } from './tool-status';
 import { useExpanded } from './expanded';
 import { useT } from '../../i18n';
 
@@ -18,6 +20,8 @@ interface Props {
   status: ToolStatus;
   /** 自动模式的审核状态 */
   review?: CallReview;
+  /** 工具调用前后钩子的结果 */
+  hooks?: readonly HookNote[];
   progress?: string;
   durationMs?: number;
   /** 产物由外层统一显示 */
@@ -32,11 +36,13 @@ function resultText(r: ToolResultBlock | undefined): string {
     .join('\n');
 }
 
-function Detail({ call, result, progress, blocked }: Pick<Props, 'call' | 'result' | 'progress'> & { blocked: boolean }): ReactElement {
+function Detail({ call, result, progress, hooks, blocked }: Pick<Props, 'call' | 'result' | 'progress'> & { hooks: readonly HookNote[]; blocked: boolean }): ReactElement {
   const input = asInput(call.input);
   const text = resultText(result);
   const t = useT();
   const id = toolId(call.name);
+  // 钩子拦下时，结果里就是同一段输出
+  const hookBlocked = hooks.some((n) => n.outcome === 'blocked');
   const path = toolPath(input);
   const openFile = path
     ? () => useApp.getState().openPanel('files', { filePath: path })
@@ -102,9 +108,10 @@ function Detail({ call, result, progress, blocked }: Pick<Props, 'call' | 'resul
   return (
     <div className="selectable mt-1.5 mb-1 space-y-2 pl-6">
       {body}
-      {id !== 'shell' && id !== 'read_file' && result?.isError && text && (
+      {id !== 'shell' && id !== 'read_file' && result?.isError && text && !hookBlocked && (
         <div className={cn('rounded-md px-3 py-2 text-sm break-words', blocked ? 'bg-warning-soft text-warning' : 'bg-danger-soft text-danger')}>{text}</div>
       )}
+      {hooks.length > 0 && <HookOutputs notes={hooks} />}
       {openFile && (
         <button type="button" onClick={openFile} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
           <ExternalLink className="size-3" strokeWidth={1.75} />
@@ -132,8 +139,10 @@ function AllowedMark({ reason }: { reason: string }): ReactElement {
   );
 }
 
+const NO_HOOKS: readonly HookNote[] = [];
+
 /** 紧凑的单行工具调用条目（DESIGN 4.3），点击展开参数与结果 */
-export function ToolCallItem({ call, result, status, review, progress, durationMs, hideDisplay }: Props): ReactElement {
+export function ToolCallItem({ call, result, status, review, hooks = NO_HOOKS, progress, durationMs, hideDisplay }: Props): ReactElement {
   const [open, toggle] = useExpanded(call.id);
   // toolMeta 内部用模块级 t()，这里订阅语言让切换后重新计算
   const t = useT();
@@ -144,7 +153,8 @@ export function ToolCallItem({ call, result, status, review, progress, durationM
   const target = meta.target(input);
   const lastLine = progress?.trim().split('\n').pop();
   const reviewing = review?.phase === 'reviewing';
-  const blocked = review?.phase === 'block';
+  const hookBlock = hooks.find((n) => n.outcome === 'blocked');
+  const blocked = !!hookBlock || review?.phase === 'block';
 
   return (
     <div className="msg-in">
@@ -177,11 +187,11 @@ export function ToolCallItem({ call, result, status, review, progress, durationM
             {blocked && (
               <Badge tone="warning">
                 <ShieldX aria-hidden />
-                {t('autoMode.blocked')}
+                {t(hookBlock ? 'hooks.blocked' : 'autoMode.blocked')}
               </Badge>
             )}
             {status === 'error' && !blocked && <X className="size-3 text-danger" strokeWidth={2} />}
-            {/* 拦下的没有执行，那段时间是审核花的 */}
+            {/* 拦下的没有执行，那段时间是审核或钩子花的 */}
             {durationMs !== undefined && !active && !blocked && formatDuration(durationMs)}
           </span>
           <ChevronRight
@@ -190,12 +200,16 @@ export function ToolCallItem({ call, result, status, review, progress, durationM
           />
         </button>
         {review?.phase === 'allow' && <AllowedMark reason={review.reason} />}
+        <HookMarks notes={hooks} />
       </div>
-      {blocked && review.reason && <p className="pl-7 text-xs break-words text-secondary">{t('autoMode.reason', { reason: review.reason })}</p>}
+      {hookBlock && (
+        <p className="line-clamp-2 pl-7 text-xs wrap-anywhere text-secondary">{t('hooks.output', { text: hookHeadline(hookBlock) })}</p>
+      )}
+      {review?.phase === 'block' && review.reason && <p className="pl-7 text-xs break-words text-secondary">{t('autoMode.reason', { reason: review.reason })}</p>}
       {status === 'running' && lastLine && !open && (
         <div className="truncate pl-7 font-mono text-xs text-tertiary">{lastLine}</div>
       )}
-      {open && <Detail call={call} result={result} progress={progress} blocked={blocked} />}
+      {open && <Detail call={call} result={result} progress={progress} hooks={hooks} blocked={blocked} />}
       {!hideDisplay && result?.display && result.display.length > 0 && <DisplayBlocks blocks={result.display} />}
     </div>
   );

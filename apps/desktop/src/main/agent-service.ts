@@ -33,6 +33,7 @@ import { containerExtraPath, createExecutor, createGuardedFs, detectShell } from
 import { createBuiltinTools, type ToolServices } from '@huaye/tools';
 import type { CliCommand, CliSessionState } from '@huaye/claude-cli';
 import {
+  hookApplies,
   MAX_STEPS_DEFAULT,
   MEMORY_READ_TOOL,
   messageText,
@@ -76,6 +77,7 @@ import { ruleOwnerId, rulesForProject } from './project-rules';
 import { memoryOwnerId, renderMemories } from './memory-context';
 import type { ClaudeCliService } from './claude-cli-service';
 import { createRunReviewer, type CallLog } from './auto-review';
+import { createRunHooks, subagentHooks } from './hooks';
 import { appendTurnNote, autoVerifyTurnNote, createAutoVerify, type VerifyState } from './auto-verify';
 import { hostToolName } from './cli-host-tools';
 import { buildCliSystemPrompt, hasUnsupportedAttachments, runCliTurn, withTurnContext } from './cli-engine';
@@ -250,8 +252,8 @@ export class AgentService {
     const msgs = store.listMessages(conversationId);
     let cutId = fromMessageId;
     if (!cutId) {
-      // 最后一条用户消息之后的所有内容
-      const lastUser = [...msgs].reverse().find((m) => m.role === 'user' && !m.content.some((b) => b.type === 'tool_result'));
+      // 最后一条用户消息之后的所有内容。钩子的反馈也在其中：它说的是旧回答的问题
+      const lastUser = [...msgs].reverse().find((m) => m.role === 'user' && !m.meta?.hook && !m.content.some((b) => b.type === 'tool_result'));
       const idx = lastUser ? msgs.indexOf(lastUser) : -1;
       cutId = msgs[idx + 1]?.id;
     }
@@ -270,7 +272,8 @@ export class AgentService {
     const msgs = store.listMessages(conversationId);
     const idx = msgs.findIndex((m) => m.id === messageId);
     const original = msgs[idx];
-    if (!original || original.role !== 'user') return null;
+    // 钩子的输出不是用户写的，不能改了再发
+    if (!original || original.role !== 'user' || original.meta?.hook) return null;
     this.saveBranch(conversationId, anchorAt(msgs, idx), msgs.slice(idx));
     store.truncateFrom(conversationId, messageId);
     const content: ContentBlock[] = [
@@ -683,6 +686,8 @@ export class AgentService {
       globalInstructions: settings.globalInstructions,
       custom: conv.systemPrompt,
       profile,
+      // 与 createRunHooks 的条件一致：没有项目或没有适用的钩子时不提
+      hooks: !!project && !!exec && (settings.hooks ?? []).some((r) => hookApplies(r, ruleOwnerId(project))),
     };
     // 模型不能调用工具时只带记忆的内容，不教它存：说了也做不到
     const system = buildSystemPrompt({ ...systemInput, memory: settings.memoryEnabled && info.capabilities.tools });
@@ -718,7 +723,7 @@ export class AgentService {
       { protocol: provider.config.protocol, modelId: model, engine: info.engine, sandbox: project?.sandbox },
       visibleHistory,
     );
-    const isFirstExchange = history.filter((m) => m.role === 'user').length === 1;
+    const isFirstExchange = history.filter((m) => m.role === 'user' && !m.meta?.hook).length === 1;
 
     // 本轮环境快照写进用户消息的 meta.context，由 reminders 渲染（ADR 0002 §4）
     const turnUser = lastUserMessage(history);
@@ -775,6 +780,11 @@ export class AgentService {
       projectRoot,
       platform: process.platform,
     });
+    // 一轮一份：接着做的次数按轮计。副本里的会话按父项目算，与项目规则一致
+    const hooks =
+      project && exec
+        ? createRunHooks({ rules: settings.hooks ?? [], projectId: ruleOwnerId(project), cwd, conversationId: conv.id, runId, exec, powershell: exec.level === 'host-restricted' && shellInfo.kind === 'powershell', emit })
+        : {};
     const makeDeps = (rs: FileReadState,emitEvent: (e: AgentEvent) => void, registry: ToolRegistry<ToolServices>): AgentDeps<ToolServices> => ({
       provider,
       tools: registry,
@@ -793,6 +803,7 @@ export class AgentService {
           if (settings.notifications) this.d.notify(mt('notify.approval'), mtText(request.action.summaryRef, request.action.summary));
         }),
       reviewer,
+      ...(hooks.tool ? { hooks: hooks.tool } : {}),
       toolContext: (call, signal, progress): ToolContext<ToolServices> => ({
         cwd,
         projectRoot,
@@ -852,23 +863,26 @@ export class AgentService {
       };
       let steps = 0;
       const r = await runAgent<ToolServices>(
-        makeDeps(
-          new FileReadState(),
-          (e) => {
-            if (e.type === 'approval_request') emit({ ...e, runId, request: { ...e.request, runId } });
-            else if (e.type === 'approval_resolved') emit({ ...e, runId });
-            else if (e.type === 'message_end' && e.message.role === 'assistant') {
-              for (const b of e.message.content) {
-                if (b.type !== 'tool_call') continue;
-                steps++;
-                tctx.progress(
-                  mt('subagent.progress', { description: input.description, step: steps, action: describeCall(sub, b.name, b.input, describeContext()) }),
-                );
+        {
+          ...makeDeps(
+            new FileReadState(),
+            (e) => {
+              if (e.type === 'approval_request') emit({ ...e, runId, request: { ...e.request, runId } });
+              else if (e.type === 'approval_resolved') emit({ ...e, runId });
+              else if (e.type === 'message_end' && e.message.role === 'assistant') {
+                for (const b of e.message.content) {
+                  if (b.type !== 'tool_call') continue;
+                  steps++;
+                  tctx.progress(
+                    mt('subagent.progress', { description: input.description, step: steps, action: describeCall(sub, b.name, b.input, describeContext()) }),
+                  );
+                }
               }
-            }
-          },
-          sub,
-        ),
+            },
+            sub,
+          ),
+          ...(hooks.tool ? { hooks: subagentHooks(hooks.tool) } : {}),
+        },
         {
           conversationId: conv.id,
           model,
@@ -940,6 +954,7 @@ export class AgentService {
         thinking: { enabled: thinkingOn, effort: thinkingEffort },
         interrupter,
         takeQueued: () => this.takeQueued(conv.id, runId),
+        ...(hooks.beforeEnd ? { beforeEnd: hooks.beforeEnd } : {}),
         signal: ctrl.signal,
         fs: baseFs,
         snapshot: async (p) => {
@@ -968,6 +983,7 @@ export class AgentService {
         signal: ctrl.signal,
         takeQueued: () => this.takeQueued(conv.id, runId),
         interrupter,
+        ...(hooks.beforeEnd ? { beforeEnd: hooks.beforeEnd } : {}),
         prepareHistory: async (all, signal) => {
           // 每步现读：/clear 设的起点从下一次请求起生效
           const h = afterContextStart(all, this.contextStart(conv.id));
@@ -1002,7 +1018,7 @@ export class AgentService {
     // 标题
     const fresh = store.getConversation(conv.id);
     if (fresh && isFirstExchange && fresh.title === '新对话') {
-      const userText = messageText(history[history.length - 1]!);
+      const userText = messageText(history.find((m) => m.role === 'user' && !m.meta?.hook)!);
       const assistantText = result.messages.filter((m) => m.role === 'assistant').map(messageText).join('\n');
       // 不 await：标题要再走一次模型请求（慢模型可达数秒），放在运行生命周期内会让会话一直处于"运行中"，用户无法立刻追问
       void generateTitle({ provider, model: settings.titleModel || model, userText, assistantText }).then((title) => {

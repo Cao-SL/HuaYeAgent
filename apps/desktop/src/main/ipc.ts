@@ -21,11 +21,17 @@ import {
   MEMORY_TYPES,
   MemoryInputSchema,
   LoopStartSchema,
+  HOOK_COMMAND_MAX,
+  HOOK_EVENTS,
+  HOOK_MATCHES,
+  HOOK_MAX_RULES,
+  HOOK_TIMEOUT_MAX_SEC,
   SPEECH_MAX_BYTES,
   type AppSettings,
   type ApprovalRequest,
   type CanonicalMessage,
   type ConversationRecord,
+  type HookRule,
   type MemoryRecord,
   type PermissionMode,
   type QuestionResponse,
@@ -146,6 +152,15 @@ const convPatch = z
   .partial();
 const dirPath = z.string().min(1).max(4096);
 const extraDirs = z.array(dirPath).max(EXTRA_DIRS_MAX);
+const hookRule = z.object({
+  id,
+  enabled: z.boolean(),
+  event: z.enum(HOOK_EVENTS),
+  match: z.enum(HOOK_MATCHES),
+  command: z.string().trim().min(1).max(HOOK_COMMAND_MAX),
+  projectId: id.optional(),
+  timeoutSec: z.number().int().min(1).max(HOOK_TIMEOUT_MAX_SEC).optional(),
+}) satisfies z.ZodType<HookRule>;
 const settingsPatch = z
   .object({
     theme: z.enum(['system', 'light', 'dark']),
@@ -178,6 +193,10 @@ const settingsPatch = z
     worktreeBranchPrefix: z.string().max(40).regex(/^[A-Za-z0-9._/-]*$/),
     inputSuggestions: z.boolean(),
     memoryEnabled: z.boolean(),
+    hooks: z
+      .array(hookRule)
+      .max(HOOK_MAX_RULES)
+      .refine((list) => new Set(list.map((h) => h.id)).size === list.length, '钩子的 ID 重复'),
   })
   .partial();
 const projectPatch = z
@@ -537,7 +556,7 @@ function toMarkdown(conv: ConversationRecord, messages: CanonicalMessage[]): str
     const text = messageText(m).trim();
     const tools = m.content.filter((b) => b.type === 'tool_call').map((b) => (b.type === 'tool_call' ? `> 🔧 ${b.name}` : ''));
     if (!text && !tools.length) continue;
-    out.push(`## ${mt(m.role === 'user' ? 'export.user' : 'export.assistant')}`, '');
+    out.push(`## ${mt(m.meta?.hook ? 'export.hook' : m.role === 'user' ? 'export.user' : 'export.assistant')}`, '');
     if (tools.length) out.push(...tools, '');
     if (text) out.push(text, '');
   }

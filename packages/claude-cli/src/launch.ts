@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { isWithin, sanitizeEnv } from '@huaye/sandbox';
 import type { ThinkingEffort } from '@huaye/shared';
+import type { Gate } from './gate';
 
 export interface CliEndpoint {
   /** 不填为官方地址 */
@@ -53,7 +54,13 @@ export const DEFAULT_CLI_TOOLS = [
 /** 审批可能要等用户很久；超时由 CLI 判为拦截，所以宁可设长 */
 const GATE_TIMEOUT_SEC = 86_400;
 
-export function buildCliSettings(gate: { url: string; token: string }): Record<string, unknown> {
+/** 用户配置的钩子会逐条运行，每条最长 600 秒；这里只防永远等下去 */
+const FEEDBACK_TIMEOUT_SEC = 3_600;
+
+export function buildCliSettings(gate: Pick<Gate, 'url' | 'token' | 'postToolUrl' | 'stopUrl'>): Record<string, unknown> {
+  const headers = { Authorization: `Bearer ${gate.token}` };
+  // 不设 onFailure: 'block'：工具已经执行过、或者 AI 已经答完，联系不上时拦着没有意义
+  const feedback = (url: string) => ({ type: 'http', url, headers, timeout: FEEDBACK_TIMEOUT_SEC });
   return {
     // 不设时新模型的思考块没有正文。用设置项而不是命令行参数：旧版 CLI 遇到不认识的参数会直接退出
     showThinkingSummaries: true,
@@ -65,7 +72,7 @@ export function buildCliSettings(gate: { url: string; token: string }): Record<s
             {
               type: 'http',
               url: gate.url,
-              headers: { Authorization: `Bearer ${gate.token}` },
+              headers,
               timeout: GATE_TIMEOUT_SEC,
               // 默认是放行：不设这一项，主进程崩溃时工具会绕过权限检查
               onFailure: 'block',
@@ -73,6 +80,9 @@ export function buildCliSettings(gate: { url: string; token: string }): Record<s
           ],
         },
       ],
+      ...(gate.postToolUrl ? { PostToolUse: [{ matcher: '*', hooks: [feedback(gate.postToolUrl)] }] } : {}),
+      // 这个事件不支持 matcher。子代理结束是另一个事件（SubagentStop），不注册：那不是一轮的结束
+      ...(gate.stopUrl ? { Stop: [{ hooks: [feedback(gate.stopUrl)] }] } : {}),
     },
   };
 }

@@ -37,6 +37,11 @@ describe('placeTurnChanges', () => {
     const ms = [user('u1'), reply('a1', ['c1']), user('steer'), reply('a2', ['c2']), reply('a3', [], true)];
     expect(place(ms, [change('r1', ['c1', 'c2'])])).toEqual({ a3: 'r1' });
   });
+
+  it('钩子让 AI 接着做还是同一轮：放在真正结束的那条，接着做的部分没改文件也一样', () => {
+    const hook: CanonicalMessage = { ...user('h'), meta: { hook: { command: 'npm test' } } };
+    expect(place([user('u1'), reply('a1', ['c1']), hook, reply('a2', [], true)], [change('r1', ['c1'])])).toEqual({ a2: 'r1' });
+  });
 });
 
 it('callsByRun 只收要找的轮次，忽略没有调用 ID 的旧记录', () => {

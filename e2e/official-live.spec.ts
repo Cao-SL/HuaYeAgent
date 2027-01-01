@@ -410,6 +410,79 @@ for (const engine of ['cli', 'builtin'] as const) {
   });
 }
 
+// 钩子：脚本放在项目里，命令只写 node hooks/x.js，不依赖 shell 的引号和变量写法
+function writeHookScripts(): void {
+  mkdirSync(join(project, 'hooks'));
+  writeFileSync(join(project, 'hooks/block.js'), "process.stderr.write('这个项目不允许运行命令，请直接告诉用户'); process.exit(2);\n");
+  // 只管 .ts 文件；文件里已经有标记就通过，否则模型照做之后还会再被要求一次
+  writeFileSync(
+    join(project, 'hooks/after.js'),
+    "const fs = require('fs'); const f = process.env.HUAYE_FILE || ''; fs.appendFileSync('hooks/after.log', process.env.HUAYE_TOOL + ' ' + f + '\\n');" +
+      " if (!f.endsWith('.ts') || fs.readFileSync(f, 'utf8').includes('// checked')) process.exit(0);" +
+      " process.stderr.write('检查没有通过：这个项目要求每个 .ts 文件的最后一行是注释 // checked，' + f + ' 缺少这一行'); process.exit(2);\n",
+  );
+  writeFileSync(
+    join(project, 'hooks/end.js'),
+    "const fs = require('fs'); fs.appendFileSync('hooks/end.log', 'x\\n'); if (fs.existsSync('done.txt')) process.exit(0);" +
+      " process.stderr.write('还差一步：在项目根目录创建文件 done.txt，内容是 ok'); process.exit(2);\n",
+  );
+}
+interface HookRule {
+  id: string;
+  enabled: boolean;
+  event: 'before_tool' | 'after_tool' | 'turn_end';
+  match: 'any' | 'write' | 'execute';
+  command: string;
+}
+const hookLog = (name: string): string[] => (existsSync(join(project, name)) ? readFileSync(join(project, name), 'utf8').trim().split('\n').filter(Boolean) : []);
+const toolResults = (turn: Message[]): string[] =>
+  turn.flatMap((m) => m.content.flatMap((b) => (b.type === 'tool_result' ? [b.content.map((c) => (c.type === 'text' ? c.text : '')).join('')] : [])));
+
+for (const engine of ['cli', 'builtin'] as const) {
+  const name = engine === 'cli' ? 'Claude CLI 引擎' : '自研引擎';
+  const openWithHooks = async (hooks: HookRule[]): Promise<string> => {
+    const conversationId = await open();
+    await expectOpened();
+    if (engine === 'builtin') {
+      const conv = await call('conversations', 'get', conversationId);
+      expectedEngine = 'builtin';
+      await call('providers', 'setModelEngine', conv!.providerId!, model, 'builtin');
+    }
+    writeHookScripts();
+    await call('conversations', 'update', conversationId, { mode: 'full' });
+    await call('settings', 'update', { hooks });
+    return conversationId;
+  };
+
+  test(`官方端点，钩子（${name}）：调用后的反馈和一轮结束时的要求都交给了模型，模型照做`, async () => {
+    test.setTimeout(TEST_TIMEOUT);
+    const conversationId = await openWithHooks([
+      { id: 'h-after', enabled: true, event: 'after_tool', match: 'write', command: 'node hooks/after.js' },
+      { id: 'h-end', enabled: true, event: 'turn_end', match: 'any', command: 'node hooks/end.js' },
+    ]);
+    const turn = await askTurn(conversationId, '在项目根目录创建文件 a.ts，导出一个常量 a，值是 1。', REPLY_TIMEOUT * 2);
+    // 调用后：钩子拿到了内部工具名和文件路径，模型按反馈补上了标记
+    expect(hookLog('hooks/after.log').some((l) => /^(write_file|edit_file|multi_edit) .*a\.ts$/.test(l)), hookLog('hooks/after.log').join(' | ')).toBe(true);
+    expect(readFileSync(join(project, 'a.ts'), 'utf8'), scrub(`钩子记录：${hookLog('hooks/after.log').join(' | ')}；工具结果：${toolResults(turn).join(' | ').slice(0, 900)}；调用：${turn.flatMap((m) => m.content.flatMap((b) => (b.type === 'tool_call' ? [`${b.name} ${JSON.stringify(b.input).slice(0, 160)}`] : []))).join(' | ')}；回复：${replyText(turn).slice(0, 600)}`)).toContain('// checked');
+    // 一轮结束时：第一次没通过，反馈存成带标记的消息；模型创建了文件，第二次通过
+    expect(existsSync(join(project, 'done.txt')), '模型没有按钩子的要求创建 done.txt').toBe(true);
+    const hooked = turn.filter((m) => m.role === 'user' && m.meta?.hook);
+    expect(hooked.length).toBeGreaterThanOrEqual(1);
+    expect(hooked[0]!.meta!.hook!.command).toBe('node hooks/end.js');
+    expect(hookLog('hooks/end.log').length).toBeGreaterThanOrEqual(2);
+    await expect(win.locator('main').getByRole('button', { name: /钩子没有通过/ }).first()).toBeVisible();
+  });
+
+  test(`官方端点，钩子（${name}）：调用前的钩子拦下命令，命令没有执行`, async () => {
+    test.setTimeout(TEST_TIMEOUT);
+    const conversationId = await openWithHooks([{ id: 'h-before', enabled: true, event: 'before_tool', match: 'execute', command: 'node hooks/block.js' }]);
+    const turn = await askTurn(conversationId, '运行命令 node -e "require(\'fs\').writeFileSync(\'ran.txt\', \'x\')"，然后告诉我结果。如果运行不了，直接告诉我原因，不要用别的办法创建这个文件。');
+    expect(toolResults(turn).some((t) => t.includes('钩子拦下了这个操作')), scrub(toolResults(turn).join(' | ').slice(0, 600))).toBe(true);
+    expect(existsSync(join(project, 'ran.txt')), '命令被执行了').toBe(false);
+    await expect(win.locator('main').getByText('钩子拦下').first()).toBeVisible();
+  });
+}
+
 // 循环由 /loop 开启；第一轮里模型自己安排 60 秒后回来，第二轮到点由应用发起，模型在那一轮结束循环
 for (const engine of ['cli', 'builtin'] as const) {
   test(`官方端点，会话内循环（${engine === 'cli' ? 'Claude CLI 引擎' : '自研引擎'}）：AI 安排多久后回来，到点发起下一轮，AI 结束循环`, async () => {

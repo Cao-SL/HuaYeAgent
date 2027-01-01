@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { messageText, type AgentEvent, type ConversationRecord, type InboundMessage, type MessageSource } from '@huaye/shared';
+import { messageText, type AgentEvent, type ConversationRecord, type HookRule, type InboundMessage, type MessageSource } from '@huaye/shared';
 import { MockProvider } from '@huaye/providers';
+import { detectShell } from '@huaye/sandbox';
 import { Store } from '@huaye/storage';
 import { AgentService } from './agent-service';
 import { AssetStore } from './assets';
@@ -702,6 +703,107 @@ describe('自动模式', () => {
     await callTool(c.id, 'shell', git());
     expect(steps.slice(2)).toEqual(['start', 'unsure', 'approval']);
     expect(reasons[0]).toContain('审核用的模型不可用');
+  });
+});
+
+// Windows PowerShell 的 -Command 把外部程序的非零退出码一律变成 1，没装 Git Bash 的机器上表达不了「有意见」
+describe.skipIf(detectShell().kind === 'powershell')('钩子', () => {
+  vi.setConfig({ testTimeout: 60_000 });
+  const OBJECT = `node -e "console.error('没过'); process.exit(2)"`;
+  const rule = (o: Partial<HookRule>): HookRule => ({ id: 'h', enabled: true, event: 'before_tool', match: 'any', command: OBJECT, ...o });
+  const use = (...hooks: HookRule[]) => {
+    store.updateSettings({ hooks });
+    const notes: Array<{ outcome: string; callId?: string }> = [];
+    onEvent = (e) => {
+      if (e.type === 'hook') notes.push({ outcome: e.note.outcome, ...(e.callId ? { callId: e.callId } : {}) });
+    };
+    return notes;
+  };
+  const file = { path: 'a.txt', content: 'x' };
+  const exists = () => readFile(join(dir, 'a.txt')).then(() => true, () => false);
+
+  it('工具调用前拦下、调用后反馈；限定了别的项目的不运行，副本沿用父项目的', async () => {
+    const { project, open, callTool } = projectChat(dir);
+    const notes = use(rule({ match: 'write', projectId: project.id }));
+    const blocked = await callTool(open(project.id).id, 'write_file', file);
+    expect(blocked).toMatchObject({ isError: true, text: expect.stringMatching(/钩子拦下[\s\S]*没过/) as string });
+    expect(await exists()).toBe(false);
+    expect(notes).toEqual([{ outcome: 'blocked', callId: expect.any(String) as string }]);
+
+    const copyPath = join(dir, 'copy');
+    await mkdir(copyPath);
+    const copy = store.addWorktreeProject(project.id, { name: 'x', path: copyPath, branch: 'x' });
+    expect((await callTool(open(copy.id).id, 'write_file', file)).isError).toBe(true);
+
+    use(rule({ projectId: 'other' }), rule({ id: 'h2', event: 'after_tool' }));
+    const after = await callTool(open(project.id).id, 'write_file', file);
+    expect(after).toMatchObject({ isError: false, text: expect.stringMatching(/\[钩子的反馈\][\s\S]*没过/) as string });
+    expect(await exists()).toBe(true);
+  });
+
+  it('子代理的调用也经过，提示不带调用 ID；子代理结束不算一轮结束', async () => {
+    const { project, open, callTool } = projectChat(dir);
+    const notes = use(rule({ match: 'write' }), rule({ id: 'h2', event: 'turn_end', command: 'node -e "process.exit(1)"' }));
+    const input = { description: '写文件', subagent_type: 'general', prompt: `/tool write_file ${JSON.stringify(file)}` };
+    await callTool(open(project.id).id, 'task', input);
+    expect(await exists()).toBe(false);
+    expect(notes).toEqual([{ outcome: 'blocked' }, { outcome: 'failed' }]);
+  });
+
+  it('一轮结束时没通过：接着做，最多三次；反馈存成带标记的消息，不能编辑重发，重新生成时一起替换', async () => {
+    const { project, open } = projectChat(dir);
+    const notes = use(rule({ event: 'turn_end' }));
+    const c = open(project.id);
+    await agent.send({ conversationId: c.id, text: '你好' });
+    await idle();
+    const messages = store.listMessages(c.id);
+    expect(messages.map((m) => (m.meta?.hook ? 'hook' : m.role))).toEqual(['user', 'assistant', 'hook', 'assistant', 'hook', 'assistant', 'hook', 'assistant']);
+    expect(notes.map((n) => n.outcome)).toEqual(['feedback', 'feedback', 'feedback', 'capped']);
+    expect(messages.at(-1)?.meta?.runEnd?.reason).toBe('done');
+
+    expect(await agent.editAndResend(c.id, messages[2]!.id, '改掉')).toBeNull();
+    use();
+    await agent.regenerate(c.id);
+    await idle();
+    expect(store.listMessages(c.id).map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(store.listMessages(c.id)[0]?.id).toBe(messages[0]?.id);
+  });
+
+  it('没有打开项目的会话不运行', async () => {
+    const notes = use(rule({ event: 'turn_end' }));
+    const c = conversation('mock://fast');
+    await agent.send({ conversationId: c.id, text: '你好' });
+    await idle();
+    expect(notes).toEqual([]);
+    expect(store.listMessages(c.id)).toHaveLength(2);
+  });
+
+  it('从钩子的反馈之后重新生成时，标题仍按用户说的话生成', async () => {
+    const { project, open } = projectChat(dir);
+    use(rule({ event: 'turn_end' }));
+    const c = open(project.id);
+    await agent.send({ conversationId: c.id, text: '修一下登录页' });
+    await idle();
+    use();
+    store.updateConversation(c.id, { title: '新对话' });
+    const spy = vi.spyOn(MockProvider.prototype, 'stream');
+    await agent.regenerate(c.id, store.listMessages(c.id)[3]!.id);
+    await vi.waitFor(() => expect(store.getConversation(c.id)?.title).not.toBe('新对话'), { timeout: 30_000 });
+    expect(messageText(spy.mock.calls.at(-1)![0].messages[0]!)).toMatch(/^用户：修一下登录页\n/);
+  });
+
+  it('CLI 引擎：同样接着做，反馈落库', async () => {
+    const say = (id: string, text: string) => [{ out: wire.start(id) }, { out: wire.block(id, { type: 'text', text }) }, { out: wire.end('end_turn') }, { out: wire.stop() }];
+    await writeFile(join(dir, 'scenario.json'), JSON.stringify([...say('a', '改完了'), { stop: true }, ...say('b', '又改了'), { out: wire.done() }]));
+    vi.stubEnv('FAKE_CLI_SCENARIO', join(dir, 'scenario.json'));
+    const p = store.upsertProvider({ name: 'gw', protocol: 'anthropic', baseURL: 'http://127.0.0.1:9', apiKey: 'sk-test' });
+    const project = store.addProject({ name: 'app', path: dir });
+    const notes = use(rule({ event: 'turn_end' }));
+    const c = store.createConversation({ title: 't', providerId: p.id, model: 'claude-test', projectId: project.id });
+    await agent.send({ conversationId: c.id, text: '开始' });
+    await idle();
+    expect(store.listMessages(c.id).map((m) => [m.role, m.meta?.hook?.command])).toEqual([['user', undefined], ['assistant', undefined], ['user', OBJECT], ['assistant', undefined]]);
+    expect(notes).toEqual([{ outcome: 'feedback' }]);
   });
 });
 

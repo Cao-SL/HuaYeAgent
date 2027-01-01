@@ -176,7 +176,7 @@ export function createPrWatcher(store: Store, agent: AgentService, notify: PrWat
       // 只有 Actions 的任务链接每次运行都不同；其他 CI 的链接可能固定不变，出现过不代表是这一次
       const url = check.url;
       if (!url || !actionsRunId(url)) return false;
-      return store.listMessages(id).some((m) => m.role === 'user' && messageText(m).split('\n').some((l) => l.trim() === url || l.endsWith(`：${url}`)));
+      return store.listMessages(id).some((m) => m.role === 'user' && !m.meta?.hook && messageText(m).split('\n').some((l) => l.trim() === url || l.endsWith(`：${url}`)));
     },
     status: gh.status,
     logs: gh.logsForFailed,

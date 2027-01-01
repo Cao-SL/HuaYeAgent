@@ -1,5 +1,6 @@
 import { COMPACT_RATIO_DEFAULT, type CompactionConfig } from './compaction';
 import type { EngineKind } from './engine';
+import type { HookRule } from './hooks';
 import type { LocalizedText } from './localized';
 import type { ModelLimitOverrides } from './model-limits';
 import type { ModelCapabilityOverrides, ModelInfo, Protocol, ThinkingEffort } from './models';
@@ -152,6 +153,8 @@ export interface AppSettings {
   /** 语音输入用哪个服务商和模型转写；没选时自动用第一个可用的 */
   speechProviderId?: string;
   speechModel?: string;
+  /** 钩子：见 hooks.ts。只存在应用自己的数据里，不读项目里的文件 */
+  hooks?: HookRule[];
   sendOnEnter: boolean;
   onboarded: boolean;
   thinkingEnabled: boolean;

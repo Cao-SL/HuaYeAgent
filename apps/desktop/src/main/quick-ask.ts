@@ -98,7 +98,7 @@ export function buildTranscript(messages: readonly CanonicalMessage[], budgetCha
     const m = messages[i]!;
     const body = m.content.map(renderBlock).filter(Boolean).join('\n');
     if (!body) continue;
-    const label = isToolResultOnly(m) ? '' : m.role === 'user' ? '用户：' : '助手：';
+    const label = isToolResultOnly(m) ? '' : m.meta?.hook ? '钩子：' : m.role === 'user' ? '用户：' : '助手：';
     // 单条最多占一半：一次粘贴的长文不该把前后的问答都挤掉
     const entry = clipMiddle(label + body, Math.floor(budgetChars / 2));
     const room = left - (out.length ? sep.length : 0);
@@ -112,9 +112,9 @@ export function buildTranscript(messages: readonly CanonicalMessage[], budgetCha
   return out.reverse().join(sep);
 }
 
-/** 最近一轮：最后一条用户消息到结尾 */
+/** 最近一轮：最后一条用户消息到结尾。钩子的反馈是这一轮中间的一步，不是新的一轮 */
 export function lastRound(messages: readonly CanonicalMessage[]): CanonicalMessage[] {
-  const i = messages.findLastIndex((m) => m.role === 'user' && !isToolResultOnly(m));
+  const i = messages.findLastIndex((m) => m.role === 'user' && !m.meta?.hook && !isToolResultOnly(m));
   return i < 0 ? [] : messages.slice(i);
 }
 

@@ -93,6 +93,7 @@ export class CliEventMapper {
   private deferred: CliEvent[] = [];
   private readonly seen = new Set<string>();
   private waiters = new Map<string, () => void>();
+  private answered: (() => void) | null = null;
 
   constructor(private readonly o: MapperOptions) {}
 
@@ -137,6 +138,36 @@ export class CliEventMapper {
       }, timeoutMs);
       this.waiters.set(callId, done);
     });
+  }
+
+  /**
+   * 等到这一次的回答已经落库。CLI 要结束时经 HTTP 来问，它最后几行输出可能还在管道里，
+   * 不等的话，随后并入的消息会排到回答前面。超时也继续，不能让一轮卡在这里。
+   */
+  whenAnswered(timeoutMs: number): Promise<void> {
+    if (this.hasAnswer()) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.answered = null;
+        resolve();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      this.answered = done;
+    });
+  }
+
+  private hasAnswer(): boolean {
+    const last = this.messages.at(-1);
+    return !this.open && last?.role === 'assistant' && !last.content.some((b) => b.type === 'tool_call');
+  }
+
+  /** 把应用自己产生的消息（钩子的反馈）接在刚结束的回答之后；同一轮继续，后面还有输出 */
+  append(message: CanonicalMessage): void {
+    // 端点不支持流式时没有「回复结束」事件，回答要到这里才落库
+    this.flush();
+    this.closeBatch('没有收到执行结果。');
+    this.push(message);
   }
 
   /** 打断生效后收尾，并把用户插入的消息接在后面；之后由同一个 mapper 继续接收输出 */
@@ -345,6 +376,7 @@ export class CliEventMapper {
   private push(message: CanonicalMessage): void {
     this.messages.push(message);
     this.o.emit({ type: 'message_end', runId: this.o.runId, message });
+    if (this.answered && this.hasAnswer()) this.answered();
   }
 }
 

@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { ChevronRight, CircleAlert, ShieldX } from 'lucide-react';
+import { ChevronRight, CircleAlert, ShieldX, TriangleAlert } from 'lucide-react';
 import { Spinner, cn } from '@huaye/ui';
 import type { ToolCallBlock } from '@huaye/shared';
 import { asInput, type ToolCategory } from '../../lib/tool-call';
@@ -18,7 +18,7 @@ import { questionPhase, splitQuestions, type CallSegment } from './question-card
 import { useQuestionDrafts } from './question-drafts';
 import { ToolCallItem } from './ToolCallItem';
 import { toolMeta } from './tool-meta';
-import { shownReview, toolStatus, type ToolContextInfo } from './tool-status';
+import { shownHooks, shownReview, toolStatus, type ToolContextInfo } from './tool-status';
 import { splitVisuals, visualPhase, type VisualSegment } from './visual-call';
 import { VisualBlock, VisualWorking } from './VisualBlock';
 
@@ -39,6 +39,7 @@ function Step({ step, tools, hideDisplay }: { step: ToolStep; tools: ToolContext
       result={step.result}
       status={step.status}
       review={shownReview(id, step.status, tools.reviews)}
+      hooks={shownHooks(id, step.status, tools.hooks)}
       progress={tools.run?.progress[id]}
       durationMs={tools.durations[id] ?? tools.results.get(id)?.durationMs}
       hideDisplay={hideDisplay}
@@ -59,7 +60,10 @@ function StepSummary({ steps, groupKey, tools }: { steps: ToolStep[]; groupKey: 
   // 几步同时在做时显示正在审核的那一步，否则「正在审核」会挂在别的步骤后面
   const current = reviewing ?? summary.current;
   // 拦下的没有执行过，不算执行失败
-  const blocked = inPhase('block').length;
+  const hooked = steps.map((s) => ({ step: s, notes: shownHooks(s.call.id, s.status, tools.hooks) }));
+  const blocked = new Set([...inPhase('block'), ...hooked.filter((h) => h.notes.some((n) => n.outcome === 'blocked')).map((h) => h.step)]).size;
+  // 钩子出错不影响调用本身的成败，单独计数；有反馈的和自动放行一样，点开才看得到
+  const hookFailed = hooked.reduce((sum, h) => sum + h.notes.filter((n) => n.outcome === 'failed').length, 0);
   const failed = summary.failed - blocked;
   const display = displayBlocks(steps);
 
@@ -105,6 +109,12 @@ function StepSummary({ steps, groupKey, tools }: { steps: ToolStep[]; groupKey: 
           <span className="flex shrink-0 items-center gap-1 text-xs text-danger">
             <CircleAlert className="size-3" strokeWidth={1.75} />
             {t('transcript.failed', { count: failed })}
+          </span>
+        )}
+        {hookFailed > 0 && (
+          <span className="flex shrink-0 items-center gap-1 text-xs text-warning">
+            <TriangleAlert className="size-3" strokeWidth={1.75} />
+            {t('hooks.failedCount', { count: hookFailed })}
           </span>
         )}
       </button>

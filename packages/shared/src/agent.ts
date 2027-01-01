@@ -1,4 +1,5 @@
 import type { CanonicalMessage, RunEndReason, ToolCallBlock, ToolResultBlock, Usage } from './messages';
+import type { HookNote } from './hooks';
 import type { ApprovalChoice, ApprovalRequest, PermissionMode } from './permissions';
 
 /** 消息是哪个会话送来的 */
@@ -32,6 +33,8 @@ export type AgentEvent =
    * unsure 之后会跟着一条 approval_request
    */
   | { type: 'auto_review'; runId: string; callId: string; outcome?: { verdict: 'allow' | 'block' | 'unsure'; reason: string } }
+  /** 钩子有了值得让用户知道的结果（拦下、有反馈、出错、达到上限）；顺利通过的不发。callId 只有工具类的钩子有 */
+  | { type: 'hook'; runId: string; callId?: string; note: HookNote }
   | { type: 'tool_progress'; runId: string; callId: string; text: string }
   | { type: 'tool_result'; runId: string; result: ToolResultBlock; durationMs: number }
   | { type: 'message_end'; runId: string; message: CanonicalMessage }

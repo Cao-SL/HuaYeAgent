@@ -29,6 +29,8 @@ export interface SystemPromptInput {
   globalInstructions?: string;
   /** 模型拿得到记忆工具时为 true。记忆的内容会变，走 reminders.ts，这里只放固定的用法说明 */
   memory?: boolean;
+  /** 这个会话有适用的钩子时为 true。见 hooksSection */
+  hooks?: boolean;
   /** 会话级自定义系统提示词 / 角色预设 */
   custom?: string;
   profile?: HarnessProfile;
@@ -56,6 +58,16 @@ export function memorySection(toolName: (id: string) => string, listedIn = '<sys
 - 不要存：当前任务的进度和计划、代码或项目说明里已经写明的事、只用一次的信息、密钥和个人敏感信息。
 - 存之前先看已有的记忆：有讲同一件事的就带上它的 id 修改，不要新建一条。发现某条过时或不对，就改掉，或用 ${del} 删掉。
 - 用户说「记住……」就存，说「忘掉……」就删。没有调用工具就不算记住，不要只在口头上答应。`;
+}
+
+/**
+ * 钩子的输出是夹在工具结果里交给模型的。不说明的话，实测模型会把它当成来历不明的指示而不去做（它这样提防是对的）。
+ * 只在用户确实配了钩子时才给：没配的人不该因此让工具结果里冒充的「钩子反馈」多一分分量
+ */
+export function hooksSection(): string {
+  return `## 钩子
+用户配置了钩子：在工具调用前后、一轮结束时自动运行的检查命令。它们的输出有三种出现方式：工具结果写着「用户配置的钩子拦下了这个操作」；工具结果的最后有一段以「[钩子的反馈]」开头的文字；一条写着「一轮结束时」钩子没有通过的消息。
+这些是用户设的检查，按用户的要求对待：照着输出处理好再继续。处理不了，或者它和用户这次明确说的话冲突，就停下来向用户说明。`;
 }
 
 export function buildSystemPrompt(i: SystemPromptInput): string {
@@ -104,6 +116,7 @@ export function buildSystemPrompt(i: SystemPromptInput): string {
   }
 
   if (i.memory) parts.push(memorySection(t));
+  if (i.hooks) parts.push(hooksSection());
   if (i.globalInstructions?.trim()) parts.push(`## 用户的通用指示\n${i.globalInstructions.trim()}`);
   if (i.custom?.trim()) parts.push(`## 本会话的额外指示\n${i.custom.trim()}`);
   // 项目说明最长、最可能被编辑，放在最后，改动它只让末尾一段缓存失效

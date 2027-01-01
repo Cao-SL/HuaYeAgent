@@ -42,6 +42,7 @@ import {
   Sparkles,
   Target,
   RefreshCw,
+  Webhook,
   Zap,
 } from 'lucide-react';
 import { CommandPalette, type CommandActionGroup } from '@huaye/ui';
@@ -263,6 +264,7 @@ export function CommandMenu(): ReactElement {
             void checkCliUpdates();
           },
         },
+        { id: 'hooks', label: t('hooks.command'), description: t('hooks.command.desc'), icon: <Webhook {...ICON} />, keywords: ['hook', 'hooks', 'gouzi', '钩子'], onSelect: () => app().openSettings('hooks') },
         { id: 'memory', label: t('settings.tab.memory'), description: t('memory.command'), icon: <NotebookPen {...ICON} />, keywords: ['/memory', 'memory', 'jiyi', '记忆'], onSelect: () => app().openSettings('memory') },
         { id: 'mcp', label: t('command.mcp'), icon: <Plug {...ICON} />, keywords: ['mcp', 'plugin'], onSelect: () => app().openSettings('mcp') },
         { id: 'usage', label: t('settings.tab.usage'), icon: <BarChart3 {...ICON} />, keywords: ['usage', 'token', 'cache', '用量', '缓存', '统计'], onSelect: () => app().openSettings('usage') },

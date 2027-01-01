@@ -13,7 +13,7 @@ vi.mock('../lib/api', () => ({
   },
 }));
 
-const { useChat } = await import('./chat');
+const { isUserTurn, useChat } = await import('./chat');
 
 const inbound = (id: string): InboundMessage => ({ id, text: `来源说明\n${id}`, from: { conversationId: 'x', title: '别的会话', message: id } });
 
@@ -208,5 +208,30 @@ describe('自动模式的审核', () => {
     expect(after.reviews.w1).toEqual({ call_1: { phase: 'allow', reason: '只读' } });
     expect('call_1' in after.durations).toBe(false);
     expect(after.failedCalls.call_1).toBeUndefined();
+  });
+});
+
+describe('钩子的结果', () => {
+  it('按会话分开存；流式输出时对象不变', () => {
+    fetchMessages.mockResolvedValue([]);
+    fetchBranches.mockResolvedValue({});
+    const s = useChat.getState();
+    const note = { event: 'before_tool', command: 'check', outcome: 'blocked', detail: '' } as const;
+    s.handle({ type: 'run_start', runId: 'h', conversationId: 'h1' });
+    s.handle({ type: 'hook', runId: 'h', callId: 'call_1', note, conversationId: 'h1' });
+    const { hookNotes } = useChat.getState();
+    expect(hookNotes.h1?.calls.call_1?.notes).toEqual([note]);
+    expect(hookNotes.h2).toBeUndefined();
+    s.handle({ type: 'text_delta', runId: 'h', messageId: 'm', text: '字', conversationId: 'h1' });
+    s.handle({ type: 'text_delta', runId: 'h', messageId: 'm', text: '字', conversationId: 'h2' });
+    expect(useChat.getState().hookNotes).toBe(hookNotes);
+  });
+
+  it('钩子的输出和工具结果都不算用户说的话', () => {
+    const message = (patch: Partial<CanonicalMessage>): CanonicalMessage => ({ id: 'm', role: 'user', createdAt: 0, content: [{ type: 'text', text: 'x' }], ...patch });
+    expect(isUserTurn(message({}))).toBe(true);
+    expect(isUserTurn(message({ meta: { hook: { command: 'npm test' } } }))).toBe(false);
+    expect(isUserTurn(message({ content: [{ type: 'tool_result', callId: 'c', name: 'shell', content: [] }] }))).toBe(false);
+    expect(isUserTurn(message({ role: 'assistant' }))).toBe(false);
   });
 });
