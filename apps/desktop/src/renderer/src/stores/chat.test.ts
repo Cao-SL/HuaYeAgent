@@ -258,7 +258,28 @@ describe('钩子的结果', () => {
     const message = (patch: Partial<CanonicalMessage>): CanonicalMessage => ({ id: 'm', role: 'user', createdAt: 0, content: [{ type: 'text', text: 'x' }], ...patch });
     expect(isUserTurn(message({}))).toBe(true);
     expect(isUserTurn(message({ meta: { hook: { command: 'npm test' } } }))).toBe(false);
+    expect(isUserTurn(message({ meta: { check: { kind: 'citations', urls: [] } } }))).toBe(false);
     expect(isUserTurn(message({ content: [{ type: 'tool_result', callId: 'c', name: 'shell', content: [] }] }))).toBe(false);
     expect(isUserTurn(message({ role: 'assistant' }))).toBe(false);
+  });
+});
+
+describe('研究的来源', () => {
+  it('按会话分开存；流式输出时对象不变；运行结束就清掉', () => {
+    fetchMessages.mockResolvedValue([]);
+    fetchBranches.mockResolvedValue({});
+    const s = useChat.getState();
+    const summary = { sources: [{ url: 'https://a.com', status: 'read', cited: false } as const], checks: 0 };
+    s.handle({ type: 'run_start', runId: 'r', conversationId: 's1' });
+    s.handle({ type: 'run_start', runId: 'r', conversationId: 's2' });
+    s.handle({ type: 'research', runId: 'r', summary, conversationId: 's1' });
+    const { research } = useChat.getState();
+    expect(research.s1).toEqual({ runId: 'r', summary });
+    expect(research.s2).toBeUndefined();
+    s.handle({ type: 'text_delta', runId: 'r', messageId: 'm', text: '字', conversationId: 's1' });
+    s.handle({ type: 'run_end', runId: 'r', reason: 'done', conversationId: 's2' });
+    expect(useChat.getState().research).toBe(research);
+    s.handle({ type: 'run_end', runId: 'r', reason: 'cancelled', conversationId: 's1' });
+    expect(useChat.getState().research.s1).toBeUndefined();
   });
 });

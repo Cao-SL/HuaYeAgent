@@ -171,6 +171,8 @@ describe('一轮结束时的钩子', () => {
     expect(x.events.flatMap((e) => (e.type === 'message_end' ? [e.message.role] : []))).toEqual(x.roles);
     expect(JSON.stringify(x.requests[1]?.messages.at(-1))).toContain('1 failed');
     expect(beforeEnd).toHaveBeenCalledTimes(2);
+    // 每次给的都是最新的那段回答
+    expect(beforeEnd.mock.calls.map(([, last]) => last.text)).toEqual(['做完了', '修好了']);
   });
 
   it('不传时（子代理）照常结束', async () => {

@@ -338,6 +338,19 @@ describe('记忆', () => {
   });
 });
 
+it('深度研究：发送时带上标记，能不能做由主进程判断；类型不对的拒绝', async () => {
+  const send = vi.fn(async () => 'sent');
+  const researchAvailability = vi.fn(() => 'no-search');
+  Object.assign(agent, { send, researchAvailability });
+  const input = { conversationId: 'c', text: '问题', research: true };
+  expect(await call('chat.send', input)).toBe('sent');
+  expect(send).toHaveBeenCalledWith(input);
+  await expect(call('chat.send', { ...input, research: 'yes' })).rejects.toThrow('参数无效');
+  expect(await call('research.availability', 'p', 'm')).toBe('no-search');
+  expect(researchAvailability).toHaveBeenCalledWith('p', 'm');
+  await expect(call('research.availability', 'p')).rejects.toThrow('参数无效');
+});
+
 it('要导出的内容已经不在时报错，不能和用户取消一样悄悄结束', async () => {
   await expect(call('conversations.exportMarkdown', 'gone')).rejects.toThrow();
   await expect(call('decks.exportPptx', 'gone')).rejects.toThrow();

@@ -1,4 +1,4 @@
-import { trimCutOff } from '@huaye/agent-core';
+import { trailingAnswer, trimCutOff } from '@huaye/agent-core';
 import {
   newId,
   type AgentEvent,
@@ -141,7 +141,7 @@ export class CliEventMapper {
   }
 
   /**
-   * 等到这一次的回答已经落库。CLI 要结束时经 HTTP 来问，它最后几行输出可能还在管道里，
+   * 等到这一次的回答已经收到。CLI 要结束时经 HTTP 来问，它最后几行输出可能还在管道里，
    * 不等的话，随后并入的消息会排到回答前面。超时也继续，不能让一轮卡在这里。
    */
   whenAnswered(timeoutMs: number): Promise<void> {
@@ -157,7 +157,14 @@ export class CliEventMapper {
     });
   }
 
+  /** 最后一段回答的文字；端点不支持流式时它可能还没落库 */
+  lastAnswer(): string {
+    return trailingAnswer(this.open ? [...this.messages, { role: 'assistant', content: this.open.content }] : this.messages);
+  }
+
   private hasAnswer(): boolean {
+    // 端点不支持流式时没有「回复结束」事件，文字到了就算：再等只会等到超时
+    if (this.open && !this.open.streaming) return this.open.content.at(-1)?.type === 'text';
     const last = this.messages.at(-1);
     return !this.open && last?.role === 'assistant' && !last.content.some((b) => b.type === 'tool_call');
   }
@@ -240,6 +247,7 @@ export class CliEventMapper {
     }
     const m = this.open!;
     for (const raw of msg.content) this.addBlock(m, raw);
+    if (this.answered && this.hasAnswer()) this.answered();
   }
 
   private addBlock(m: OpenMessage, raw: unknown): void {

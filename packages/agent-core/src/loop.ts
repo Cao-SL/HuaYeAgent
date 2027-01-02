@@ -25,7 +25,7 @@ import { renderProgressReminders } from './progress-reminders';
 import { loadedDeferredTools } from './tool-search';
 import type { ReviewOutcome } from './auto-review';
 import { askReason, reviewAsk, type AskReviewer } from './review-ask';
-import { runAfterTool, runBeforeEnd, runBeforeTool, type BeforeEnd, type ToolHooks } from './hooks';
+import { runAfterTool, runBeforeEnd, runBeforeTool, trailingAnswer, type BeforeEnd, type ToolHooks } from './hooks';
 
 export interface AgentDeps<S> {
   provider: ModelProvider;
@@ -599,7 +599,7 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
           if (!announced) {
             if (stopReason === 'refusal') return finish('incomplete', '回复被模型的内容策略中止。');
             // 放在排队消息和催促之后：那两种情况这一轮都还没到头，这时跑「结束时」的检查，查的是做了一半的东西
-            const more = await runBeforeEnd(params.beforeEnd, stepSignal);
+            const more = await runBeforeEnd(params.beforeEnd, stepSignal, { text: trailingAnswer(produced) });
             if (params.signal.aborted) return finish('cancelled');
             if (more) {
               produced.push(more);

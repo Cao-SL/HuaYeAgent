@@ -1,5 +1,6 @@
 import { MEMORY_DELETE_TOOL, MEMORY_SAVE_TOOL } from '@huaye/shared';
 import { externalName, type HarnessProfile } from './profile';
+import { researchSection, type ResearchStyle } from './research';
 
 export interface ExtraDirInfo {
   path: string;
@@ -31,6 +32,8 @@ export interface SystemPromptInput {
   memory?: boolean;
   /** 这个会话有适用的钩子时为 true。见 hooksSection */
   hooks?: boolean;
+  /** 这一轮是深度研究时给出做法；其他轮不给。见 researchSection */
+  research?: ResearchStyle;
   /** 会话级自定义系统提示词 / 角色预设 */
   custom?: string;
   profile?: HarnessProfile;
@@ -117,6 +120,7 @@ export function buildSystemPrompt(i: SystemPromptInput): string {
 
   if (i.memory) parts.push(memorySection(t));
   if (i.hooks) parts.push(hooksSection());
+  if (i.research) parts.push(researchSection(i.research, t));
   if (i.globalInstructions?.trim()) parts.push(`## 用户的通用指示\n${i.globalInstructions.trim()}`);
   if (i.custom?.trim()) parts.push(`## 本会话的额外指示\n${i.custom.trim()}`);
   // 项目说明最长、最可能被编辑，放在最后，改动它只让末尾一段缓存失效

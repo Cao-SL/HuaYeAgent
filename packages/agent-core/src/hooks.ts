@@ -1,4 +1,4 @@
-import { newId, type ActionDescriptor, type CanonicalMessage } from '@huaye/shared';
+import { messageText, newId, type ActionDescriptor, type CanonicalMessage } from '@huaye/shared';
 
 /**
  * 钩子在引擎里的接口。运行命令、匹配规则、计数都在宿主那边；
@@ -93,10 +93,32 @@ export async function runAfterTool(hooks: ToolHooks | undefined, call: HookCall,
   return r?.value.feedback === undefined ? null : hookFeedbackText(r.value.feedback);
 }
 
-/** 「一轮结束时」的钩子由宿主以这个形状提供；返回消息表示还不能结束，把它交给模型接着做 */
-export type BeforeEnd = (signal: AbortSignal) => Promise<CanonicalMessage | null>;
+/** 这一轮最后一段回答 */
+export interface LastAnswer {
+  text: string;
+}
 
-export async function runBeforeEnd(beforeEnd: BeforeEnd | undefined, signal: AbortSignal): Promise<CanonicalMessage | null> {
+/** 一轮结束前的检查（「一轮结束时」的钩子、研究的引用核对）由宿主以这个形状提供；返回消息表示还不能结束，把它交给模型接着做 */
+export type BeforeEnd = (signal: AbortSignal, last: LastAnswer) => Promise<CanonicalMessage | null>;
+
+/**
+ * 这一轮到目前为止的「回答」：最后一次工具调用之后、最后一条不是助手的消息（工具结果、宿主的检查、
+ * 用户中途说的话）之后，助手说的全部文字。
+ * 不只取最后一条：模型写完报告后可能再被催一次（以为它还没做完），补一句不带链接的小结，
+ * 那时要核对的、要算引用的仍然是前面那份报告。被退回过的回答在检查消息之前，不算
+ */
+export function trailingAnswer(messages: ReadonlyArray<Pick<CanonicalMessage, 'role' | 'content'>>): string {
+  const parts: string[] = [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.role !== 'assistant' || m.content.some((b) => b.type === 'tool_call')) break;
+    const text = messageText(m).trim();
+    if (text) parts.unshift(text);
+  }
+  return parts.join('\n\n');
+}
+
+export async function runBeforeEnd(beforeEnd: BeforeEnd | undefined, signal: AbortSignal, last: LastAnswer): Promise<CanonicalMessage | null> {
   if (!beforeEnd) return null;
-  return (await settled(beforeEnd, null, signal))?.value ?? null;
+  return (await settled((s) => beforeEnd(s, last), null, signal))?.value ?? null;
 }

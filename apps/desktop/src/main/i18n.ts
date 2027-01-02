@@ -61,6 +61,8 @@ const zhCN = {
   'error.conversationBusy': '当前会话正在运行，请先停止或等待完成',
   'error.emptyMessage': '消息内容为空',
   'error.queueFull': '排队的消息已达上限（{count} 条），请等当前运行处理后再发',
+  'error.researchNoSearch': '深度研究需要搜索服务。请先在设置 → 通用 中配置搜索服务。',
+  'error.researchNoTools': '当前模型不能使用工具，做不了深度研究。请换一个模型。',
   'error.noModel': '还没有选择模型。请先在设置中添加模型服务，并在输入框下方选择模型。',
   'error.providerMissing': '模型服务不存在，可能已被删除，请重新选择模型',
   'error.providerDisabled': '模型服务「{name}」已停用',
@@ -100,6 +102,7 @@ const zhCN = {
   'export.user': '🧑 用户',
   'export.assistant': '🤖 助手',
   'export.hook': '🪝 钩子',
+  'export.check': '🔎 引用核对',
   'hook.exitCode': '退出码 {code}',
   'hook.timeout': '超过 {seconds} 秒没有结束，已停止',
   'hook.killed': '进程被结束（{signal}）',
@@ -187,6 +190,8 @@ const enUS: { readonly [K in MainMessageKey]: string } = {
   'error.conversationBusy': 'This chat is still running — stop it or wait for it to finish',
   'error.emptyMessage': 'The message is empty',
   'error.queueFull': 'Too many queued messages ({count}) — wait for the current run to pick them up',
+  'error.researchNoSearch': 'Deep research needs a search service. Set one up in Settings → General first.',
+  'error.researchNoTools': 'This model can’t use tools, so it can’t do deep research. Choose another model.',
   'error.noModel':
     'No model selected. Add a model provider in Settings, then pick a model below the composer.',
   'error.providerMissing':
@@ -228,6 +233,7 @@ const enUS: { readonly [K in MainMessageKey]: string } = {
   'export.user': '🧑 User',
   'export.assistant': '🤖 Assistant',
   'export.hook': '🪝 Hook',
+  'export.check': '🔎 Citation check',
   'hook.exitCode': 'Exit code {code}',
   'hook.timeout': 'Didn’t finish within {seconds} seconds and was stopped',
   'hook.killed': 'The process was terminated ({signal})',

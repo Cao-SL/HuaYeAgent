@@ -34,6 +34,7 @@ import type {
   ModelInfo,
   ModelRecord,
   PermissionMode,
+  ResearchAvailability,
   PermissionRule,
   ProjectRecord,
   ProviderError,
@@ -99,6 +100,8 @@ export interface SendInput {
   thinkingEffort?: ThinkingEffort;
   /** 运行中发送时立即插话：打断当前步骤，马上交给模型；空闲时与普通发送相同 */
   steer?: boolean;
+  /** 这一轮做深度研究（/research）。text 是问题本身，不带命令 */
+  research?: boolean;
 }
 
 export interface FileNode {
@@ -622,6 +625,10 @@ export interface HuayeApi {
     /** 撤销删除：把刚删掉的那条原样放回去 */
     restore(record: MemoryRecord): Promise<void>;
   };
+  research: {
+    /** 用这个模型现在能不能做深度研究：要配置了搜索服务，模型要能用工具 */
+    availability(providerId: string, model: string): Promise<ResearchAvailability>;
+  };
   loops: {
     /** 所有会话里正在进行的循环 */
     list(): Promise<LoopState[]>;
@@ -833,6 +840,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   worktrees: ['create', 'status', 'remove'],
   scheduled: ['list', 'upsert', 'delete', 'setEnabled', 'runNow', 'runs'],
   loops: ['list', 'start', 'stop', 'runNow'],
+  research: ['availability'],
   speech: ['target', 'options', 'transcribe', 'cancel'],
   tasks: ['list', 'output', 'kill'],
   window: ['openConversation'],

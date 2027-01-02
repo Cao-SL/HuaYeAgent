@@ -41,6 +41,8 @@ describe('placeTurnChanges', () => {
   it('钩子让 AI 接着做还是同一轮：放在真正结束的那条，接着做的部分没改文件也一样', () => {
     const hook: CanonicalMessage = { ...user('h'), meta: { hook: { command: 'npm test' } } };
     expect(place([user('u1'), reply('a1', ['c1']), hook, reply('a2', [], true)], [change('r1', ['c1'])])).toEqual({ a2: 'r1' });
+    const check: CanonicalMessage = { ...user('k'), meta: { check: { kind: 'citations', urls: [] } } };
+    expect(place([user('u1'), reply('a1', ['c1']), check, reply('a2', [], true)], [change('r1', ['c1'])])).toEqual({ a2: 'r1' });
   });
 });
 

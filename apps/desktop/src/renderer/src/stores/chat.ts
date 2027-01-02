@@ -9,11 +9,12 @@ import type {
   ToolResultBlock,
   Usage,
 } from '@huaye/shared';
-import { isAskUserTool } from '@huaye/shared';
+import { isAskUserTool, isHostCheckMessage } from '@huaye/shared';
 import { api } from '../lib/api';
 import { nextReviews, type CallReviews } from './call-reviews';
 import { nextHookNotes, NO_HOOK_NOTES, type HookNotes } from './hook-notes';
 import { nextOrchestrations, NO_ORCHESTRATIONS, type Orchestrations } from './orchestrations';
+import { nextResearch, type LiveResearch } from './research';
 import type { Attachment, BranchInfo } from '../../../shared/api';
 
 /** 没有审核过的会话共用同一个空对象，选择器的结果才稳定 */
@@ -24,6 +25,8 @@ export interface QueuedItem {
   id: string;
   text: string;
   attachments: Attachment[];
+  /** 排的是深度研究。text 是问题本身，退回输入框时要补上命令 */
+  research?: boolean;
   /** 由另一个会话送来；内容随主进程事件到达，每个窗口都有 */
   from?: MessageSource;
 }
@@ -79,6 +82,8 @@ interface ChatState {
   hookNotes: Record<string, HookNotes>;
   /** 会话 → 编排的进度，见 orchestrations.ts。按会话分开存的原因同上 */
   orchestrations: Record<string, Orchestrations>;
+  /** 会话 → 正在进行的研究读过的来源，见 research.ts */
+  research: Record<string, LiveResearch | undefined>;
   /** 最近一次运行的结束原因（用于错误提示） */
   lastEnd: Record<string, { reason: string; error?: string } | undefined>;
   /** 会话 → 排队中的输入（按发送顺序） */
@@ -120,6 +125,7 @@ export const useChat = create<ChatState>((set, get) => ({
   reviews: {},
   hookNotes: {},
   orchestrations: {},
+  research: {},
   lastEnd: {},
   branches: {},
   queued: {},
@@ -216,6 +222,9 @@ export const useChat = create<ChatState>((set, get) => ({
     const tracked = s.orchestrations[cid] ?? NO_ORCHESTRATIONS;
     const orchestrations = nextOrchestrations(tracked, e);
     if (orchestrations !== tracked) set({ orchestrations: { ...s.orchestrations, [cid]: orchestrations } });
+    const researching = s.research[cid];
+    const research = nextResearch(researching, e);
+    if (research !== researching) set({ research: { ...s.research, [cid]: research } });
     // 编排的进度可能比结果晚到，那时它已经结束，不算在执行
     const orchestrating = e.type === 'orchestration' && !orchestrations[e.callId]?.ended && !run?.running[e.callId] ? e.callId : undefined;
     const fresh = e.type === 'auto_review' && !e.outcome ? e.callId : orchestrating;
@@ -361,9 +370,9 @@ export function indexToolResults(messages: CanonicalMessage[]): Map<string, Tool
   return map;
 }
 
-/** 用户说的话，包括循环替用户发的；「一轮结束时」钩子的输出不算 */
+/** 用户说的话，包括循环替用户发的；宿主的检查（钩子的输出、引用核对）不算 */
 export function isUserTurn(m: CanonicalMessage): boolean {
-  return m.role === 'user' && !m.meta?.hook && !isToolResultMessage(m);
+  return m.role === 'user' && !isHostCheckMessage(m) && !isToolResultMessage(m);
 }
 
 /** 工具结果消息（role=tool，或旧数据中只含 tool_result 的 user 消息）不单独显示 */

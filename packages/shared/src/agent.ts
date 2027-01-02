@@ -1,6 +1,7 @@
 import type { CanonicalMessage, RunEndReason, ToolCallBlock, ToolResultBlock, Usage } from './messages';
 import type { HookNote } from './hooks';
 import type { OrchestrationState } from './orchestration';
+import type { ResearchSummary } from './research';
 import type { ApprovalChoice, ApprovalRequest, PermissionMode } from './permissions';
 
 /** 消息是哪个会话送来的 */
@@ -38,6 +39,8 @@ export type AgentEvent =
   | { type: 'hook'; runId: string; callId?: string; note: HookNote }
   /** 编排工具运行中的进度；跑完后的最终状态在工具结果的 display 里 */
   | { type: 'orchestration'; runId: string; callId: string; state: OrchestrationState }
+  /** 研究进行中来源有变化时发（节流），结束前发最后一次；每次都是完整的一份 */
+  | { type: 'research'; runId: string; summary: ResearchSummary }
   | { type: 'tool_progress'; runId: string; callId: string; text: string }
   | { type: 'tool_result'; runId: string; result: ToolResultBlock; durationMs: number }
   | { type: 'message_end'; runId: string; message: CanonicalMessage }

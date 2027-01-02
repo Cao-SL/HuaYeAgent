@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import type { StepInterrupter } from '@huaye/agent-core';
+import type { LastAnswer, StepInterrupter } from '@huaye/agent-core';
 import { killProcessTree } from '@huaye/sandbox';
 import { messageText, newId, type AgentEvent, type CanonicalMessage, type RunEndReason, type ToolResultBlock } from '@huaye/shared';
 import { historyContent, mergeText, userContent } from './attachments';
@@ -48,8 +48,8 @@ export interface ClaudeCliParams {
   gate: GateHandler;
   /** 每次工具成功之后调用，返回要交给模型的文字。不传时 CLI 不会来问，没有额外的往返 */
   postTool?: PostToolHandler;
-  /** 主代理要结束时调用；返回消息就并入本轮，让模型接着做。不传时 CLI 不会来问 */
-  stop?(signal: AbortSignal): Promise<CanonicalMessage | null>;
+  /** 主代理要结束时调用，last 是它最后一段回答；返回消息就并入本轮，让模型接着做。不传时 CLI 不会来问 */
+  stop?(signal: AbortSignal, last: LastAnswer): Promise<CanonicalMessage | null>;
   emit(e: AgentEvent): void;
   /** 默认 process.env */
   baseEnv?: NodeJS.ProcessEnv;
@@ -172,11 +172,10 @@ async function runOnce(p: ClaudeCliParams, plan: TurnPlan, mapper: CliEventMappe
               // CLI 被停止时连接要等进程退出才断开，所以运行自己的信号也要看
               const waiting = AbortSignal.any([p.signal, signal]);
               if (waiting.aborted) return null;
-              // 与钩子同时开始等：钩子通常要跑几秒，那时回答早就到了
-              const answered = mapper.whenAnswered(SEEN_TIMEOUT_MS);
-              const message = await stop(waiting);
+              // 检查要看回答的文字，而最后几行输出可能还在管道里
+              await mapper.whenAnswered(SEEN_TIMEOUT_MS);
+              const message = await stop(waiting, { text: mapper.lastAnswer() });
               if (!message) return null;
-              await answered;
               // 正在被插话打断：接下来是用户的新消息，CLI 也不会再看这次的回答
               if (waiting.aborted || mapper.interrupting) return null;
               mapper.append(message);

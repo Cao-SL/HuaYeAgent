@@ -13,3 +13,4 @@ export * from './orchestrate';
 export * from './auto-review';
 export * from './review-ask';
 export * from './hooks';
+export * from './research';

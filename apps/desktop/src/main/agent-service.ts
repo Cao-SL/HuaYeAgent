@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   buildSystemPrompt,
+  trailingAnswer,
   FileReadState,
   ToolRegistry,
   compactIfNeeded,
@@ -22,7 +23,9 @@ import {
   textResult,
   toolSummary,
   type AgentDeps,
+  type BeforeEnd,
   type CompactionState,
+  type ResearchStyle,
   type SystemPromptInput,
   type TaskInput,
   type Tool,
@@ -36,6 +39,7 @@ import { createBuiltinTools, type ToolServices } from '@huaye/tools';
 import type { CliCommand, CliSessionState } from '@huaye/claude-cli';
 import {
   hookApplies,
+  isHostCheckMessage,
   MAX_STEPS_DEFAULT,
   MEMORY_READ_TOOL,
   messageText,
@@ -54,6 +58,8 @@ import {
   type MessageSource,
   type PermissionRule,
   type ProjectRecord,
+  type ResearchAvailability,
+  type ResearchSummary,
   type TurnContext,
 } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
@@ -86,6 +92,7 @@ import { buildCliSystemPrompt, hasUnsupportedAttachments, runCliTurn, withTurnCo
 import { afterContextStart, cliSessionKey, contextStartKey, goalKey, normalizeGoal } from './session-state';
 import { InputQueue, type Queued, type RunReason } from './input-queue';
 import { placeRunEnd, type RunEndEvent } from './run-end';
+import { createResearchRun } from './research';
 import { mt, mtText } from './i18n';
 import { anchorAt, fork, startOf, summarize, switchTo, type BranchBook } from './branches';
 import type { BranchInfo } from '../shared/api';
@@ -103,11 +110,20 @@ interface QueuedInput {
   opts: RunOptions;
   /** 由另一个会话送来；用户自己发的没有 */
   from?: MessageSource;
+  /** 要做深度研究。不会并进正在进行的一轮，而是等它结束后单独开一轮 */
+  research?: boolean;
 }
 
 /** 记在消息上：自动模式的判断器靠它认出这不是用户说的话 */
 const sourceMeta = (from?: MessageSource): NonNullable<CanonicalMessage['meta']> =>
   from ? { fromSession: { conversationId: from.conversationId, title: from.title } } : {};
+
+/**
+ * 这一轮是不是深度研究：看触发它的那条用户消息。钩子的反馈、引用核对之后接着做的仍是同一轮，
+ * 从那里重新生成时也要认得出来，所以跳过它们往前找
+ */
+const isResearchTurn = (history: readonly CanonicalMessage[]): boolean =>
+  !!history.findLast((m) => m.role === 'user' && !isHostCheckMessage(m) && !m.content.some((b) => b.type === 'tool_result'))?.meta?.research;
 
 const toInbound = (items: ReadonlyArray<Queued<QueuedInput>>): InboundMessage[] =>
   items.flatMap(({ id, text, from }) => (from ? [{ id, text, from }] : []));
@@ -221,12 +237,19 @@ export class AgentService {
     if (input.providerId && input.providerId !== conv.providerId) patch.providerId = input.providerId;
     if (input.model && input.model !== conv.model) patch.model = input.model;
     if (input.mode && input.mode !== conv.mode) patch.mode = input.mode;
+    if (input.research) {
+      // 界面发送前已经查过；这里兜底。放在改会话之前：没发出去就不该留下别的变化
+      const next = { ...conv, ...patch };
+      const { providerId, model } = this.resolveModel(next, next.projectId ? store.getProject(next.projectId) : undefined);
+      this.assertResearch(providerId, model);
+    }
     if (Object.keys(patch).length) conv = store.updateConversation(conv.id, patch);
 
     const active = this.runs.get(conv.id);
     if (active) {
       const r = this.enqueue(conv.id, active.runId, input, from);
-      if (input.steer) active.interrupter.interrupt();
+      // 研究要等这一轮结束后单独开一轮，打断了也没有新消息可以交给模型
+      if (input.steer && this.nextBatch(conv.id)) active.interrupter.interrupt();
       return r;
     }
 
@@ -234,7 +257,7 @@ export class AgentService {
     // 处理附件期间别处可能已经开了一轮（循环到点、另一个会话送来消息）：再看一次，否则同一个会话会同时跑两轮
     const started = this.runs.get(conv.id);
     if (started) return this.enqueue(conv.id, started.runId, input, from);
-    const meta = { ...sourceMeta(from), ...(opts?.loopRound === undefined ? {} : { loop: { round: opts.loopRound } }) };
+    const meta = { ...sourceMeta(from), ...(opts?.loopRound === undefined ? {} : { loop: { round: opts.loopRound } }), ...(input.research ? { research: true } : {}) };
     const userMsg: CanonicalMessage = {
       id: newId('msg'),
       role: 'user',
@@ -254,8 +277,8 @@ export class AgentService {
     const msgs = store.listMessages(conversationId);
     let cutId = fromMessageId;
     if (!cutId) {
-      // 最后一条用户消息之后的所有内容。钩子的反馈也在其中：它说的是旧回答的问题
-      const lastUser = [...msgs].reverse().find((m) => m.role === 'user' && !m.meta?.hook && !m.content.some((b) => b.type === 'tool_result'));
+      // 最后一条用户消息之后的所有内容。钩子的反馈、引用核对也在其中：它们说的是旧回答的问题
+      const lastUser = [...msgs].reverse().find((m) => m.role === 'user' && !isHostCheckMessage(m) && !m.content.some((b) => b.type === 'tool_result'));
       const idx = lastUser ? msgs.indexOf(lastUser) : -1;
       cutId = msgs[idx + 1]?.id;
     }
@@ -274,16 +297,26 @@ export class AgentService {
     const msgs = store.listMessages(conversationId);
     const idx = msgs.findIndex((m) => m.id === messageId);
     const original = msgs[idx];
-    // 钩子的输出不是用户写的，不能改了再发
-    if (!original || original.role !== 'user' || original.meta?.hook) return null;
+    // 钩子的输出、引用核对不是用户写的，不能改了再发
+    if (!original || original.role !== 'user' || isHostCheckMessage(original)) return null;
     this.saveBranch(conversationId, anchorAt(msgs, idx), msgs.slice(idx));
     store.truncateFrom(conversationId, messageId);
     const content: ContentBlock[] = [
       ...original.content.filter((b) => b.type !== 'text'),
       ...(text.trim() ? [{ type: 'text' as const, text }] : []),
     ];
-    store.appendMessage(conversationId, { id: newId('msg'), role: 'user', content, createdAt: Date.now() });
+    store.appendMessage(conversationId, { id: newId('msg'), role: 'user', content, createdAt: Date.now(), ...(original.meta?.research ? { meta: { research: true } } : {}) });
     return this.start(conv, {});
+  }
+
+  researchAvailability(providerId: string, model: string): ResearchAvailability {
+    if (!this.d.web.searchAvailable()) return 'no-search';
+    return this.d.providers.modelInfo(providerId, model).capabilities.tools ? 'ok' : 'no-tools';
+  }
+
+  private assertResearch(providerId: string, model: string): void {
+    const a = this.researchAvailability(providerId, model);
+    if (a !== 'ok') throw new Error(mt(a === 'no-search' ? 'error.researchNoSearch' : 'error.researchNoTools'));
   }
 
   branches(conversationId: string): Record<string, BranchInfo> {
@@ -392,7 +425,7 @@ export class AgentService {
 
   steer(conversationId: string): SteerResult {
     const active = this.runs.get(conversationId);
-    if (!active || !this.queue.size(conversationId)) return 'none';
+    if (!active || !this.nextBatch(conversationId)) return 'none';
     active.interrupter.interrupt();
     return 'interrupted';
   }
@@ -440,6 +473,7 @@ export class AgentService {
       attachments,
       opts: { thinking: input.thinking, thinkingEffort: input.thinkingEffort },
       ...(from ? { from } : {}),
+      ...(input.research ? { research: true } : {}),
     });
     if (!queuedId) throw new Error(mt('error.queueFull', { count: QUEUE_LIMIT }));
     this.emitQueue(conversationId, runId);
@@ -459,15 +493,27 @@ export class AgentService {
     });
   }
 
-  /** 取走整个队列并转成用户消息。先同步摘下再 await，期间新到的排队项留给下一次 */
-  private async takeQueued(conversationId: string, runId: string): Promise<CanonicalMessage[]> {
-    const items = this.queue.take(conversationId);
+  /**
+   * 从队首起可以一起交给模型的有几条。研究单独成一轮：规程、账本、核对都在开跑时定下，
+   * 并进别的轮里就只剩下一个问题。opening：新的一轮正要开始，这时队首的研究可以取，但只取它一条
+   */
+  private nextBatch(conversationId: string, opening = false): number {
+    const items = this.queue.items(conversationId);
+    const at = items.findIndex((q) => q.research);
+    if (at === 0) return opening ? 1 : 0;
+    return at < 0 ? items.length : at;
+  }
+
+  /** 取走排队的输入并转成用户消息。先同步摘下再 await，期间新到的排队项留给下一次 */
+  private async takeQueued(conversationId: string, runId: string, opening = false): Promise<CanonicalMessage[]> {
+    const items = this.queue.take(conversationId, this.nextBatch(conversationId, opening));
     if (!items.length) return [];
     this.emitQueue(conversationId, runId);
     const out: CanonicalMessage[] = [];
     for (const q of items) {
       const content = await this.buildUserContent(q.text, q.attachments, conversationId);
-      out.push({ id: newId('msg'), role: 'user', content, createdAt: Date.now(), ...(q.from ? { meta: sourceMeta(q.from) } : {}) });
+      const meta = { ...sourceMeta(q.from), ...(q.research ? { research: true } : {}) };
+      out.push({ id: newId('msg'), role: 'user', content, createdAt: Date.now(), ...(Object.keys(meta).length ? { meta } : {}) });
     }
     return out;
   }
@@ -479,7 +525,9 @@ export class AgentService {
   private settleQueue(conversationId: string, runId: string, reason: RunReason | undefined): void {
     const conv = this.d.store.getConversation(conversationId);
     const r = this.queue.settle(conversationId, conv ? reason : undefined);
-    if (r.action === 'restart' && conv) this.start(conv, { ...r.last.opts, drainQueued: true });
+    // 排在研究后面的这次还取不到，运行选项要用取得到的最后一条的
+    const last = this.queue.items(conversationId)[this.nextBatch(conversationId, true) - 1];
+    if (r.action === 'restart' && conv) this.start(conv, { ...(last ?? r.last).opts, drainQueued: true });
     else if (r.action === 'return') {
       this.emitQueue(conversationId, runId, r.items.filter((q) => !q.from).map((q) => q.id));
       const inbound = toInbound(r.items);
@@ -579,7 +627,7 @@ export class AgentService {
     const { store } = this.d;
     const emit = (e: AgentEvent) => this.d.broadcast({ ...e, conversationId: conv.id });
     if (opts.drainQueued) {
-      for (const m of await this.takeQueued(conv.id, runId)) store.appendMessage(conv.id, m);
+      for (const m of await this.takeQueued(conv.id, runId, true)) store.appendMessage(conv.id, m);
       this.d.conversationUpdated(store.getConversation(conv.id) ?? conv);
     }
 
@@ -594,9 +642,13 @@ export class AgentService {
       return 'error';
     }
 
+    const history = store.listMessages(conv.id);
+    const research = isResearchTurn(history) ? createResearchRun((summary) => emit({ type: 'research', runId, summary })) : null;
     let provider;
     try {
       provider = this.d.providers.get(providerId);
+      // 重新生成、编辑重发、排队的都不经过 send 里的检查，期间设置也可能变了
+      if (research) this.assertResearch(providerId, model);
     } catch (e) {
       emit({ type: 'run_start', runId, conversationId: conv.id });
       this.saveError(conv.id, runId, (e as Error).message, emit);
@@ -651,6 +703,10 @@ export class AgentService {
     if (skills.length) tools.register(createSkillTool<ToolServices>(skillSource));
     if (tools.list().some((t) => t.loading === 'deferred')) tools.register(createToolSearchTool(tools, () => profile));
 
+    const web = {
+      fetch: (url: string, signal: AbortSignal) => this.d.web.fetch(url, signal),
+      search: searchAvailable ? (q: string, signal: AbortSignal) => this.d.web.search(q, signal) : undefined,
+    };
     const services: ToolServices = {
       assets: {
         save: (data, meta) => this.d.assets.save(data, { ...meta, conversationId: conv.id }),
@@ -667,10 +723,7 @@ export class AgentService {
         save: (input) => store.saveDeck({ ...input, conversationId: conv.id }),
         latest: () => store.listDecks(conv.id)[0],
       },
-      web: {
-        fetch: (url, signal) => this.d.web.fetch(url, signal),
-        search: searchAvailable ? (q, signal) => this.d.web.search(q, signal) : undefined,
-      },
+      web: research ? research.track(web) : web,
     };
 
     let readState = this.readStates.get(conv.id);
@@ -692,7 +745,9 @@ export class AgentService {
       hooks: !!project && !!exec && (settings.hooks ?? []).some((r) => hookApplies(r, ruleOwnerId(project))),
     };
     // 模型不能调用工具时只带记忆的内容，不教它存：说了也做不到
-    const system = buildSystemPrompt({ ...systemInput, memory: settings.memoryEnabled && info.capabilities.tools });
+    // 研究的规程只给主代理：子代理的任务说明由主代理按规程写全
+    const researchStyle: ResearchStyle | undefined = research ? 'orchestrate' : undefined;
+    const system = buildSystemPrompt({ ...systemInput, memory: settings.memoryEnabled && info.capabilities.tools, research: researchStyle });
 
     const permissionContext = () => ({
       mode: conv.mode,
@@ -707,7 +762,6 @@ export class AgentService {
     // 用户手动设过最大输出就照用（那是他们确认过网关能接受的值）；自动值再按是否思考封顶，避免默认预留过多
     const maxTokens = info.limitOverrides?.maxOutputTokens ?? Math.min(info.maxOutputTokens || 8192, thinkingOn ? 32000 : 16000);
     const compactionKey = `compaction:${conv.id}`;
-    const history = store.listMessages(conv.id);
     /** 模型实际该看到的历史：/clear 起点之后，并套用已有摘要。预算给到无穷大，不会发请求 */
     const visibleHistory = async () =>
       (
@@ -725,7 +779,7 @@ export class AgentService {
       { protocol: provider.config.protocol, modelId: model, engine: info.engine, sandbox: project?.sandbox },
       visibleHistory,
     );
-    const isFirstExchange = history.filter((m) => m.role === 'user' && !m.meta?.hook).length === 1;
+    const isFirstExchange = history.filter((m) => m.role === 'user' && !isHostCheckMessage(m)).length === 1;
 
     // 本轮环境快照写进用户消息的 meta.context，由 reminders 渲染（ADR 0002 §4）
     const turnUser = lastUserMessage(history);
@@ -787,6 +841,14 @@ export class AgentService {
       project && exec
         ? createRunHooks({ rules: settings.hooks ?? [], projectId: ruleOwnerId(project), cwd, conversationId: conv.id, runId, exec, powershell: exec.level === 'host-restricted' && shellInfo.kind === 'powershell', emit })
         : {};
+    // 先跑用户的钩子，它没有意见再核对引用：钩子可能让模型改写回答，改完的那一份才值得核对
+    const beforeEnd: BeforeEnd | undefined = research
+      ? async (signal, last) => {
+          const objection = await hooks.beforeEnd?.(signal);
+          // 被打断时结果不会有人用，不能白占一次退回的次数
+          return objection ?? (signal.aborted ? null : research.check(last.text));
+        }
+      : hooks.beforeEnd;
     const makeDeps = (rs: FileReadState,emitEvent: (e: AgentEvent) => void, registry: ToolRegistry<ToolServices>): AgentDeps<ToolServices> => ({
       provider,
       tools: registry,
@@ -846,7 +908,8 @@ export class AgentService {
     const turnMemory = turnUser?.meta?.context?.memory;
     // 子代理：独立上下文、独立读取状态，只把最终结论交回主代理（ADR 0002 §7）
     const runSubagent = async (input: TaskInput, tctx: ToolContext<ToolServices>, onStep: (steps: number, action: string) => void): Promise<ToolOutput> => {
-      const general = input.subagent_type === 'general';
+      // 没有项目时（研究）只有只读的：没有检查点，改了什么用户也无从撤销
+      const general = input.subagent_type === 'general' && !!projectRoot;
       const sub = new ToolRegistry<ToolServices>();
       for (const t of tools.list()) {
         // 等用户操作的工具也不给：子代理的调用不在界面上显示，用户看不到，会一直等下去
@@ -915,6 +978,9 @@ export class AgentService {
           runSubagent(input, tctx, (step, action) => tctx.progress(mt('subagent.progress', { description: input.description, step, action }))),
         ),
       );
+    }
+    // 研究多半在没有项目的对话里做，这时也要能分头查
+    if ((projectRoot || research) && info.capabilities.tools) {
       // 不另外报 progress：几个子代理会互相覆盖同一行文字，进度都在 orchestration 事件里
       tools.register(
         createOrchestrateTool<ToolServices>({
@@ -930,13 +996,19 @@ export class AgentService {
     }
 
     let lastAssistant: CanonicalMessage | undefined;
+    /** 这一轮产生的消息，结束时从里面取出最后的回答来算引用 */
+    const turn: CanonicalMessage[] = [];
     const onEvent = (event: AgentEvent) => {
       const e = event.type === 'message_end' ? { ...event, message: tagEngine(event.message, route) } : event;
       if (e.type === 'message_end') {
         store.appendMessage(conv.id, e.message);
+        turn.push(e.message);
         if (e.message.role === 'assistant') lastAssistant = e.message;
       }
-      if (e.type === 'run_end') this.recordRunEnd(conv.id, runId, lastAssistant, e, route, emit);
+      if (e.type === 'run_end') {
+        const sources = research?.finish(trailingAnswer(turn));
+        this.recordRunEnd(conv.id, runId, lastAssistant, e, route, emit, sources);
+      }
       emit(e);
     };
 
@@ -959,6 +1031,7 @@ export class AgentService {
         systemPrompt: buildCliSystemPrompt({
           memory: settings.memoryEnabled,
           memories: context?.memory,
+          research: researchStyle,
           globalInstructions: settings.globalInstructions,
           custom: conv.systemPrompt,
           extraDirs: extraDirsSection(extraDirInfo),
@@ -974,7 +1047,7 @@ export class AgentService {
         thinking: { enabled: thinkingOn, effort: thinkingEffort },
         interrupter,
         takeQueued: () => this.takeQueued(conv.id, runId),
-        ...(hooks.beforeEnd ? { beforeEnd: hooks.beforeEnd } : {}),
+        ...(beforeEnd ? { beforeEnd } : {}),
         signal: ctrl.signal,
         fs: baseFs,
         snapshot: async (p) => {
@@ -1003,7 +1076,7 @@ export class AgentService {
         signal: ctrl.signal,
         takeQueued: () => this.takeQueued(conv.id, runId),
         interrupter,
-        ...(hooks.beforeEnd ? { beforeEnd: hooks.beforeEnd } : {}),
+        ...(beforeEnd ? { beforeEnd } : {}),
         prepareHistory: async (all, signal) => {
           // 每步现读：/clear 设的起点从下一次请求起生效
           const h = afterContextStart(all, this.contextStart(conv.id));
@@ -1038,7 +1111,7 @@ export class AgentService {
     // 标题
     const fresh = store.getConversation(conv.id);
     if (fresh && isFirstExchange && fresh.title === '新对话') {
-      const userText = messageText(history.find((m) => m.role === 'user' && !m.meta?.hook)!);
+      const userText = messageText(history.find((m) => m.role === 'user' && !isHostCheckMessage(m))!);
       const assistantText = result.messages.filter((m) => m.role === 'assistant').map(messageText).join('\n');
       // 不 await：标题要再走一次模型请求（慢模型可达数秒），放在运行生命周期内会让会话一直处于"运行中"，用户无法立刻追问
       void generateTitle({ provider, model: settings.titleModel || model, userText, assistantText }).then((title) => {
@@ -1080,10 +1153,13 @@ export class AgentService {
     end: RunEndEvent,
     route: EngineRoute,
     emit: (e: AgentEvent) => void,
+    /** 研究的一轮的来源；和结束原因写在同一条消息上 */
+    sources?: ResearchSummary,
   ): void {
     const placed = placeRunEnd(last, end);
     // 还没有回复就出错时，这里会新建一条消息，同样要带上引擎，否则看不出是谁报的错
     const message = tagEngine('update' in placed ? placed.update : placed.append, route);
+    if (sources) message.meta = { ...message.meta, sources };
     if ('update' in placed) this.d.store.updateMessage(message);
     else this.d.store.appendMessage(conversationId, message);
     emit({ type: 'message_end', runId, message });

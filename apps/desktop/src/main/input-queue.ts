@@ -48,11 +48,12 @@ export class InputQueue<T extends object> {
     return this.lists.get(conversationId)?.length ?? 0;
   }
 
-  /** 一次取走全部，保持发送顺序 */
-  take(conversationId: string): Array<Queued<T>> {
+  /** 从最早的起取走 count 条，默认全部，保持发送顺序 */
+  take(conversationId: string, count = Infinity): Array<Queued<T>> {
     const list = this.lists.get(conversationId) ?? [];
-    this.lists.delete(conversationId);
-    return list;
+    const taken = list.splice(0, count);
+    if (!list.length) this.lists.delete(conversationId);
+    return taken;
   }
 
   /**

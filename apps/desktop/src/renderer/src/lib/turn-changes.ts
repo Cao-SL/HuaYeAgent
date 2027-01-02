@@ -1,4 +1,4 @@
-import type { AuditEntry, CanonicalMessage } from '@huaye/shared';
+import { isHostCheckMessage, type AuditEntry, type CanonicalMessage } from '@huaye/shared';
 import type { ChangeSummary } from '../../../shared/api';
 
 /** 一轮运行改了什么 */
@@ -48,8 +48,8 @@ export function placeTurnChanges(messages: CanonicalMessage[], changes: TurnChan
     last = undefined;
   };
   for (const m of messages) {
-    // 「一轮结束时」的钩子让 AI 接着做，还是同一轮，合计放在它真正结束的地方
-    if (m.meta?.hook) continue;
+    // 「一轮结束时」的钩子、引用核对让 AI 接着做，还是同一轮，合计放在它真正结束的地方
+    if (isHostCheckMessage(m)) continue;
     if (m.role !== 'assistant') {
       close();
       continue;
