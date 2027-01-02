@@ -21,6 +21,7 @@ import {
   MEMORY_TYPES,
   MemoryInputSchema,
   LoopStartSchema,
+  SPEECH_MAX_BYTES,
   type AppSettings,
   type ApprovalRequest,
   type CanonicalMessage,
@@ -48,6 +49,7 @@ import type { TerminalService } from './terminal-service';
 import type { UpdateService } from './updater';
 import type { SchedulerService } from './scheduler';
 import type { LoopService } from './loops';
+import type { SpeechService } from './speech-service';
 import type { BackgroundTasks } from './background-tasks';
 import { applyThemeSource, setTitleBarTheme } from './window';
 import { mt } from './i18n';
@@ -74,6 +76,7 @@ export interface IpcDeps {
   updates: UpdateService;
   scheduler: SchedulerService;
   loops: LoopService;
+  speech: SpeechService;
   backgroundTasks: BackgroundTasks;
   prWatch: PrWatcher;
   quickAsk: QuickAskService;
@@ -120,6 +123,13 @@ const providerInput = z.object({
   enabled: z.boolean().optional(),
   apiKey: z.string().max(10_000).optional(),
 });
+const WAV_HEADER_BYTES = 44;
+const ascii = (b: Uint8Array, start: number, end: number): string => String.fromCharCode(...b.subarray(start, end));
+/** 录音会原样发给服务商，所以先确认它真是一段 WAV，别的内容不能从这里发出去 */
+const wavAudio = z
+  .instanceof(Uint8Array)
+  .refine((b) => b.length > WAV_HEADER_BYTES && b.length <= SPEECH_MAX_BYTES, '录音长度不对')
+  .refine((b) => ascii(b, 0, 4) === 'RIFF' && ascii(b, 8, 12) === 'WAVE', '不是 WAV 录音');
 const attachment = z.object({ name: z.string().max(500), mimeType: z.string().max(200), data: z.string() });
 const convPatch = z
   .object({
@@ -149,6 +159,8 @@ const settingsPatch = z
     imageModel: z.string().optional(),
     videoProviderId: z.string().optional(),
     videoModel: z.string().optional(),
+    speechProviderId: z.string().optional(),
+    speechModel: z.string().optional(),
     sendOnEnter: z.boolean(),
     onboarded: z.boolean(),
     thinkingEnabled: z.boolean(),
@@ -472,6 +484,12 @@ const SCHEMAS: Schemas = {
     start: t(LoopStartSchema),
     stop: t(id),
     runNow: t(id),
+  },
+  speech: {
+    target: none,
+    options: none,
+    transcribe: t(z.object({ id, audio: wavAudio }).strict()),
+    cancel: t(id),
   },
   tasks: {
     list: t(id),
@@ -1135,6 +1153,12 @@ export function registerIpc(d: IpcDeps): void {
       },
       stop: async (cid) => d.loops.stop(cid),
       runNow: async (cid) => d.loops.runNow(cid),
+    },
+    speech: {
+      target: async () => d.speech.target(),
+      options: async () => d.speech.options(),
+      transcribe: (req) => d.speech.transcribe(req.id, req.audio),
+      cancel: async (rid) => d.speech.cancel(rid),
     },
     tasks: {
       list: async (cid) => d.backgroundTasks.list(cid),

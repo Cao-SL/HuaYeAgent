@@ -2,8 +2,18 @@ import type { GeneratedMedia, ImageGenRequest, MediaProgress, VideoGenRequest } 
 import { throwIfAborted, toMediaError } from './errors';
 import { PLACEHOLDER_MP4_BASE64 } from './mock-assets';
 import { listMediaModels } from './registry';
-import type { ImageGenerator, MediaGeneratorOptions, MediaModel, SleepFn, VideoGenerator } from './types';
-import { clampInt, decodeBase64, defaultSleep, requirePrompt } from './util';
+import { listSpeechModels } from './speech-registry';
+import type {
+  ImageGenerator,
+  MediaGeneratorOptions,
+  MediaModel,
+  SleepFn,
+  SpeechModel,
+  Transcriber,
+  TranscriberRequest,
+  VideoGenerator,
+} from './types';
+import { clampInt, decodeBase64, defaultSleep, requireAudio, requirePrompt } from './util';
 
 /** FNV-1a 32 位哈希：同一 prompt 得到同一张图，便于 E2E 断言与快照。 */
 export function hashString(s: string): number {
@@ -123,6 +133,37 @@ export class MockVideoGenerator implements VideoGenerator {
         onProgress(step);
       }
       return { mimeType: 'video/mp4', data: decodeBase64(PLACEHOLDER_MP4_BASE64), revisedPrompt: prompt };
+    } catch (err) {
+      throw toMediaError(err, signal);
+    }
+  }
+}
+
+export const MOCK_TRANSCRIPT = '这是一段语音转写的演示文字。';
+/** 立即返回的话，界面上「转写中」一闪而过，没法看也没法测取消 */
+const MOCK_TRANSCRIBE_MS = 800;
+
+export class MockTranscriber implements Transcriber {
+  private readonly sleep: SleepFn;
+
+  constructor(
+    readonly providerId: string,
+    opts: MediaGeneratorOptions = {},
+  ) {
+    this.sleep = opts.sleep ?? defaultSleep;
+  }
+
+  listModels(): SpeechModel[] {
+    return listSpeechModels('mock');
+  }
+
+  async transcribe(req: TranscriberRequest, signal: AbortSignal): Promise<{ text: string }> {
+    try {
+      throwIfAborted(signal);
+      requireAudio(req.audio);
+      await this.sleep(MOCK_TRANSCRIBE_MS, signal);
+      throwIfAborted(signal);
+      return { text: MOCK_TRANSCRIPT };
     } catch (err) {
       throw toMediaError(err, signal);
     }

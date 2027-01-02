@@ -1,8 +1,9 @@
-import { app, BrowserWindow, nativeTheme, screen, shell } from 'electron';
+import { app, BrowserWindow, nativeTheme, screen, shell, type Session, systemPreferences } from 'electron';
 import { join } from 'node:path';
 import { release } from 'node:os';
 import type { Store } from '@huaye/storage';
 import { conversationHash } from '../shared/window-hash';
+import { allowAppPermission, type AppPage } from './app-permissions';
 import { childBounds } from './window-bounds';
 
 interface Bounds {
@@ -44,6 +45,25 @@ interface WindowOptions {
  */
 function backdropBlurWorks(): boolean {
   return !/^(disabled|unavailable)/.test(String(app.getGPUFeatureStatus().gpu_compositing));
+}
+
+function appPage(): AppPage {
+  const devUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL || undefined;
+  return { devUrl, file: join(__dirname, '../renderer/index.html') };
+}
+
+function guardPermissions(session: Session, page: AppPage): void {
+  // 两个都要设：读取权限状态、列出设备只走检查，真正开始录音才走请求
+  session.setPermissionRequestHandler((_wc, permission, done, details) => {
+    const allowed = allowAppPermission(permission, details, page);
+    // macOS 上应用本身还要过系统的麦克风授权。从没问过时 Electron 不会替我们问，录到的会是静音；先问一次，被拒绝就让录音直接报错
+    if (allowed && permission === 'media' && process.platform === 'darwin') {
+      systemPreferences.askForMediaAccess('microphone').then(done, () => done(false));
+      return;
+    }
+    done(allowed);
+  });
+  session.setPermissionCheckHandler((_wc, permission, _origin, details) => allowAppPermission(permission, details, page));
 }
 
 /** 主窗口和副窗口共用：外观、安全设置必须完全一致 */
@@ -93,10 +113,11 @@ function createWindow({ bounds, minWidth, minHeight, hash }: WindowOptions): Bro
     if (/^https?:\/\//.test(url)) void shell.openExternal(url);
   });
 
-  const devUrl = process.env.ELECTRON_RENDERER_URL;
-  if (!app.isPackaged && devUrl) void win.loadURL(devUrl + (hash ?? ''));
+  const page = appPage();
+  guardPermissions(win.webContents.session, page);
+  if (page.devUrl) void win.loadURL(page.devUrl + (hash ?? ''));
   // loadFile 自己会补上 #
-  else void win.loadFile(join(__dirname, '../renderer/index.html'), hash ? { hash: hash.slice(1) } : undefined);
+  else void win.loadFile(page.file, hash ? { hash: hash.slice(1) } : undefined);
 
   return win;
 }

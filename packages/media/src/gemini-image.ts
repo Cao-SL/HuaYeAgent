@@ -6,8 +6,8 @@ import { defaultMediaModel, listMediaModels } from './registry';
 import type { ImageGenerator, MediaGeneratorOptions, MediaModel } from './types';
 import { asRecord, asString, clampInt, decodeBase64, requirePrompt, sniffMimeType, stripDataUrl } from './util';
 
-/** Gemini 原生出图在这些 finishReason 下表示被安全策略拦截。 */
-const SAFETY_FINISH_REASONS = new Set([
+/** Gemini 在这些 finishReason 下表示被安全策略拦截。 */
+export const SAFETY_FINISH_REASONS = new Set([
   'SAFETY',
   'IMAGE_SAFETY',
   'PROHIBITED_CONTENT',

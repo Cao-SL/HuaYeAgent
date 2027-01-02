@@ -31,6 +31,7 @@ import { parseFileUrl, previewMime, resolveInProject, watchProject } from './fil
 import { registerIpc } from './ipc';
 import { McpService } from './mcp-service';
 import { MediaService } from './media-service';
+import { SpeechService } from './speech-service';
 import { ProviderService } from './provider-service';
 import { TerminalService } from './terminal-service';
 import { UpdateService } from './updater';
@@ -151,6 +152,7 @@ async function bootstrap(): Promise<void> {
     console.error('[models] reinfer limits failed', e);
   }
   const media = new MediaService(store);
+  const speech = new SpeechService(store);
   const web = new WebService(store);
   const skills = new SkillsService(dataDir);
   const cli = new ClaudeCliService(undefined, {
@@ -441,6 +443,7 @@ async function bootstrap(): Promise<void> {
     updates,
     scheduler,
     loops,
+    speech,
     prWatch,
     backgroundTasks,
     quickAsk,

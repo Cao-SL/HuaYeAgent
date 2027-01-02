@@ -20,6 +20,7 @@ import { memoryZh } from './parts/memory';
 import { chartZh } from './parts/chart';
 import { chaptersZh } from './parts/chapters';
 import { loopsZh } from './parts/loops';
+import { speechZh } from './parts/speech';
 import { visualsZh } from './parts/visuals';
 
 /**
@@ -649,7 +650,7 @@ export const zhCN = {
   'update.readyToast': '新版本 {version} 已准备好',
   'update.readyToast.desc': '重启后即可使用新版本',
   'media.withReference': '{provider} · 支持参考图',
-  'media.description': '选择生成图片、视频时使用的模型，对话中输入 /image 即可调用。',
+  'media.description': '选择生成图片、视频和转写语音时使用的模型。对话中输入 /image 生成图片，点输入框里的麦克风用语音输入。',
   'media.loadFailed': '读取可用模型失败：{error}',
   'media.models': '生成模型',
   'media.models.footer':
@@ -886,4 +887,5 @@ export const zhCN = {
   ...visualsZh,
   ...chaptersZh,
   ...loopsZh,
+  ...speechZh,
 } as const;

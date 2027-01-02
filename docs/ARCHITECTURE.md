@@ -156,6 +156,7 @@ interface ToolContext {
 - 支持并发只读工具调用；写/执行类串行。
 - 循环上限（默认 50 步）、单次工具超时、用户随时中断（AbortSignal 贯穿）。
 - 记忆（跨会话的短笔记）存在数据库里，分全局和项目两种范围，项目记忆记在父项目名下。带给模型的方式两种引擎不同：自研引擎放在每条用户消息的环境信息里，变了才再给一次（ADR 0002 第 4 节）；CLI 引擎每轮都给完整的环境信息，所以记忆放在系统提示词里，免得在续接的会话里越积越多。存和删的工具标记 `mainAgentOnly`，子代理拿不到。
+- 语音输入：录音只在界面里做（`MediaRecorder` 录完，解码成 16 kHz 单声道 WAV），整段交给主进程的 `SpeechService`，再由 `packages/media` 的 `createTranscriber` 按协议发给设置里选定的服务商（OpenAI 协议走 `/audio/transcriptions`，Gemini 协议把音频随一句指令发给模型），录音不落盘。主窗口的权限由 `main/app-permissions.ts` 判断：只有应用自己的页面、只要声音时才放行麦克风，回复里的小页面拿不到；其余权限保持 Electron 的默认行为。
 - 会话内循环：`LoopService`（`main/loops.ts`）只把状态放在内存里，每个会话最多一个，应用退出就没有了。到点时走和用户发送相同的入口替用户发一条消息（消息带 `meta.loop`），会话正忙就等它空闲；从对话服务广播的 `run_end` 得知一轮结束。模型通过每轮动态信息里的 `loop` 知道自己在循环里，用 `schedule_wakeup` 决定下次时间或结束循环。
 - 章节：`mark_chapter` 只在结果里带一个 `chapter` 展示块，不另存。分隔线和目录都由界面从当前分支的消息里算出来，所以切换分支、编辑重发之后自然跟着变。
 - 回复内可视化：`show_chart` 只传结构化数据，由 `packages/ui` 的 `Chart` 用 SVG 画，不带脚本；`show_widget` 传 SVG 或 HTML，在只有 `allow-scripts` 的沙箱 `iframe` 里显示，文档开头固定注入内容安全策略（不能联网），与应用之间只有「报告高度」和「把一句话放进输入框」两种消息。

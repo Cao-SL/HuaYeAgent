@@ -20,6 +20,7 @@ import { memoryEn } from './parts/memory';
 import { chartEn } from './parts/chart';
 import { chaptersEn } from './parts/chapters';
 import { loopsEn } from './parts/loops';
+import { speechEn } from './parts/speech';
 import { visualsEn } from './parts/visuals';
 import type { Messages } from './types';
 
@@ -657,7 +658,7 @@ export const enUS: Messages = {
   'update.readyToast.desc': 'Restart to start using it',
   'media.withReference': '{provider} · Supports reference images',
   'media.description':
-    'Choose the models used to generate images and video. Type /image in a chat to use them.',
+    'Choose the models used to generate images and video and to transcribe speech. Type /image in a chat to generate an image, or use the microphone in the message box for voice input.',
   'media.loadFailed': 'Couldn’t load available models: {error}',
   'media.models': 'Generation Models',
   'media.models.footer':
@@ -899,4 +900,5 @@ export const enUS: Messages = {
   ...visualsEn,
   ...chaptersEn,
   ...loopsEn,
+  ...speechEn,
 };

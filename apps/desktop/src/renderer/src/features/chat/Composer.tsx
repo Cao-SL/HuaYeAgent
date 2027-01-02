@@ -9,6 +9,7 @@ import {
   Folder,
   MessageCircleQuestion,
   MessagesSquare,
+  Mic,
   Paperclip,
   Repeat,
   Sparkles,
@@ -36,6 +37,8 @@ import { joinDraft } from './composer/append-text';
 import { COMMANDS, type ComposerCommand } from './composer/commands';
 import { EnvironmentRow } from './composer/EnvironmentRow';
 import { PlusMenu } from './composer/PlusMenu';
+import { useVoiceInput } from './composer/use-voice-input';
+import { VoiceBar } from './composer/VoiceBar';
 import { formatInterval, loopAction } from './loop-format';
 import { useModelOptions, useModelRecord, type ModelChoice } from './pickers';
 import type { ThinkingLevel } from '../../lib/thinking';
@@ -156,6 +159,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   const [cmdIndex, setCmdIndex] = useState(0);
   const [menu, setMenu] = useState<ComposerMenu | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   // 分屏时没有焦点的一侧不能自己把键盘焦点抢过来：用户正在另一侧打字
   const focusedSide = useRef(true);
@@ -166,6 +170,24 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   const sendOnEnter = useApp((s) => s.settings.sendOnEnter);
   const steerKey = sendOnEnter ? `${modKey}+Enter` : `${modKey}+Shift+Enter`;
   const t = useT();
+
+  const appendText = (value: string, focus = true) => {
+    setText((cur) => joinDraft(cur, value));
+    requestAnimationFrame(() => {
+      const el = taRef.current;
+      if (!el) return;
+      if (focus) el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+  };
+
+  const voice = useVoiceInput({
+    boxRef,
+    inputRef: taRef,
+    focusedSide,
+    canStart: !sending,
+    onInsert: (value) => appendText(value, focusedSide.current),
+  });
 
   useImperativeHandle(ref, () => ({
     focus: () => taRef.current?.focus(),
@@ -181,15 +203,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
         el.setSelectionRange(caret, caret);
       });
     },
-    appendText: (value) => {
-      setText((cur) => joinDraft(cur, value));
-      requestAnimationFrame(() => {
-        const el = taRef.current;
-        if (!el) return;
-        el.focus();
-        el.setSelectionRange(el.value.length, el.value.length);
-      });
-    },
+    appendText: (value) => appendText(value),
   }));
 
   // 换文件夹时置位：草稿按文件夹分开存，但写到一半去选文件夹是同一件事，内容要带过去
@@ -205,6 +219,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
       drafts.delete(from);
       return;
     }
+    // 第一次挂载时没有东西可取消；之后走到这里就是换了会话
+    voice.abandon();
     setText(drafts.get(draftKey) ?? '');
     setFiles([]);
     if (props.autoFocus !== false && focusedSide.current) requestAnimationFrame(() => taRef.current?.focus());
@@ -265,7 +281,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   };
 
   const switchFolder = (run: () => void | Promise<unknown>) => {
-    carryDraft.current = text.trim().length > 0 || files.length > 0;
+    carryDraft.current = text.trim().length > 0 || files.length > 0 || voice.active;
     void run();
   };
 
@@ -606,7 +622,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   const applySkill = (name: string) => replaceText(translate('composer.cmd.skills.template', { name }));
 
   const startLoop = async ({ intervalMs, prompt }: LoopRequest) => {
-    if (sending) return;
+    if (sending || voice.active) return;
     setSending(true);
     try {
       if (await props.onStartLoop({ intervalMs, prompt })) {
@@ -619,7 +635,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   };
 
   const send = async (steer = false) => {
-    if (sending) return;
+    // 话还没说完就发出去，转写的文字会落到下一条消息里；草稿还会因此换成新会话，录音随之作废
+    if (sending || voice.active) return;
     const trimmed = text.trim();
     if (!trimmed && files.length === 0) return;
     // 点发送按钮不经过补全弹层；/loop 这行字不能当消息发出去
@@ -652,7 +669,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   };
 
   const shownSuggestion =
-    suggestionsOn && inputEmpty && !running && !sending && queued.length === 0 && rows.length === 0 && !mention?.items.length ? suggestion : undefined;
+    suggestionsOn && inputEmpty && !running && !sending && !voice.active && queued.length === 0 && rows.length === 0 && !mention?.items.length ? suggestion : undefined;
+
+  // 还没查到会发给哪个服务商时，提示里只写功能名
+  const voiceHint =
+    voice.target === null ? t('speech.hint.none') : voice.target ? t('speech.hint', { provider: voice.target.providerName }) : t('speech.command');
 
   const canSend = (text.trim().length > 0 || files.length > 0) && !sending;
 
@@ -660,6 +681,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     // @container：环境行和排队条按输入框自身宽度收起，右侧面板挤压中间区时同样生效（与窗口宽度无关）
     <div ref={rootRef} className="@container">
       <div
+        ref={boxRef}
         className={cn(
           'relative rounded-2xl border bg-surface shadow-sm transition-[border-color,box-shadow] duration-fast',
           dragOver
@@ -844,8 +866,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
 
         <textarea
           ref={taRef}
-          // 提问卡靠它认出输入框：空着时才能接过焦点
-          data-composer
+          // 提问卡靠它认出输入框：空着时才能接过焦点。语音输入时回车和 Esc 归录音，焦点不能被接走
+          data-composer={voice.active ? undefined : ''}
           rows={1}
           value={text}
           aria-description={shownSuggestion ? t('suggest.accept') : undefined}
@@ -973,22 +995,42 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
               e.target.value = '';
             }}
           />
-          <PlusMenu
-            projectId={project?.id}
-            onAttach={() => fileInput.current?.click()}
-            onMention={insertMention}
-            onCommand={(c) => applyCommand(c, true)}
-            onSkill={(s) => {
-              offerDraftUndo();
-              applySkill(s.name);
-            }}
-            mode={mode}
-            onModeChange={props.onModeChange}
-            focusInput={() => taRef.current?.focus()}
-          />
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {voice.state.phase === 'idle' ? (
+            <PlusMenu
+              projectId={project?.id}
+              onAttach={() => fileInput.current?.click()}
+              onMention={insertMention}
+              onCommand={(c) => applyCommand(c, true)}
+              onSkill={(s) => {
+                offerDraftUndo();
+                applySkill(s.name);
+              }}
+              mode={mode}
+              onModeChange={props.onModeChange}
+              focusInput={() => taRef.current?.focus()}
+            />
+          ) : (
+            <VoiceBar state={voice.state} level={voice.level} onFinish={voice.finish} onCancel={voice.cancel} />
+          )}
+          <span aria-live="polite" className="sr-only">
+            {voice.announcement}
+          </span>
+          <div className={cn('flex shrink-0 items-center gap-1.5', voice.active ? running && 'ml-1.5' : 'ml-auto')}>
+            {!voice.active && (
+              <IconButton
+                label={voiceHint}
+                aria-label={t('speech.command')}
+                aria-description={voiceHint}
+                shortcut="Mod+Shift+S"
+                icon={<Mic />}
+                disabled={sending}
+                onPointerEnter={voice.refreshTarget}
+                onClick={voice.toggle}
+              />
+            )}
             {running && (
-              <Tooltip content={t('composer.stop')} shortcut="Esc">
+              // 语音输入时 Esc 是取消录音，不是停止
+              <Tooltip content={t('composer.stop')} shortcut={voice.active ? undefined : 'Esc'}>
                 <button
                   type="button"
                   aria-label={t('composer.stop')}
@@ -1000,7 +1042,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
               </Tooltip>
             )}
             {/* 运行中有内容才出现发送（排队）：空输入框时停止是唯一的主操作 */}
-            {(!running || canSend) && (
+            {!voice.active && (!running || canSend) && (
               <Tooltip
                 content={running ? t('composer.queueSend') : t('composer.send')}
                 shortcut={sendOnEnter ? 'Enter' : `${modKey}+Enter`}

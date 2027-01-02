@@ -101,6 +101,11 @@ export function requirePrompt(prompt: string | undefined): string {
   return p;
 }
 
+export function requireAudio(audio: Uint8Array): Uint8Array {
+  if (audio.length === 0) throw new MediaGenerationError('invalid_request', '录音是空的');
+  return audio;
+}
+
 /**
  * 视频任务的截止控制：用户取消（cancelled）与整体超时（timeout）分开识别。
  * `signal` 合并了两者，传给 SDK / fetch；`check()` 在每次轮询前调用（使用可注入的时钟，便于测试）。
