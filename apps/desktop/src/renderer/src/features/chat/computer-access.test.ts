@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ComputerAccessRequest, ComputerAccessResultBlock, ToolCallBlock, ToolResultBlock } from '@huaye/shared';
 import { accessPhase, accessShortcut, checkedApps, decisionNames, requestedNames, splitAccess, type AccessFacts } from './computer-access';
 
-const app = (name: string, exe: string) => ({ id: `c:\\${exe.toLowerCase()}`, name, exe, path: `C:\\${exe}` });
+const app = (name: string, exe: string) => ({ id: `c:\\${exe.toLowerCase()}`, name, exe, path: `C:\\${exe}`, access: 'view' as 'view' | 'control' });
 const request: ComputerAccessRequest = { callId: 'a', reason: '看报表', apps: [app('Microsoft Excel', 'EXCEL.EXE'), app('记事本', 'notepad.exe')] };
 const block = (allowed: string[]): ComputerAccessResultBlock => ({ type: 'computer_access_result', apps: request.apps.map(({ name, exe }) => ({ name, exe })), allowed });
 const call = (id: string, name: string): ToolCallBlock => ({ type: 'tool_call', id, name, input: {} });

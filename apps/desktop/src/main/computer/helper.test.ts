@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { groupApps } from './apps';
 import { asciiJson, ComputerHelper, HelperError, type HelperProcess } from './helper';
 import { HELPER_BOOTSTRAP, HELPER_SCRIPT } from './helper-script';
-import { ComputerService } from './service';
+import { ComputerService, toWindowPoint } from './service';
 
 describe('辅助脚本的文字', () => {
   it('不含要在模板串里转义的字符；引导命令是固定的一句', () => {
@@ -18,6 +18,23 @@ describe('辅助脚本的文字', () => {
   it('请求只用 ASCII', () => {
     expect(asciiJson({ op: 'shot', path: 'C:\\程序\\记事本.exe' })).toBe('{"op":"shot","path":"C:\\\\\\u7a0b\\u5e8f\\\\\\u8bb0\\u4e8b\\u672c.exe"}');
     expect(JSON.parse(asciiJson({ t: '你好 ✓' }))).toEqual({ t: '你好 ✓' });
+  });
+});
+
+describe('图上的点换成窗口里的点', () => {
+  it('缩小过的图取像素的中心；超出图的返回 null', () => {
+    const shot = { width: 800, height: 600, region: { x: 0, y: 0, width: 1600, height: 1200 } };
+    expect(toWindowPoint(shot, 0, 0)).toEqual({ dx: 1, dy: 1 });
+    expect(toWindowPoint(shot, 799, 599)).toEqual({ dx: 1599, dy: 1199 });
+    for (const [x, y] of [[-1, 0], [0, -1], [800, 0], [0, 600]] as const) expect(toWindowPoint(shot, x, y)).toBeNull();
+  });
+  it('弹出菜单伸到窗口外面时，画面的左上角不是窗口的左上角', () => {
+    const shot = { width: 500, height: 400, region: { x: -100, y: 20, width: 500, height: 400 } };
+    expect(toWindowPoint(shot, 10, 10)).toEqual({ dx: -90, dy: 30 });
+  });
+  it('不感知缩放的程序：图比屏幕上小', () => {
+    const shot = { width: 400, height: 200, region: { x: 0, y: 0, width: 600, height: 300 } };
+    expect(toWindowPoint(shot, 200, 100)).toEqual({ dx: 300, dy: 150 });
   });
 });
 
@@ -124,6 +141,46 @@ describe('ComputerHelper（假的辅助进程）', () => {
     await vi.waitFor(() => expect(f.lines).toHaveLength(2));
     f.exit();
     await expect(p).rejects.toBeInstanceOf(HelperError);
+    h.dispose();
+  });
+
+  it('操作成功的回应里 error 是空的：照样对上，不会等到超时', async () => {
+    for (const error of ['', null]) {
+      const f = fakeProcess();
+      const s = new ComputerService(new ComputerHelper({ spawn: () => f.proc }));
+      const p = s.act({ hwnd: 1, path: 'C:\\a.exe' }, { width: 10, height: 10 }, { kind: 'key', keys: [0x0d], amount: 1 });
+      await f.started();
+      f.say({ ready: true });
+      await vi.waitFor(() => expect(f.lines).toHaveLength(2));
+      expect(JSON.parse(f.lines[1]!)).toMatchObject({ op: 'act', path: 'C:\\a.exe', frameW: 10, frameH: 10, kind: 'key', keys: [13], amount: 1 });
+      f.say({ id: 1, ok: true, error, sent: 1, by: 0 });
+      expect(await p).toEqual({ error: null, sent: 1 });
+    }
+  });
+
+  it('取消：马上结束进程（正在输入的字立刻断掉）；还没发出去的请求不再发', async () => {
+    const f = fakeProcess();
+    const g = fakeProcess();
+    const procs = [f, g];
+    const h = new ComputerHelper({ spawn: () => procs.shift()!.proc });
+    const ac = new AbortController();
+    const p = h.request('act', {}, 5000, ac.signal);
+    const queued = h.request('act', {}, 5000, ac.signal);
+    await f.started();
+    f.say({ ready: true });
+    await vi.waitFor(() => expect(f.lines).toHaveLength(2));
+    ac.abort();
+    await expect(p).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(queued).rejects.toMatchObject({ name: 'AbortError' });
+    expect(f.killed()).toBe(true);
+    expect(g.lines).toHaveLength(0);
+    // 之后照常能用
+    const q = h.request('ping');
+    await g.started();
+    g.say({ ready: true });
+    await vi.waitFor(() => expect(g.lines).toHaveLength(2));
+    g.say({ id: JSON.parse(g.lines[1]!).id, ok: true });
+    await q;
     h.dispose();
   });
 

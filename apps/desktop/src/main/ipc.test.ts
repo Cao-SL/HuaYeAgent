@@ -185,7 +185,7 @@ describe('插件', () => {
 });
 
 describe('电脑操作的授权', () => {
-  const excel = { id: 'c:\\office\\excel.exe', name: 'Microsoft Excel', exe: 'EXCEL.EXE', path: 'C:\\Office\\EXCEL.EXE' };
+  const excel = { id: 'c:\\office\\excel.exe', name: 'Microsoft Excel', exe: 'EXCEL.EXE', path: 'C:\\Office\\EXCEL.EXE', access: 'view' as const };
   const ask = (cid: string, callId: string) => computerAccess.request(cid, { callId, apps: [excel], reason: 'r' }, new AbortController().signal);
 
   it('读申请、回答、读授权、撤回；入参不对的不接受', async () => {

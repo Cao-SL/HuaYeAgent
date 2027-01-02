@@ -14,7 +14,7 @@ vi.mock('../../stores/app', async (original) => ({ ...(await original<object>())
 const { accessKey, useComputer } = await import('../../stores/computer');
 const { ToolGroup } = await import('./ToolGroup');
 
-const app = (name: string, exe: string) => ({ id: `c:\\${exe.toLowerCase()}`, name, exe, path: `C:\\${exe}` });
+const app = (name: string, exe: string) => ({ id: `c:\\${exe.toLowerCase()}`, name, exe, path: `C:\\${exe}`, access: 'view' as 'view' | 'control' });
 const excel = app('Microsoft Excel', 'EXCEL.EXE');
 const notepad = app('记事本', 'notepad.exe');
 const call = (id: string, name: string, input: unknown): ToolCallBlock => ({ type: 'tool_call', id, name, input });
@@ -74,12 +74,29 @@ describe('对话里的授权卡', () => {
       set();
       return html([ask], [], run);
     });
-    for (const out of waiting) expect(out).toContain('正在申请查看程序窗口');
+    for (const out of waiting) expect(out).toContain('正在申请使用程序');
     setStore(request);
     const stopped = html([ask]);
-    expect(stopped).toContain('查看程序窗口的申请已取消');
+    expect(stopped).toContain('使用程序的申请已取消');
     expect(stopped).toContain('表格、笔记');
     for (const out of [...waiting, stopped]) expect(out).not.toMatch(/允许/);
+  });
+
+  it('申请操作：标题和说明写明会点击、输入、不再逐次询问；只能看的标出来', () => {
+    setStore({ callId: 'a', reason: 'r', apps: [{ ...excel, access: 'control' }, notepad] });
+    const out = html([ask], [], run);
+    for (const text of ['允许 AI 操作这些程序吗？', '在里面点击、输入，不再逐次询问', '可以随时停止']) expect(out).toContain(text);
+    expect(count(out, '只能看')).toBe(1);
+    // 全都只能看：就是一次查看申请
+    setStore({ callId: 'a', reason: 'r', apps: [notepad] });
+    expect(html([ask], [], run)).not.toContain('操作这些程序');
+  });
+
+  it('决定过的操作申请：能操作的和只能看的分开说', () => {
+    const decided = (allowed: string[]): string =>
+      html([ask], [res('a', { display: [{ type: 'computer_access_result', apps: [{ name: 'Microsoft Excel', exe: 'EXCEL.EXE', access: 'control' }, { name: '记事本', exe: 'notepad.exe', access: 'view' }], allowed }] })]);
+    expect(decided(['EXCEL.EXE', 'notepad.exe'])).toContain('title="已允许操作：Microsoft Excel；已允许查看：记事本"');
+    expect(decided(['EXCEL.EXE'])).toContain('title="已允许操作：Microsoft Excel；没有允许：记事本"');
   });
 
   it('决定过：一行写明同意了哪些', () => {
@@ -94,7 +111,7 @@ describe('对话里的授权卡', () => {
   it('工具行展开后不出现原始参数；失败时看得到原因', () => {
     opened = ['a', 's'];
     const failed = html([ask], [res('a', { isError: true, content: [{ type: 'text', text: '没有对上正在运行的程序' }] })]);
-    expect(failed).toContain('申请查看程序窗口');
+    expect(failed).toContain('申请使用程序');
     expect(failed).toContain('没有对上正在运行的程序');
     const shot = html([call('s', 'computer_screenshot', { app: 'Excel', window: '报表.xlsx' })], [res('s', { content: [{ type: 'text', text: '窗口 800 × 600' }] })]);
     expect(shot).toContain('看了程序窗口');

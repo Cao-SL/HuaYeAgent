@@ -44,8 +44,10 @@ describe('会话详情里的授权', () => {
   });
 
   it('列出程序，每个都能撤回', () => {
-    const out = html([{ id: 'c:\\notepad.exe', name: '记事本', exe: 'notepad.exe', path: 'C:\\notepad.exe' }]);
+    const out = html([{ id: 'c:\\notepad.exe', name: '记事本', exe: 'notepad.exe', path: 'C:\\notepad.exe', access: 'view' }]);
     expect(out).toContain('notepad.exe');
     expect(out).toContain('aria-label="撤回对「记事本」的授权"');
+    expect(out).toContain('>查看<');
+    expect(html([{ id: 'x', name: 'Excel', exe: 'EXCEL.EXE', path: 'C:\\EXCEL.EXE', access: 'control' }])).toContain('>查看和操作<');
   });
 });

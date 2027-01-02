@@ -19,6 +19,7 @@ import {
   Lightbulb,
   MessageCircleQuestionMark,
   MessagesSquare,
+  MousePointerClick,
   NotebookPen,
   Plug,
   Presentation,
@@ -118,6 +119,27 @@ const META: Record<string, ToolDef> = {
     icon: <Camera {...I} />,
     verb: ['tool.computer_screenshot.active', 'tool.computer_screenshot'],
     target: (i) => [str(i.app), str(i.window)].filter(Boolean).join(' · '),
+  },
+  computer_action: {
+    icon: <MousePointerClick {...I} />,
+    verb: ['tool.computer_action.active', 'tool.computer_action'],
+    target: (i) => {
+      const text = str(i.text).replace(/\s+/g, ' ');
+      switch (i.action) {
+        case 'type':
+          return t('computer.action.type', { text: text.length > 60 ? `${text.slice(0, 60)}…` : text });
+        case 'key':
+          return t('computer.action.key', { keys: str(i.keys) });
+        case 'scroll':
+          return t(`computer.action.scroll.${i.direction === 'up' || i.direction === 'left' || i.direction === 'right' ? i.direction : 'down'}`);
+        case 'click':
+        case 'double_click':
+        case 'right_click':
+          return t(`computer.action.${i.action}`, { x: String(i.x ?? '?'), y: String(i.y ?? '?') });
+        default:
+          return '';
+      }
+    },
   },
   dev_server_start: { icon: <Server {...I} />, verb: ['tool.dev_server_start.active', 'tool.dev_server_start'], target: (i) => str(i.name) },
   dev_server_stop: { icon: <Server {...I} />, verb: ['tool.dev_server_stop.active', 'tool.dev_server_stop'], target: (i) => str(i.name) },

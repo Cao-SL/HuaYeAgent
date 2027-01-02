@@ -41,7 +41,7 @@ export default defineConfig({
   },
   preload: {
     build: {
-      rollupOptions: { input: { index: resolve(__dirname, 'src/preload/index.ts') }, external },
+      rollupOptions: { input: { index: resolve(__dirname, 'src/preload/index.ts'), 'control-bar': resolve(__dirname, 'src/preload/control-bar.ts') }, external },
     },
   },
   renderer: {
@@ -50,7 +50,7 @@ export default defineConfig({
     resolve: { alias: { '@': resolve(__dirname, 'src/renderer/src'), '@pdfjs-data': pdfjsDir } },
     assetsInclude: ['**/*.bcmap', '**/*.pfb', '**/pdfjs-dist/wasm/*.wasm'],
     build: {
-      rollupOptions: { input: { index: resolve(__dirname, 'src/renderer/index.html') } },
+      rollupOptions: { input: { index: resolve(__dirname, 'src/renderer/index.html'), 'control-bar': resolve(__dirname, 'src/renderer/control-bar.html') } },
       chunkSizeWarningLimit: 4000,
     },
     worker: { format: 'es' },
