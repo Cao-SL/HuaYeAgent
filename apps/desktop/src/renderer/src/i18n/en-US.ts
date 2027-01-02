@@ -21,6 +21,7 @@ import { chartEn } from './parts/chart';
 import { chaptersEn } from './parts/chapters';
 import { loopsEn } from './parts/loops';
 import { speechEn } from './parts/speech';
+import { autoModeEn } from './parts/auto-mode';
 import { visualsEn } from './parts/visuals';
 import type { Messages } from './types';
 
@@ -901,4 +902,5 @@ export const enUS: Messages = {
   ...chaptersEn,
   ...loopsEn,
   ...speechEn,
+  ...autoModeEn,
 };

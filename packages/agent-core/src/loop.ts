@@ -23,6 +23,8 @@ import { exposeTools, externalName, internalInput, internalName, toExternalHisto
 import { renderReminders } from './reminders';
 import { renderProgressReminders } from './progress-reminders';
 import { loadedDeferredTools } from './tool-search';
+import type { ReviewOutcome } from './auto-review';
+import { askReason, reviewAsk, type AskReviewer } from './review-ask';
 
 export interface AgentDeps<S> {
   provider: ModelProvider;
@@ -32,6 +34,8 @@ export interface AgentDeps<S> {
   permissionContext(): PermissionContext;
   /** 向用户请求审批；必须响应 signal 取消 */
   requestApproval(req: ApprovalRequest, signal: AbortSignal): Promise<ApprovalResponse>;
+  /** 自动模式：规则给出「询问」后先交给它。没有时一律问用户 */
+  reviewer?: AskReviewer;
   /** 为某次工具调用构造执行上下文 */
   toolContext(call: ToolCallBlock, signal: AbortSignal, progress: (t: string) => void): ToolContext<S>;
   describeContext(): ToolDescribeContext;
@@ -39,8 +43,8 @@ export interface AgentDeps<S> {
   resolveMedia?(messages: CanonicalMessage[]): Promise<CanonicalMessage[]>;
   /** 模型直接输出的图片（如 Gemini 出图），保存并返回 assetId */
   saveImageOutput?(mimeType: string, base64: string): Promise<string>;
-  /** 审计：返回记录 ID，执行结束后回填结果 */
-  audit?(action: ActionDescriptor, decision: Decision, call: ToolCallBlock): number | undefined;
+  /** 审计：返回记录 ID，执行结束后回填结果。review 是自动审核的结论，没有审核过时不给 */
+  audit?(action: ActionDescriptor, decision: Decision, call: ToolCallBlock, review?: ReviewOutcome): number | undefined;
   auditOutcome?(id: number, outcome: 'ok' | 'error' | 'denied' | 'cancelled'): void;
   emit(e: AgentEvent): void;
 }
@@ -353,22 +357,33 @@ async function runToolCall<S>(
   }
 
   const decision = deps.permissions.check(action, deps.permissionContext());
-  const auditId = deps.audit?.(action, decision, call);
+  // 先审核再记审计，审核的结论才能写进同一条记录
+  const asked = decision.verdict === 'ask' ? await reviewAsk(deps, runId, { call, action, decision }, signal) : null;
+  const auditId = deps.audit?.(action, decision, call, asked && 'outcome' in asked ? asked.outcome : undefined);
 
   if (decision.verdict === 'deny') {
     if (auditId !== undefined) deps.auditOutcome?.(auditId, 'denied');
     return fail(`操作被权限策略拒绝：${decision.reason}`);
   }
 
-  if (decision.verdict === 'ask') {
+  if (asked?.kind === 'interrupted') {
+    if (auditId !== undefined) deps.auditOutcome?.(auditId, 'cancelled');
+    if (params.signal.aborted) throw cancelledError();
+    return fail(STEERED_TOOL);
+  }
+  if (asked?.kind === 'block') {
+    if (auditId !== undefined) deps.auditOutcome?.(auditId, 'denied');
+    return fail(asked.text);
+  }
+
+  if (asked?.kind === 'ask') {
     const request: ApprovalRequest = {
       id: newId('apr'),
       runId,
       conversationId: params.conversationId,
       callId: call.id,
       action,
-      reason: decision.reason,
-      ...(decision.reasonRef ? { reasonRef: decision.reasonRef } : {}),
+      ...askReason(asked, decision),
     };
     deps.emit({ type: 'approval_request', runId, request });
     let resp: ApprovalResponse;
@@ -386,6 +401,7 @@ async function runToolCall<S>(
       if (auditId !== undefined) deps.auditOutcome?.(auditId, 'denied');
       return fail(`用户拒绝了此操作${resp.feedback ? `，理由：${resp.feedback}` : ''}。请根据用户意见调整方案，不要重复相同的请求。`);
     }
+    deps.reviewer?.userApproved();
   }
 
   if (signal.aborted) {

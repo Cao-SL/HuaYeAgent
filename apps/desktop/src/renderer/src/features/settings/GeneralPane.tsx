@@ -39,7 +39,7 @@ export function GeneralPane(): ReactElement {
     return opts;
   }, [models, t]);
 
-  // 每次渲染重新生成，切换语言后选项文案随之更新；只有四项，开销可忽略
+  // 每次渲染重新生成，切换语言后选项文案随之更新；只有几项，开销可忽略
   const modes = modeOptions();
 
   return (

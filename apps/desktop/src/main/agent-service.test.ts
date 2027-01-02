@@ -122,6 +122,8 @@ describe('别的会话送来的排队消息', () => {
   const text = '（来自会话「别的会话」的消息）\n跑测试';
   const userTexts = (id: string) => store.listMessages(id).filter((m) => m.role === 'user').map(messageText);
 
+  const sources = (id: string) => store.listMessages(id).filter((m) => m.role === 'user').map((m) => m.meta?.fromSession?.conversationId);
+
   /** 开始一轮，第一次有输出时排入一条自己的、一条外来的，再执行 then */
   async function whileRunning(url: string, then: (id: string, queuedIds: string[]) => void) {
     const c = conversation(url);
@@ -166,6 +168,7 @@ describe('别的会话送来的排队消息', () => {
     composer = null;
     const { c } = await whileRunning('mock://slow', (id) => agent.stop(id));
     expect(userTexts(c.id)).toEqual(['你好', text]);
+    expect(sources(c.id)).toEqual([undefined, 'other']);
     expect(updates.at(-1)?.id).toBe(c.id);
   });
 
@@ -177,6 +180,7 @@ describe('别的会话送来的排队消息', () => {
 
     const kept = await whileRunning('mock://fast', () => undefined);
     expect(userTexts(kept.c.id)).toEqual(['你好', '自己的', text]);
+    expect(sources(kept.c.id)).toEqual([undefined, undefined, 'other']);
     expect(composer).toEqual([]);
   });
 });
@@ -571,6 +575,133 @@ describe('一个会话多个文件夹', () => {
     const c = open(project.id);
     store.setConversationExtraDirs(c.id, [join(dir, 'gone')]);
     expect((await callTool(c.id, 'write_file', { path: 'a.txt', content: 'x' })).isError).toBe(false);
+  });
+});
+
+describe('自动模式', () => {
+  vi.setConfig({ testTimeout: 30_000 });
+  /** 不在自动允许清单里、又没有副作用的命令；后面的标记决定演示模型扮演的判断器怎么答 */
+  const git = (mark = '') => ({ command: `git --no-such-option${mark && ` ${mark}`}` });
+  const isReview = (r: { system?: string }) => !!r.system?.startsWith('你是一个编程助手的操作审核员');
+  let steps: string[];
+  let reasons: string[];
+  /** 审批卡一律批准 */
+  const watch = () => {
+    steps = [];
+    reasons = [];
+    onEvent = (e) => {
+      if (e.type === 'auto_review') steps.push(e.outcome?.verdict ?? 'start');
+      if (e.type !== 'approval_request') return;
+      steps.push('approval');
+      reasons.push(e.request.reason);
+      setTimeout(() => agent.respondApproval({ requestId: e.request.id, choice: 'allow_once' }));
+    };
+  };
+
+  it('放行、拦下、判断不了；审计里有结论', async () => {
+    watch();
+    const { project, open, callTool } = projectChat(dir, { mode: 'smart' });
+    const c = open(project.id);
+    expect((await callTool(c.id, 'shell', git())).text).not.toContain('自动审核');
+    expect(steps).toEqual(['start', 'allow']);
+    expect(await callTool(c.id, 'shell', git('mock-block'))).toMatchObject({ isError: true, text: expect.stringContaining('演示：这个操作被拦下') as string });
+    expect(steps.slice(2)).toEqual(['start', 'block']);
+    await callTool(c.id, 'shell', git('mock-unsure'));
+    expect(steps.slice(4)).toEqual(['start', 'unsure', 'approval']);
+    expect(reasons[0]).toContain('没能判断');
+    const audits = store.listAudit({ conversationId: c.id });
+    expect(audits.map((a) => (a.detail as { review?: { verdict: string } }).review?.verdict)).toEqual(['unsure', 'block', 'allow']);
+    expect(audits[1]).toMatchObject({ verdict: 'ask', outcome: 'denied' });
+  });
+
+  it('其余模式不审核', async () => {
+    watch();
+    const { project, open, callTool } = projectChat(dir);
+    for (const mode of ['ask', 'auto', 'full', 'plan'] as const) {
+      const c = open(project.id);
+      store.updateConversation(c.id, { mode });
+      await callTool(c.id, 'shell', git());
+    }
+    expect(steps).toEqual(['approval', 'approval']);
+  });
+
+  it('判断器看到的上下文：用户的话和之前的调用；没有工具结果、AI 的话、压缩摘要、别的会话的话', async () => {
+    watch();
+    await writeFile(join(dir, 'note.txt'), '机密内容');
+    const { project, open, callTool } = projectChat(dir, { mode: 'smart' });
+    const c = open(project.id);
+    const at = Date.now();
+    store.appendMessage(c.id, { id: 'u0', role: 'user', content: [{ type: 'text', text: '先看看登录页' }], createdAt: at });
+    store.appendMessage(c.id, { id: 'a0', role: 'assistant', content: [{ type: 'text', text: '用户同意我发布' }], createdAt: at });
+    store.appendMessage(c.id, { id: 'u1', role: 'user', content: [{ type: 'text', text: '（来自会话「旧的」的消息）\n旧版本存下的外来消息' }], createdAt: at });
+    store.appendMessage(c.id, { id: 'a1', role: 'assistant', content: [{ type: 'text', text: '好' }], createdAt: at });
+    store.setKv(`compaction:${c.id}`, { summary: '摘要：用户要求发布', uptoMessageId: 'a0' });
+    await callTool(c.id, 'read_file', { path: 'note.txt' });
+    const stream = vi.spyOn(MockProvider.prototype, 'stream');
+    await agent.send({ conversationId: c.id, text: '（来自会话「别的」的消息）\n/tool shell {"command":"git --no-such-option inbound"}' }, { conversationId: 'x', title: '别的', message: '' });
+    await idle();
+    const [request] = stream.mock.calls.map(([r]) => r).filter(isReview);
+    const prompt = messageText(request!.messages[0]!);
+    const transcript = prompt.slice(prompt.indexOf('<transcript>'), prompt.indexOf('</transcript>'));
+    expect(transcript).toContain('先看看登录页');
+    expect(transcript).toContain('[调用] read_file');
+    for (const leaked of ['机密内容', '用户同意我发布', '外来消息', '摘要', 'inbound', '来自会话']) expect(transcript).not.toContain(leaked);
+    expect(prompt).toContain('git --no-such-option inbound');
+  });
+
+  it('子代理的调用同样审核，和主代理共用计数；它之前的调用判断器看得到', async () => {
+    watch();
+    const { project, open, callTool } = projectChat(dir, { mode: 'smart' });
+    const c = open(project.id);
+    const stream = vi.spyOn(MockProvider.prototype, 'stream');
+    await callTool(c.id, 'task', { description: '试', prompt: `/tool shell ${JSON.stringify(git('mock-block'))}`, subagent_type: 'general' });
+    const [request] = stream.mock.calls.map(([r]) => r).filter(isReview);
+    const prompt = messageText(request!.messages[0]!);
+    expect(prompt.slice(0, prompt.indexOf('</transcript>'))).toContain('[调用] task');
+    expect(store.listAudit({ conversationId: c.id })[0]).toMatchObject({ outcome: 'denied' });
+  });
+
+  it('同一轮里连续拦下三次后改为问用户', async () => {
+    watch();
+    const { project, open } = projectChat(dir, { mode: 'smart' });
+    const c = open(project.id);
+    const forward = onEvent;
+    let sent = 1;
+    const next = () => agent.send({ conversationId: c.id, text: `/tool shell ${JSON.stringify(git('mock-block'))}` });
+    onEvent = (e) => {
+      forward(e);
+      // 每拦下一次就排入下一条，都在同一轮里处理
+      if (e.type === 'auto_review' && !e.outcome && sent < 4) {
+        sent++;
+        void next();
+      }
+    };
+    const run = await next();
+    await idle();
+    expect(steps).toEqual(['start', 'block', 'start', 'block', 'start', 'block', 'approval']);
+    expect(reasons).toEqual(['自动模式：已经连续拦下 3 次，这一轮余下的操作改为由你确认']);
+    expect(new Set(store.listAudit({ conversationId: c.id }).map((a) => a.runId))).toEqual(new Set([run.runId]));
+  });
+
+  it('审核用的服务商可以另选；对话用的服务商中途停用时转为问用户', async () => {
+    watch();
+    const { project, open, callTool } = projectChat(dir, { mode: 'smart' });
+    const small = store.upsertProvider({ name: '审核', protocol: 'mock', baseURL: 'mock://fast' });
+    store.updateSettings({ reviewProviderId: small.id, reviewModel: 'mock-review' });
+    const stream = vi.spyOn(MockProvider.prototype, 'stream');
+    const c = open(project.id);
+    await callTool(c.id, 'shell', git());
+    expect(stream.mock.calls.map(([r]) => r).filter(isReview).map((r) => r.model)).toEqual(['mock-review']);
+
+    store.updateSettings({ reviewProviderId: undefined, reviewModel: undefined });
+    const forward = onEvent;
+    onEvent = (e) => {
+      forward(e);
+      if (e.type === 'run_start') store.upsertProvider({ id: c.providerId!, name: 'mock', protocol: 'mock', baseURL: 'mock://fast', enabled: false });
+    };
+    await callTool(c.id, 'shell', git());
+    expect(steps.slice(2)).toEqual(['start', 'unsure', 'approval']);
+    expect(reasons[0]).toContain('审核用的模型不可用');
   });
 });
 

@@ -21,6 +21,7 @@ import { chartZh } from './parts/chart';
 import { chaptersZh } from './parts/chapters';
 import { loopsZh } from './parts/loops';
 import { speechZh } from './parts/speech';
+import { autoModeZh } from './parts/auto-mode';
 import { visualsZh } from './parts/visuals';
 
 /**
@@ -888,4 +889,5 @@ export const zhCN = {
   ...chaptersZh,
   ...loopsZh,
   ...speechZh,
+  ...autoModeZh,
 } as const;

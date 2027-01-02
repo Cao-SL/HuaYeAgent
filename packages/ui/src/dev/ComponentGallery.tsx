@@ -655,10 +655,11 @@ export function ComponentGallery() {
                     defaultValue="auto"
                     aria-label="权限模式"
                     options={[
-                      { value: 'readonly', label: '只读' },
-                      { value: 'ask', label: '请求' },
-                      { value: 'auto', label: '自动' },
-                      { value: 'full', label: '完全' },
+                      { value: 'ask', label: '手动' },
+                      { value: 'auto', label: '接受编辑' },
+                      { value: 'plan', label: '计划' },
+                      { value: 'smart', label: '自动' },
+                      { value: 'full', label: '跳过权限' },
                     ]}
                   />
                   <Select placeholder="未选择" options={[{ value: 'a', label: '选项 A' }]} className="w-36" />
@@ -954,9 +955,12 @@ export function ComponentGallery() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge>默认</Badge>
+                  <Badge tone="strong" dot>
+                    自动
+                  </Badge>
                   <Badge tone="accent">Claude</Badge>
                   <Badge tone="success" dot>
-                    自动
+                    接受编辑
                   </Badge>
                   <Badge tone="warning" dot>
                     待审批

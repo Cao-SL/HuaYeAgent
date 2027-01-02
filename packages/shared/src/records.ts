@@ -142,6 +142,9 @@ export interface AppSettings {
   defaultMode: PermissionMode;
   /** 生成标题使用的模型（为空则用当前模型） */
   titleModel?: string;
+  /** 自动模式下审核操作用的服务商和模型；两项都为空时用当前对话的模型 */
+  reviewProviderId?: string;
+  reviewModel?: string;
   imageProviderId?: string;
   imageModel?: string;
   videoProviderId?: string;

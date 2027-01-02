@@ -16,6 +16,7 @@ import { ScheduleFields } from './ScheduleFields';
 const MODE_HINTS: Record<TaskDraft['mode'], MessageKey> = {
   ask: 'scheduled.modeHint.ask',
   auto: 'scheduled.modeHint.auto',
+  smart: 'scheduled.modeHint.smart',
   plan: 'scheduled.modeHint.plan',
   full: 'scheduled.modeHint.full',
 };

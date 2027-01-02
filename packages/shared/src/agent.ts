@@ -27,6 +27,11 @@ export type AgentEvent =
   | { type: 'tool_call'; runId: string; messageId: string; call: ToolCallBlock }
   | { type: 'approval_request'; runId: string; request: ApprovalRequest }
   | { type: 'approval_resolved'; runId: string; requestId: string; choice: ApprovalChoice }
+  /**
+   * 自动模式下判断器在审核一次工具调用。没有 outcome 是开始审核，有 outcome 是出了结论。
+   * unsure 之后会跟着一条 approval_request
+   */
+  | { type: 'auto_review'; runId: string; callId: string; outcome?: { verdict: 'allow' | 'block' | 'unsure'; reason: string } }
   | { type: 'tool_progress'; runId: string; callId: string; text: string }
   | { type: 'tool_result'; runId: string; result: ToolResultBlock; durationMs: number }
   | { type: 'message_end'; runId: string; message: CanonicalMessage }

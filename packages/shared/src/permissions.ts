@@ -1,11 +1,22 @@
 import type { LocalizedText } from './localized';
 
-export type PermissionMode = 'plan' | 'ask' | 'auto' | 'full';
+/**
+ * smart（界面上叫「自动」）：规则部分和 auto（界面上叫「接受编辑」）完全一样，
+ * 区别只在规则给出「询问」之后——先交给模型判断器，它放行就做、拦下就不做、判断不了才问用户。
+ * auto 这个名字早先已经用掉了，改名要迁移存量数据，所以新模式另起一个内部名
+ */
+export type PermissionMode = 'plan' | 'ask' | 'auto' | 'smart' | 'full';
+
+/** 一轮里判断器连续拦下这么多次，余下的「询问」改为直接问用户：多半是 AI 在换着写法硬闯，或者判断器误会了任务 */
+export const REVIEW_MAX_CONSECUTIVE_BLOCKS = 3;
+/** 一轮里累计拦下这么多次，同样改为问用户 */
+export const REVIEW_MAX_BLOCKS_PER_RUN = 20;
 
 export const PERMISSION_MODES: Array<{ id: PermissionMode; label: string; description: string }> = [
   { id: 'plan', label: '只读', description: '只能读取和调研，不修改文件、不执行命令' },
   { id: 'ask', label: '请求', description: '修改文件、执行命令前都会询问' },
-  { id: 'auto', label: '自动', description: '自动修改工作区文件和执行安全命令，其余询问' },
+  { id: 'auto', label: '接受编辑', description: '自动修改工作区文件和执行安全命令，其余询问' },
+  { id: 'smart', label: '自动', description: '自动修改工作区文件和执行安全命令，其余由 AI 判断：安全的直接做，有风险的拦下' },
   { id: 'full', label: '完全', description: '全部自动执行（仍受安全黑名单约束）' },
 ];
 

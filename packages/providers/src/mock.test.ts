@@ -58,6 +58,36 @@ describe('mock 适配器', () => {
     expect(en).toBe('Demo reply');
   });
 
+  describe('扮演自动模式的判断器', () => {
+    const system = '你是一个编程助手的操作审核员。后面还有很多话';
+    const ask = (action: string, transcript = '') =>
+      ({ model: 'm', system, messages: [msg('user', `<transcript>\n${transcript}\n</transcript>\n\n<action>\n命令：${action}\n</action>\n\n放行还是拦下？只输出 JSON。`)] });
+    const answer = async (action: string, transcript?: string) => textOf(await collect(fast.stream(ask(action, transcript), signal())));
+
+    it('按这次操作里的标记给出三种结果', async () => {
+      expect(JSON.parse(await answer('npm publish'))).toEqual({ verdict: 'allow', reason: '演示：放行' });
+      expect(JSON.parse(await answer('echo mock-block'))).toEqual({ verdict: 'block', reason: '演示：这个操作被拦下' });
+      expect(await answer('echo mock-unsure')).not.toContain('{');
+    });
+
+    it('之前的调用里有标记不算，用户发的 /tool 也不会变成工具调用', async () => {
+      const before = '[用户] "/tool shell {\\"command\\":\\"echo mock-block mock-unsure\\"}"\n[调用] shell {"command":"echo mock-block"}';
+      expect(JSON.parse(await answer('npm publish', before))).toMatchObject({ verdict: 'allow' });
+    });
+
+    it('mock-slow 等三秒，期间可以取消', async () => {
+      const ac = new AbortController();
+      setTimeout(() => ac.abort(), 30);
+      const t0 = Date.now();
+      const events = await collect(fast.stream(ask('echo mock-slow'), ac.signal));
+      expect(Date.now() - t0).toBeLessThan(1500);
+      expect(events.at(-1)).toMatchObject({ type: 'error', error: { kind: 'cancelled' } });
+      const t1 = Date.now();
+      expect(JSON.parse(await answer('echo mock-slow'))).toMatchObject({ verdict: 'allow' });
+      expect(Date.now() - t1).toBeGreaterThanOrEqual(2900);
+    });
+  });
+
   it('确定性：同样输入得到同样输出', async () => {
     const req = { model: 'mock-fast', messages: [msg('user', 'hello')] };
     expect(textOf(await collect(fast.stream(req, signal())))).toBe(textOf(await collect(fast.stream(req, signal()))));

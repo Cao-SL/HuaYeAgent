@@ -75,6 +75,7 @@ import { usableExtraDirs } from './extra-dirs';
 import { ruleOwnerId, rulesForProject } from './project-rules';
 import { memoryOwnerId, renderMemories } from './memory-context';
 import type { ClaudeCliService } from './claude-cli-service';
+import { createRunReviewer, type CallLog } from './auto-review';
 import { appendTurnNote, autoVerifyTurnNote, createAutoVerify, type VerifyState } from './auto-verify';
 import { hostToolName } from './cli-host-tools';
 import { buildCliSystemPrompt, hasUnsupportedAttachments, runCliTurn, withTurnContext } from './cli-engine';
@@ -99,6 +100,10 @@ interface QueuedInput {
   /** 由另一个会话送来；用户自己发的没有 */
   from?: MessageSource;
 }
+
+/** 记在消息上：自动模式的判断器靠它认出这不是用户说的话 */
+const sourceMeta = (from?: MessageSource): NonNullable<CanonicalMessage['meta']> =>
+  from ? { fromSession: { conversationId: from.conversationId, title: from.title } } : {};
 
 const toInbound = (items: ReadonlyArray<Queued<QueuedInput>>): InboundMessage[] =>
   items.flatMap(({ id, text, from }) => (from ? [{ id, text, from }] : []));
@@ -225,12 +230,13 @@ export class AgentService {
     // 处理附件期间别处可能已经开了一轮（循环到点、另一个会话送来消息）：再看一次，否则同一个会话会同时跑两轮
     const started = this.runs.get(conv.id);
     if (started) return this.enqueue(conv.id, started.runId, input, from);
+    const meta = { ...sourceMeta(from), ...(opts?.loopRound === undefined ? {} : { loop: { round: opts.loopRound } }) };
     const userMsg: CanonicalMessage = {
       id: newId('msg'),
       role: 'user',
       content,
       createdAt: Date.now(),
-      ...(opts?.loopRound === undefined ? {} : { meta: { loop: { round: opts.loopRound } } }),
+      ...(Object.keys(meta).length ? { meta } : {}),
     };
     store.appendMessage(conv.id, userMsg);
     this.d.conversationUpdated(store.getConversation(conv.id)!);
@@ -456,7 +462,7 @@ export class AgentService {
     const out: CanonicalMessage[] = [];
     for (const q of items) {
       const content = await this.buildUserContent(q.text, q.attachments, conversationId);
-      out.push({ id: newId('msg'), role: 'user', content, createdAt: Date.now() });
+      out.push({ id: newId('msg'), role: 'user', content, createdAt: Date.now(), ...(q.from ? { meta: sourceMeta(q.from) } : {}) });
     }
     return out;
   }
@@ -480,8 +486,8 @@ export class AgentService {
   private returnInbound(conversationId: string, items: InboundMessage[]): void {
     if (this.d.returnToComposer?.(conversationId, items)) return;
     const { store } = this.d;
-    for (const { text } of items) {
-      store.appendMessage(conversationId, { id: newId('msg'), role: 'user', content: [{ type: 'text', text }], createdAt: Date.now() });
+    for (const { text, from } of items) {
+      store.appendMessage(conversationId, { id: newId('msg'), role: 'user', content: [{ type: 'text', text }], createdAt: Date.now(), meta: sourceMeta(from) });
     }
     this.d.conversationUpdated(store.getConversation(conversationId)!);
   }
@@ -756,6 +762,19 @@ export class AgentService {
       projectRoot,
       resolvePath: (p) => (/^([a-zA-Z]:[\\/]|[\\/])/.test(p) ? p : join(cwd, p)),
     });
+    const calls: CallLog = [];
+    // 一轮一份：主代理和子代理共用计数，换着让子代理去试也算同一轮
+    const reviewer = createRunReviewer({
+      mode: () => permissionContext().mode,
+      messages: () => afterContextStart(store.listMessages(conv.id), this.contextStart(conv.id)),
+      calls,
+      settings: () => store.getSettings(),
+      isEnabled: (id) => !!store.getProvider(id)?.enabled,
+      provider: (id) => this.d.providers.get(id),
+      current: { providerId, model },
+      projectRoot,
+      platform: process.platform,
+    });
     const makeDeps = (rs: FileReadState,emitEvent: (e: AgentEvent) => void, registry: ToolRegistry<ToolServices>): AgentDeps<ToolServices> => ({
       provider,
       tools: registry,
@@ -773,6 +792,7 @@ export class AgentService {
           });
           if (settings.notifications) this.d.notify(mt('notify.approval'), mtText(request.action.summaryRef, request.action.summary));
         }),
+      reviewer,
       toolContext: (call, signal, progress): ToolContext<ToolServices> => ({
         cwd,
         projectRoot,
@@ -790,8 +810,9 @@ export class AgentService {
       resolveMedia: (msgs) => this.d.assets.resolveMessages(msgs),
       saveImageOutput: async (mimeType, b64) =>
         (await this.d.assets.save(Buffer.from(b64, 'base64'), { mimeType, conversationId: conv.id })).id,
-      audit: (action, decision, call) =>
-        store.addAudit({
+      audit: (action, decision, call, review) => {
+        calls.push({ id: call.id, name: call.name, input: call.input });
+        return store.addAudit({
           ts: Date.now(),
           conversationId: conv.id,
           runId,
@@ -802,8 +823,9 @@ export class AgentService {
           verdict: decision.verdict,
           reason: decision.reason,
           reasonRef: decision.reasonRef,
-          detail: { callId: call.id, command: action.command, paths: action.paths, hosts: action.hosts },
-        }),
+          detail: { callId: call.id, command: action.command, paths: action.paths, hosts: action.hosts, ...(review ? { review } : {}) },
+        });
+      },
       auditOutcome: (id, outcome) => store.setAuditOutcome(id, outcome),
       emit: emitEvent,
     });

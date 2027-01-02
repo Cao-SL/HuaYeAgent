@@ -20,6 +20,14 @@ export function splitWords(text: string): string[] {
 /** agent-core generateTitle 的系统提示开头，用来识别标题请求 */
 const TITLE_PROMPT_PREFIX = '为下面的对话生成一个简短标题';
 
+/**
+ * agent-core 里自动模式判断器的系统提示开头，用来识别审核请求。这里不能依赖 agent-core，
+ * 那边有测试保证提示词以这句开头，改了会报错
+ */
+const REVIEW_PROMPT_PREFIX = '你是一个编程助手的操作审核员';
+/** 含 mock-slow 的操作审核这么久，好看清界面上「正在审核」的样子 */
+const REVIEW_SLOW_MS = 3000;
+
 const CJK_RE = /[぀-ヿ㐀-鿿가-힯豈-﫿]/;
 
 /**
@@ -110,6 +118,18 @@ function lastUserText(messages: CanonicalMessage[]): string {
   return '';
 }
 
+/**
+ * 扮演自动模式的判断器：结论由这次操作里的标记决定。
+ * 只看 <action> 段，上下文里之前的调用也可能带着标记。上下文里的结束标签都转义过，第一个 </transcript> 就是真的
+ */
+async function mockReview(prompt: string, signal: AbortSignal): Promise<string> {
+  const action = prompt.slice(Math.max(0, prompt.indexOf('</transcript>')));
+  if (action.includes('mock-slow')) await abortableSleep(REVIEW_SLOW_MS, signal);
+  if (action.includes('mock-block')) return '{"verdict":"block","reason":"演示：这个操作被拦下"}';
+  if (action.includes('mock-unsure')) return '演示：我说不准这个操作该不该做。';
+  return '{"verdict":"allow","reason":"演示：放行"}';
+}
+
 function approxTokens(text: string): number {
   return Math.max(1, Math.ceil(text.length / 4));
 }
@@ -166,6 +186,14 @@ export class MockProvider extends BaseProvider {
       const title = prefersEnglish(question) ? 'Demo reply' : '演示回复';
       yield { type: 'text_delta', text: title };
       yield { type: 'usage', usage: { inputTokens, outputTokens: approxTokens(title) } };
+      yield { type: 'done', stopReason: 'end' };
+      return;
+    }
+    // 要在识别 /tool 之前：被审核的内容里就有用户发的 /tool 命令
+    if (req.system?.startsWith(REVIEW_PROMPT_PREFIX)) {
+      const text = await mockReview(question, signal);
+      yield { type: 'text_delta', text };
+      yield { type: 'usage', usage: { inputTokens, outputTokens: approxTokens(text) } };
       yield { type: 'done', stopReason: 'end' };
       return;
     }

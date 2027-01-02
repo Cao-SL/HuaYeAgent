@@ -110,7 +110,7 @@ export interface IpcDeps {
 // ───────────── 入参 schema（渲染进程视为不可信输入） ─────────────
 const id = z.string().min(1).max(200);
 const relPath = z.string().max(4096);
-const modeSchema = z.enum(['plan', 'ask', 'auto', 'full']) satisfies z.ZodType<PermissionMode>;
+const modeSchema = z.enum(['plan', 'ask', 'auto', 'smart', 'full']) satisfies z.ZodType<PermissionMode>;
 const thinkingEffortSchema = z.enum(['low', 'medium', 'high']) satisfies z.ZodType<ThinkingEffort>;
 const protocolSchema = z.enum(['openai', 'anthropic', 'gemini', 'mock']);
 const providerInput = z.object({
@@ -155,6 +155,8 @@ const settingsPatch = z
     defaultModel: z.string().optional(),
     defaultMode: modeSchema,
     titleModel: z.string().optional(),
+    reviewProviderId: z.string().optional(),
+    reviewModel: z.string().optional(),
     imageProviderId: z.string().optional(),
     imageModel: z.string().optional(),
     videoProviderId: z.string().optional(),

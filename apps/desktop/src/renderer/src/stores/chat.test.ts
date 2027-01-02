@@ -179,3 +179,34 @@ describe('等待回答提问的会话', () => {
     expect(asking()).toEqual(['c4']);
   });
 });
+
+describe('自动模式的审核', () => {
+  it('停止运行后不留下「正在审核」，结论留着', () => {
+    fetchMessages.mockResolvedValue([]);
+    fetchBranches.mockResolvedValue({});
+    const s = useChat.getState();
+    s.handle({ type: 'run_start', runId: 'r', conversationId: 'v' });
+    s.handle({ type: 'auto_review', runId: 'r', callId: 'v1', outcome: { verdict: 'allow', reason: '只读' }, conversationId: 'v' });
+    s.handle({ type: 'auto_review', runId: 'r', callId: 'v2', conversationId: 'v' });
+    expect(useChat.getState().reviews.v?.v2).toEqual({ phase: 'reviewing', runId: 'r' });
+    s.handle({ type: 'run_end', runId: 'r', reason: 'cancelled', conversationId: 'v' });
+    expect(useChat.getState().reviews.v).toEqual({ v1: { phase: 'allow', reason: '只读' } });
+  });
+
+  it('调用编号在别的会话里用过：结论不串到这个会话，旧的耗时也不算在新调用头上', () => {
+    fetchMessages.mockResolvedValue([]);
+    fetchBranches.mockResolvedValue({});
+    const s = useChat.getState();
+    s.handle({ type: 'run_start', runId: 'r1', conversationId: 'w1' });
+    s.handle({ type: 'auto_review', runId: 'r1', callId: 'call_1', outcome: { verdict: 'allow', reason: '只读' }, conversationId: 'w1' });
+    s.handle({ type: 'tool_result', runId: 'r1', result: { type: 'tool_result', callId: 'call_1', name: 'shell', content: [], isError: true }, durationMs: 846, conversationId: 'w1' });
+    s.handle({ type: 'run_start', runId: 'r2', conversationId: 'w2' });
+    expect(useChat.getState().reviews.w2).toBeUndefined();
+    s.handle({ type: 'auto_review', runId: 'r2', callId: 'call_1', conversationId: 'w2' });
+    const after = useChat.getState();
+    expect(after.reviews.w2).toEqual({ call_1: { phase: 'reviewing', runId: 'r2' } });
+    expect(after.reviews.w1).toEqual({ call_1: { phase: 'allow', reason: '只读' } });
+    expect('call_1' in after.durations).toBe(false);
+    expect(after.failedCalls.call_1).toBeUndefined();
+  });
+});

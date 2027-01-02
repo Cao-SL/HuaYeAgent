@@ -11,7 +11,11 @@ import type {
 } from '@huaye/shared';
 import { isAskUserTool } from '@huaye/shared';
 import { api } from '../lib/api';
+import { nextReviews, type CallReviews } from './call-reviews';
 import type { Attachment, BranchInfo } from '../../../shared/api';
+
+/** 没有审核过的会话共用同一个空对象，选择器的结果才稳定 */
+const NO_REVIEWS: CallReviews = {};
 
 /** 运行中排队的输入。用户自己发的内容只存在发起发送的窗口里：主进程事件只带 ID，附件不必来回传 */
 export interface QueuedItem {
@@ -66,6 +70,9 @@ interface ChatState {
   durations: Record<string, number>;
   /** 本次运行期间执行完并且失败的工具调用，见 tool-status.ts */
   failedCalls: Record<string, true>;
+  /** 自动模式的审核状态，见 call-reviews.ts */
+  /** 按会话分开存：有的服务商（和演示模型）每个会话的调用编号都从头开始，混在一起会把别的会话的结论显示到这里 */
+  reviews: Record<string, CallReviews>;
   /** 最近一次运行的结束原因（用于错误提示） */
   lastEnd: Record<string, { reason: string; error?: string } | undefined>;
   /** 会话 → 排队中的输入（按发送顺序） */
@@ -104,6 +111,7 @@ export const useChat = create<ChatState>((set, get) => ({
   runs: {},
   durations: {},
   failedCalls: {},
+  reviews: {},
   lastEnd: {},
   branches: {},
   queued: {},
@@ -190,6 +198,16 @@ export const useChat = create<ChatState>((set, get) => ({
       if (!cur) return;
       set({ runs: { ...get().runs, [cid]: { ...cur, ...p } } });
     };
+
+    const reviewed = s.reviews[cid] ?? NO_REVIEWS;
+    const reviews = nextReviews(reviewed, e);
+    if (reviews !== reviewed) set({ reviews: { ...s.reviews, [cid]: reviews } });
+    if (e.type === 'auto_review' && !e.outcome && (e.callId in s.durations || s.failedCalls[e.callId])) {
+      // 开始审核说明这是一次新的调用。编号和以前某次调用重复时，那次的耗时和成败不能算在它头上
+      const { [e.callId]: _duration, ...durations } = s.durations;
+      const { [e.callId]: _failed, ...failedCalls } = s.failedCalls;
+      set({ durations, failedCalls });
+    }
 
     switch (e.type) {
       case 'run_start':
