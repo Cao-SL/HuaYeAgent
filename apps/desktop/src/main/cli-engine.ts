@@ -1,5 +1,5 @@
 import { canSendToCli, isAttachment, isCliArtifact, isSteeredResult, runClaudeCli, type ClaudeCliParams, type ClaudeCliResult, type CliCommand, type CliSessionState, type CliThinking, type GateCall, type GateDecision } from '@huaye/claude-cli';
-import { ANTHROPIC_STYLE, diffContext, reminderBlock, type AgentDeps, type HarnessProfile, type StepInterrupter, type Tool, type ToolOutput } from '@huaye/agent-core';
+import { ANTHROPIC_STYLE, diffContext, memorySection, reminderBlock, type AgentDeps, type HarnessProfile, type StepInterrupter, type Tool, type ToolOutput } from '@huaye/agent-core';
 import {
   newId,
   type AgentEvent,
@@ -25,6 +25,10 @@ const DEFAULT_TOOL_TIMEOUT = 120_000;
 const CLI_PROFILE: HarnessProfile = { ...ANTHROPIC_STYLE, toolNames: { ...ANTHROPIC_STYLE.toolNames, skill: hostToolName('skill') } };
 
 export interface CliSystemPromptInput {
+  /** 记忆开着：说明怎么用记忆工具 */
+  memory?: boolean;
+  /** 已有的记忆（renderMemories 的结果）；只在记忆开着时带上 */
+  memories?: string;
   globalInstructions?: string;
   custom?: string;
   /** 额外文件夹的说明（extraDirsSection） */
@@ -35,6 +39,10 @@ export interface CliSystemPromptInput {
 /** 只补充 CLI 不知道的内容；工作准则和工具说明用它自带的 */
 export function buildCliSystemPrompt(i: CliSystemPromptInput): string {
   const parts: string[] = [];
+  if (i.memory) {
+    parts.push(memorySection(hostToolName, '下面'));
+    if (i.memories) parts.push(`### 已有的记忆\n它们是当时的情况，可能已经过时：用到里面提到的文件、函数、命令之前先核对。与用户当前的话冲突时，以用户当前的话为准。\n\n${i.memories}`);
+  }
   if (i.globalInstructions?.trim()) parts.push(`## 用户的通用指示\n${i.globalInstructions.trim()}`);
   if (i.custom?.trim()) parts.push(`## 本会话的额外指示\n${i.custom.trim()}`);
   if (i.extraDirs) parts.push(i.extraDirs);
@@ -45,10 +53,14 @@ export function buildCliSystemPrompt(i: CliSystemPromptInput): string {
 /**
  * 把环境信息附在本轮消息末尾。每轮都给完整状态，不与上一轮比较：
  * 是续接会话还是带历史重建由引擎决定，这里无法知道 CLI 是否已经看过上一轮的信息。
+ *
+ * 记忆除外：它可能有几千字，每轮都附一遍会在续接的会话里越积越多，所以放在系统提示词里（buildCliSystemPrompt）。
  */
-export function withTurnContext(history: CanonicalMessage[], context: TurnContext, previousGoal?: string): CanonicalMessage[] {
+export function withTurnContext(history: CanonicalMessage[], full: TurnContext, previous?: Pick<TurnContext, 'goal'>): CanonicalMessage[] {
+  const { memory: _inSystemPrompt, ...context } = full;
   const lines = diffContext(context, undefined, CLI_PROFILE);
-  if (previousGoal && !context.goal) lines.push(...diffContext(context, { ...context, goal: previousGoal }, CLI_PROFILE));
+  // 上一轮有目标、这一轮没有的，要说明已经不算数；续接的会话里还留着之前给的
+  if (previous?.goal && !context.goal) lines.push(...diffContext(context, { ...context, goal: previous.goal }, CLI_PROFILE));
   const last = history.at(-1);
   if (!last || last.role !== 'user' || !lines.length) return history;
   return [...history.slice(0, -1), { ...last, content: [...last.content, { type: 'text', text: `\n\n${reminderBlock(lines)}` }] }];
@@ -123,6 +135,7 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
     const host = tools.get(call.cliName);
     // 子代理的调用不在界面上显示，用户看不到，会一直等下去
     if (host?.awaitsUser && call.subagent) return { allow: false, reason: '子代理不能使用这个工具。把疑问写进汇报，由主代理决定要不要问用户。' };
+    if (host?.mainAgentOnly && call.subagent) return { allow: false, reason: '子代理不能使用这个工具。需要主代理知道的事写进汇报，由它决定。' };
 
     let real: string[] = [];
     let violation: string | undefined;

@@ -646,6 +646,17 @@ describe('misc', () => {
     expect(buildSystemPrompt({ platform: 'linux' })).not.toContain('工作边界');
   });
 
+  it('记忆的用法说明：开启时才有，用对外的工具名', () => {
+    const base = { platform: 'win32', profile: ANTHROPIC_STYLE };
+    expect(buildSystemPrompt(base)).not.toContain('记忆');
+    expect(buildSystemPrompt({ ...base, memory: false })).toBe(buildSystemPrompt(base));
+    expect(buildSystemPrompt({ ...base, memory: true })).toMatch(/## 记忆[\s\S]*memory_save[\s\S]*memory_delete/);
+    const renamed = { ...ANTHROPIC_STYLE, toolNames: { memory_save: 'Remember' } };
+    const s = buildSystemPrompt({ ...base, profile: renamed, memory: true });
+    expect(s).toContain('Remember');
+    expect(s).not.toContain('memory_save');
+  });
+
   it('额外的文件夹：列出路径，Docker 下说明命令里的路径；没有时提示词不变', () => {
     const base = { platform: 'win32', projectRoot: 'D:/p', projectName: 'p', profile: ANTHROPIC_STYLE };
     const s = buildSystemPrompt({ ...base, extraDirs: [{ path: 'D:/lib' }, { path: 'D:/docs', commandPath: '/extra/2' }] });

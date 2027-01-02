@@ -15,6 +15,7 @@ import {
   Lightbulb,
   MessageCircleQuestionMark,
   MessagesSquare,
+  NotebookPen,
   Plug,
   Presentation,
   Search,
@@ -114,6 +115,9 @@ const META: Record<string, ToolDef> = {
     verb: ['tool.ask_user.active', 'tool.ask_user'],
     target: (i) => (Array.isArray(i.questions) ? str(asInput(i.questions[0]).question) : ''),
   },
+  memory_save: { icon: <NotebookPen {...I} />, verb: ['tool.memory_save.active', 'tool.memory_save'], target: (i) => str(i.title) },
+  memory_delete: { icon: <NotebookPen {...I} />, verb: ['tool.memory_delete.active', 'tool.memory_delete'], target: () => '' },
+  memory_read: { icon: <NotebookPen {...I} />, verb: ['tool.memory_read.active', 'tool.memory_read'], target: () => '' },
   tool_search: { icon: <PackagePlus {...I} />, verb: ['tool.tool_search.active', 'tool.tool_search'], target: (i) => str(i.query).replace(/^select:/, '') },
   skill: { icon: <BookOpen {...I} />, verb: ['tool.skill.active', 'tool.skill'], target: (i) => str(i.skill) },
   update_slide: {

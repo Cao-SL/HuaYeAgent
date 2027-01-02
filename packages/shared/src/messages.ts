@@ -4,6 +4,7 @@
 
 import type { EngineFallback, EngineKind } from './engine';
 import type { PermissionMode } from './permissions';
+import type { MemoryNoteBlock } from './memory';
 import type { QuestionResultBlock } from './questions';
 
 /** 媒体来源。发给 provider 前，agent-core 会把 asset 解析成 base64。 */
@@ -92,7 +93,7 @@ export interface TaskSuggestionBlock {
   reason?: string;
 }
 /** 只给界面展示的工具产物 */
-export type DisplayBlock = MediaOutputBlock | DeckBlock | ReviewBlock | TaskSuggestionBlock | QuestionResultBlock;
+export type DisplayBlock = MediaOutputBlock | DeckBlock | ReviewBlock | TaskSuggestionBlock | QuestionResultBlock | MemoryNoteBlock;
 
 export type ContentBlock =
   | TextBlock
@@ -171,6 +172,11 @@ export interface TurnContext {
   goal?: string;
   /** 本会话还在后台运行、或结束了还没看过结果的命令。这里存的是成文的提醒而不是事实：状态不变时文本不变，才不会每轮重复提醒 */
   background?: string;
+  /**
+   * 带给模型的记忆（成文的一段：全文或「标题 — 摘要」的清单）。存成文字而不是引用：
+   * 提醒要能从历史逐字节重现，记忆后来改了也不能影响已经发出去的前缀
+   */
+  memory?: string;
 }
 
 /** 取出消息中的纯文本（用于标题、搜索、导出）。 */

@@ -13,21 +13,30 @@ import {
   modelLimitOverridesSchema,
   taskScheduleSchema,
   QuestionResponseSchema,
+  MEMORY_CONTENT_MAX,
+  MEMORY_DESCRIPTION_MAX,
+  MEMORY_MAX_PER_SCOPE,
+  MEMORY_SCOPES,
+  MEMORY_TITLE_MAX,
+  MEMORY_TYPES,
+  MemoryInputSchema,
   type AppSettings,
   type ApprovalRequest,
   type CanonicalMessage,
   type ConversationRecord,
+  type MemoryRecord,
   type PermissionMode,
   type QuestionResponse,
   type ThinkingEffort,
 } from '@huaye/shared';
-import type { Store } from '@huaye/storage';
+import { MemoryStoreError, type Store } from '@huaye/storage';
 import { API_SHAPE, EXTRA_DIRS_MAX, SIDE_HISTORY_LIMIT, SIDE_HISTORY_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type EventName, type HuayeApi, type HuayeEvents } from '../shared/api';
 import type { AgentService } from './agent-service';
 import type { AssetStore } from './assets';
 import type { CheckpointManager } from './checkpoints';
 import { createEntry, listDir, locateInProject, readApprovalTarget, readProjectFile, readProjectPdf, renameEntry, searchFiles, writeProjectFile } from './files';
 import { planLocalLink } from './local-link';
+import { memoryOwnerId } from './memory-context';
 import { gitBranches, gitCheckout, gitCommit, gitInit, gitShow, gitStage, gitStatus, gitUnstage } from './git';
 import type { McpService } from './mcp-service';
 import type { SkillsService } from './skills-service';
@@ -151,6 +160,7 @@ const settingsPatch = z
     maxSteps: z.number().int().min(10).max(1000),
     worktreeBranchPrefix: z.string().max(40).regex(/^[A-Za-z0-9._/-]*$/),
     inputSuggestions: z.boolean(),
+    memoryEnabled: z.boolean(),
   })
   .partial();
 const projectPatch = z
@@ -191,6 +201,23 @@ const scheduledTaskInput = z.object({
   schedule: taskScheduleSchema,
   enabled: z.boolean().optional(),
 });
+
+const memoryRecord = z
+  .object({
+    id: z.string().regex(/^[a-z0-9]{1,32}$/),
+    scope: z.enum(MEMORY_SCOPES),
+    projectId: id.optional(),
+    type: z.enum(MEMORY_TYPES),
+    title: z.string().min(1).max(MEMORY_TITLE_MAX),
+    description: z.string().max(MEMORY_DESCRIPTION_MAX),
+    content: z.string().min(1).max(MEMORY_CONTENT_MAX),
+    source: z.enum(['ai', 'user']),
+    conversationId: id.optional(),
+    createdAt: z.number().int().nonnegative(),
+    updatedAt: z.number().int().nonnegative(),
+  })
+  .strict()
+  .refine((m) => (m.scope === 'project') === (m.projectId !== undefined), { path: ['projectId'] }) satisfies z.ZodType<MemoryRecord>;
 
 type Impl = { [K in keyof HuayeApi]: { [M in keyof HuayeApi[K]]: HuayeApi[K][M] } };
 type Schemas = { [K in keyof HuayeApi]: { [M in keyof HuayeApi[K]]: z.ZodType<unknown[]> } };
@@ -380,6 +407,12 @@ const SCHEMAS: Schemas = {
     list: z.union([z.tuple([]), z.tuple([id.optional()])]) as unknown as z.ZodType<unknown[]>,
     openDir: none,
   },
+  memory: {
+    list: none,
+    save: t(MemoryInputSchema),
+    delete: t(id),
+    restore: t(memoryRecord),
+  },
   cli: {
     info: t(z.boolean().optional()),
     checkLatest: t(z.boolean().optional()),
@@ -557,6 +590,18 @@ export function registerIpc(d: IpcDeps): void {
       return await work;
     } catch (e) {
       throw e instanceof ExtraDirError ? new Error(e.text(store.getSettings().language)) : e;
+    }
+  };
+
+  /** 改完记忆通知所有窗口，发起的也在内：接口约定是收到通知就重新拉列表 */
+  const changeMemory = <T,>(change: () => T): T => {
+    try {
+      const r = change();
+      d.notifyOthers('memory:changed', null, null);
+      return r;
+    } catch (e) {
+      if (!(e instanceof MemoryStoreError)) throw e;
+      throw new Error(e.code === 'full' ? mt('error.memoryFull', { count: MEMORY_MAX_PER_SCOPE }) : mt('error.memoryMissing'));
     }
   };
 
@@ -990,6 +1035,21 @@ export function registerIpc(d: IpcDeps): void {
         mkdirSync(d.skills.userDir(), { recursive: true });
         await shell.openPath(d.skills.userDir());
       },
+    },
+    memory: {
+      list: async () => store.listMemories(),
+      save: async (input) => {
+        let projectId: string | undefined;
+        if (input.scope === 'project') {
+          // 项目从列表里移除后，它的记忆还在，仍然可以改；新建则必须是现有的项目
+          const kept = input.id ? store.getMemory(input.id)?.projectId : undefined;
+          projectId = memoryOwnerId(store, input.projectId) ?? (kept === input.projectId ? kept : undefined);
+          if (!projectId) throw new Error(mt('error.projectMissing'));
+        }
+        return changeMemory(() => store.saveMemory({ ...input, description: input.description ?? '', projectId, source: 'user' }));
+      },
+      delete: async (mid) => void changeMemory(() => store.deleteMemory(mid)),
+      restore: async (record) => changeMemory(() => store.restoreMemory(record)),
     },
     cli: {
       info: (refresh) => d.cli.info(refresh),

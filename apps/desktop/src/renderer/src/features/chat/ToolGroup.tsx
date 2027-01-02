@@ -8,6 +8,8 @@ import { useT, type MessageKey } from '../../i18n';
 import { DisplayBlocks } from './DisplayBlocks';
 import { useExpanded } from './expanded';
 import { LineCount } from './LineCount';
+import { memoryPhase, splitMemoryNotes, type MemorySegment } from './memory-note';
+import { MemoryNote, MemoryWorking } from './MemoryNote';
 import { AnsweredQuestions, QuestionCard, UnansweredQuestions } from './QuestionCard';
 import { questionPhase, splitQuestions, type CallSegment } from './question-card';
 import { useQuestionDrafts } from './question-drafts';
@@ -116,17 +118,35 @@ function QuestionStep({ call, input, tools }: Omit<Extract<CallSegment, { kind: 
   }
 }
 
-/** 相邻的工具调用。提问始终单独显示，它前后的调用各自成组 */
+function MemoryStep({ call, tools }: { call: ToolCallBlock; tools: ToolContextInfo }): ReactElement {
+  const step = toStep(call, tools);
+  const phase = memoryPhase(step.status, step.result);
+  switch (phase.kind) {
+    case 'working':
+      return <MemoryWorking name={call.name} />;
+    case 'note':
+      return <MemoryNote callId={call.id} note={phase.note} />;
+    case 'plain':
+      return <Step step={step} tools={tools} />;
+  }
+}
+
+/** 相邻的工具调用。提问和存、删记忆始终单独显示，它们前后的调用各自成组 */
 export function ToolGroup({ calls, tools }: { calls: ToolCallBlock[]; tools: ToolContextInfo }): ReactElement {
   return (
     <>
-      {splitQuestions(calls).map((s) =>
-        s.kind === 'question' ? (
-          <QuestionStep key={s.call.id} call={s.call} input={s.input} tools={tools} />
-        ) : (
-          <CallGroup key={s.calls[0]!.id} calls={s.calls} tools={tools} />
-        ),
-      )}
+      {splitQuestions(calls)
+        .flatMap<CallSegment | MemorySegment>((s) => (s.kind === 'calls' ? splitMemoryNotes(s.calls) : [s]))
+        .map((s) => {
+          switch (s.kind) {
+            case 'question':
+              return <QuestionStep key={s.call.id} call={s.call} input={s.input} tools={tools} />;
+            case 'memory':
+              return <MemoryStep key={s.call.id} call={s.call} tools={tools} />;
+            case 'calls':
+              return <CallGroup key={s.calls[0]!.id} calls={s.calls} tools={tools} />;
+          }
+        })}
     </>
   );
 }

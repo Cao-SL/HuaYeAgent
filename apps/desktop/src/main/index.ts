@@ -14,6 +14,7 @@ import { sessionTools } from './tools/session-tools';
 import { reviewTools } from './tools/review-tools';
 import { taskTools } from './tools/task-tools';
 import { askTools } from './tools/ask-tools';
+import { memoryTools } from './tools/memory-tools';
 import { browserTools } from './tools/browser-tools';
 import { BrowserService } from './browser-service';
 import { createBrowserView } from './browser-view';
@@ -226,6 +227,7 @@ async function bootstrap(): Promise<void> {
   );
   registerHostTools(taskTools());
   registerHostTools(askTools(questions));
+  registerHostTools(memoryTools({ store, enabled: () => store.getSettings().memoryEnabled, changed: () => send('memory:changed', null) }));
   registerHostTools(reviewTools);
 
   const language = () => {

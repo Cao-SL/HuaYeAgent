@@ -9,6 +9,8 @@ import type {
   ApprovalRequest,
   ApprovalResponse,
   QuestionResponse,
+  MemoryInput,
+  MemoryRecord,
   Asset,
   AuditEntry,
   CanonicalMessage,
@@ -594,6 +596,15 @@ export interface HuayeApi {
     /** 在系统文件管理器中打开用户技能目录（不存在则创建） */
     openDir(): Promise<void>;
   };
+  memory: {
+    /** 全部记忆：全局的和各项目的，最近修改的在前 */
+    list(): Promise<MemoryRecord[]>;
+    /** 新建（不带 id）或修改（带 id）；用户在设置里写的记为 source: 'user' */
+    save(input: MemoryInput): Promise<MemoryRecord>;
+    delete(id: string): Promise<void>;
+    /** 撤销删除：把刚删掉的那条原样放回去 */
+    restore(record: MemoryRecord): Promise<void>;
+  };
   cli: {
     /** refresh 为 true 时重新检测本机的 CLI（不联网） */
     info(refresh?: boolean): Promise<CliInfo>;
@@ -733,6 +744,8 @@ export interface HuayeEvents {
   'app:command': { command: string };
   'updates:status': UpdateStatus;
   'scheduled:changed': null;
+  /** 记忆增删改了（AI 存的，或任何窗口里改的）；列表要重新拉取 */
+  'memory:changed': null;
   'browser:state': BrowserState;
   /** AI 打开了网页，把浏览器面板显示出来 */
   'browser:reveal': { conversationId: string };
@@ -783,6 +796,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   media: ['options'],
   mcp: ['list', 'upsert', 'delete', 'status', 'reconnect'],
   skills: ['list', 'openDir'],
+  memory: ['list', 'save', 'delete', 'restore'],
   cli: ['info', 'checkLatest', 'update'],
   updates: ['check', 'status', 'install'],
   usage: ['report', 'conversation', 'requests'],

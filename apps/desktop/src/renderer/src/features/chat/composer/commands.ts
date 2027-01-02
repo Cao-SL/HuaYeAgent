@@ -6,6 +6,7 @@ import {
   MessageCircleQuestion,
   MessageSquarePlus,
   Minimize2,
+  NotebookPen,
   Presentation,
   ScanSearch,
   Sparkles,
@@ -36,6 +37,7 @@ export const COMMANDS: readonly ComposerCommand[] = [
   { cmd: '/goal', label: 'composer.cmd.goal', icon: Target },
   { cmd: '/btw', label: 'side.cmd', icon: MessageCircleQuestion },
   { cmd: '/skills', label: 'composer.cmd.skills', icon: Sparkles },
+  { cmd: '/memory', label: 'memory.command', icon: NotebookPen },
 ];
 
 /** 「生成图片、视频、PPT」子菜单：就是带模板的那几条命令，按菜单标题的顺序排 */

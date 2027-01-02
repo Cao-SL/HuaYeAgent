@@ -525,6 +525,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
       void startCodeReview(props.conversationId ?? null, project?.id ?? null);
       return;
     }
+    if (c.cmd === '/memory') {
+      clear();
+      useApp.getState().openSettings('memory');
+      return;
+    }
     // 从这里往下都会改写输入框
     if (keepText) offerDraftUndo();
     if (c.cmd === '/model' || c.cmd === '/skills' || c.cmd === '/goal') {

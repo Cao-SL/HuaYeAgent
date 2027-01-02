@@ -1,3 +1,4 @@
+import { MEMORY_DELETE_TOOL, MEMORY_SAVE_TOOL } from '@huaye/shared';
 import { externalName, type HarnessProfile } from './profile';
 
 export interface ExtraDirInfo {
@@ -26,6 +27,8 @@ export interface SystemPromptInput {
   sandboxLevel?: string;
   /** 全局自定义指示（设置里填写） */
   globalInstructions?: string;
+  /** 模型拿得到记忆工具时为 true。记忆的内容会变，走 reminders.ts，这里只放固定的用法说明 */
+  memory?: boolean;
   /** 会话级自定义系统提示词 / 角色预设 */
   custom?: string;
   profile?: HarnessProfile;
@@ -40,6 +43,19 @@ export function extraDirsSection(dirs: readonly ExtraDirInfo[] | undefined): str
 除了项目根目录，用户还把下面的文件夹加到了本会话，读写文件和执行命令的权限与项目相同：
 ${list}
 其中的文件一律用绝对路径访问；搜索和列目录默认只看项目根目录，要查这些文件夹时把 path 设为它的绝对路径。要在其中执行命令，在命令开头先 cd 到${cdTarget}。`;
+}
+
+/** 记忆的用法，两种引擎共用；toolName 把内部 ID 换成模型看到的工具名 */
+/** listedIn：已有的记忆列在哪里。自研引擎走提醒；CLI 引擎直接跟在这一节后面 */
+export function memorySection(toolName: (id: string) => string, listedIn = '<system-reminder> 里'): string {
+  const save = toolName(MEMORY_SAVE_TOOL);
+  const del = toolName(MEMORY_DELETE_TOOL);
+  return `## 记忆
+你可以用 ${save} 把以后的会话还用得上的东西存成记忆，之后的会话会自动带上。已有的记忆列在${listedIn}，没有列出就是还没有。
+- 该存的：用户纠正过的做法、明确说出的偏好、从代码里看不出来的项目背景和约定、外部资料的位置。遇到就直接存，不必先问用户。
+- 不要存：当前任务的进度和计划、代码或项目说明里已经写明的事、只用一次的信息、密钥和个人敏感信息。
+- 存之前先看已有的记忆：有讲同一件事的就带上它的 id 修改，不要新建一条。发现某条过时或不对，就改掉，或用 ${del} 删掉。
+- 用户说「记住……」就存，说「忘掉……」就删。没有调用工具就不算记住，不要只在口头上答应。`;
 }
 
 export function buildSystemPrompt(i: SystemPromptInput): string {
@@ -87,6 +103,7 @@ export function buildSystemPrompt(i: SystemPromptInput): string {
 当前没有打开项目，你处于通用对话模式。如需读写文件或执行命令，可建议用户在左侧"项目"中打开一个文件夹。`);
   }
 
+  if (i.memory) parts.push(memorySection(t));
   if (i.globalInstructions?.trim()) parts.push(`## 用户的通用指示\n${i.globalInstructions.trim()}`);
   if (i.custom?.trim()) parts.push(`## 本会话的额外指示\n${i.custom.trim()}`);
   // 项目说明最长、最可能被编辑，放在最后，改动它只让末尾一段缓存失效

@@ -49,6 +49,14 @@ export function diffContext(cur: TurnContext, prev: TurnContext | undefined, pro
   } else if (!cur.goal && prev?.goal) {
     out.push('用户已清除会话目标，不必再以之前的目标为准。');
   }
+  if (cur.memory && prev?.memory !== cur.memory) {
+    const head = prev?.memory ? '记忆有变化，下面是现在的全部内容，之前给出的不再有效。' : '以下是之前的会话里存下的记忆。';
+    out.push(
+      `${head}它们是当时的情况，可能已经过时：用到里面提到的文件、函数、命令之前先核对。与用户当前的话冲突时，以用户当前的话为准。\n\n${cur.memory}`,
+    );
+  } else if (!cur.memory && prev?.memory) {
+    out.push('记忆已关闭或已清空，不要再依据之前给出的记忆。');
+  }
   if (cur.background && prev?.background !== cur.background) out.push(cur.background);
   return out;
 }
