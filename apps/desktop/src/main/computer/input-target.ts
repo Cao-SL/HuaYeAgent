@@ -12,6 +12,7 @@ using System.Text;
 using System.Windows.Forms;
 public static class P {
   [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   static void Log(string ev, string v) { Console.Out.WriteLine("{\\"ev\\":\\"" + ev + "\\",\\"v\\":\\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(v)) + "\\"}"); Console.Out.Flush(); }
   [STAThread] public static void Main(string[] a) {
     if (a.Length > 1 && a[1] == "aware") SetProcessDPIAware();
@@ -34,6 +35,9 @@ public static class P {
     ListBox list = new ListBox(); list.SetBounds(20, 290, 500, 110); list.Font = font; for (int i = 0; i < 200; i++) list.Items.Add("row " + i); f.Controls.Add(list);
     Timer t = new Timer(); t.Interval = 50; int top = 0; t.Tick += delegate { if (list.TopIndex != top) { top = list.TopIndex; Log("scroll", top.ToString()); } }; t.Start();
     f.Shown += delegate { Log("ready", ""); };
+    // 标准输入里来一个窗口句柄就把前台让给它：只有正在前台的程序能这么做，别的程序抢不走
+    System.Threading.Thread orders = new System.Threading.Thread(delegate() { string line; while ((line = Console.In.ReadLine()) != null) SetForegroundWindow(new IntPtr(long.Parse(line))); });
+    orders.IsBackground = true; orders.Start();
     Application.Run(f);
   }
 }`;
@@ -60,7 +64,7 @@ export class InputTarget {
   private readonly proc: ChildProcess;
 
   constructor(exe: string, readonly title: string, aware = false) {
-    this.proc = spawn(exe, [title, aware ? 'aware' : 'unaware'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    this.proc = spawn(exe, [title, aware ? 'aware' : 'unaware'], { stdio: ['pipe', 'pipe', 'ignore'] });
     let buffer = '';
     this.proc.stdout!.on('data', (d: Buffer) => {
       buffer += d.toString('utf8');
@@ -76,6 +80,11 @@ export class InputTarget {
   /** 某一种事件的内容，按发生的先后 */
   of(ev: string): string[] {
     return this.events.filter((e) => e.ev === ev).map((e) => e.v);
+  }
+
+  /** 把前台让给另一个测试窗口（自己得正在前台） */
+  yieldTo(hwnd: number): void {
+    this.proc.stdin!.write(`${hwnd}\n`);
   }
 
   close(): void {

@@ -92,6 +92,7 @@ public static class HuayeWin {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
   [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
   [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
   [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO i);
@@ -398,7 +399,12 @@ public static class HuayeWin {
   static string At(IntPtr h, uint pid, POINT p, HuayeAct r) {
     if (MonitorFromPoint(p, 0) == IntPtr.Zero) return "offscreen";
     IntPtr root = GetAncestor(WindowFromPoint(p), 2);
-    if (root == h || IsPopup(root, h, pid)) return null;
+    // 前台刚被抢走又切回来时，系统有时只给了前台、没把窗口提到上面。已经是前台了才提，不会打断别的程序
+    if (root != h && !IsPopup(root, h, pid) && GetForegroundWindow() == h) {
+      BringWindowToTop(h);
+      for (int i = 0; i < 6 && root != h; i++) { Thread.Sleep(40); root = GetAncestor(WindowFromPoint(p), 2); }
+    }
+    if (root == h || IsPopup(root, h, pid)) { r.by = 0; return null; }
     uint by; GetWindowThreadProcessId(root, out by); r.by = by;
     return "covered";
   }
@@ -423,7 +429,7 @@ public static class HuayeWin {
           List<INPUT> list = new List<INPUT>();
           foreach (int vk in keys) list.Add(Key(vk, 0, false));
           for (int j = keys.Length - 1; j >= 0; j--) list.Add(Key(keys[j], 0, true));
-          Post(list); r.sent++;
+          Post(list); Drain(h, list.Count); r.sent++;
           Thread.Sleep(30);
         }
         return r;
@@ -454,6 +460,17 @@ public static class HuayeWin {
   }
 
   // 一小段一小段地发，每段之前都确认前台还是它；换行可能打开对话框，所以单独成段
+  // 等目标把刚发的输入处理完再发下一段。不等的话，慢的程序会积下几百个字，用户叫停之后还会接着往外冒。
+  // 系统没有「队列空了吗」可问：空消息每个来回之间目标至少处理一条排着的消息，来回够多次就是处理完了。
+  // 只等一小会儿：目标卡住时宁可积一点，也不能拖到整个请求超时
+  static void Drain(IntPtr h, int events) {
+    int start = Environment.TickCount; IntPtr result;
+    for (int i = 0; i < events * 2 + 2; i++) {
+      int left = 300 - unchecked(Environment.TickCount - start);
+      if (left <= 0 || SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 2, (uint)left, out result) == IntPtr.Zero) return;
+    }
+  }
+
   static void Type(IntPtr h, uint pid, string text, HuayeAct r) {
     int i = 0;
     while (i < text.Length) {
@@ -471,7 +488,7 @@ public static class HuayeWin {
         }
         list.Add(Key(0, c, false)); list.Add(Key(0, c, true)); i++;
       }
-      if (list.Count > 0) Post(list);
+      if (list.Count > 0) { Post(list); Drain(h, list.Count); }
       r.sent = i;
       Thread.Sleep(special ? 60 : 15);
     }

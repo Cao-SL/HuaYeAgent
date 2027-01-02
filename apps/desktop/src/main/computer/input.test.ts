@@ -86,7 +86,8 @@ describe.skipIf(process.platform !== 'win32' || !process.env.HUAYE_INPUT_TESTS)(
       });
 
       it('输入中文、符号、表情和换行，一个不多一个不少', async () => {
-        await act({ kind: 'click', ...at(200, 220) });
+        // 没点中输入框的话，字会进到别的控件里
+        expect(await act({ kind: 'click', ...at(200, 220) })).toEqual({ error: null, sent: 1 });
         const text = '你好，World! {}[]<>"\\ + ^%~\n第二行\t👍 é\n' + 'abcdefghij'.repeat(8);
         expect(await act({ kind: 'type', text })).toEqual({ error: null, sent: text.length });
         await vi.waitFor(() => expect(t.of('text').at(-1)).toBe(text.replace(/\n/g, '\r\n')));
@@ -168,15 +169,9 @@ describe.skipIf(process.platform !== 'win32' || !process.env.HUAYE_INPUT_TESTS)(
       const text = 'z'.repeat(2000);
       const focusBox: InputAction = { kind: 'click', dx: Math.round(sa.frame.width / 2), dy: Math.round(sa.frame.height * 0.55) };
       expect(await service.act(wa, sa.frame, focusBox)).toMatchObject({ error: null });
-      // 另起一个辅助进程，半路把乙窗口切到前台
-      const other = new ComputerHelper();
-      const otherService = new ComputerService(other);
-      await other.request('ping');
       const typing = service.act(wa, sa.frame, { kind: 'type', text });
       await vi.waitFor(() => expect(a.of('text').length).toBeGreaterThan(20), { timeout: 10_000, interval: 10 });
-      const esc = parseKeyCombo('down');
-      if (esc.ok) await otherService.act(wb, sa.frame, { kind: 'key', keys: esc.keys, amount: 1 });
-      other.dispose();
+      a.yieldTo(wb.hwnd);
       const r = await typing;
       expect(r.error).toBe('not-foreground');
       expect(r.sent).toBeGreaterThan(0);
@@ -190,13 +185,15 @@ describe.skipIf(process.platform !== 'win32' || !process.env.HUAYE_INPUT_TESTS)(
       const ac = new AbortController();
       const p = service.act(wa, sa.frame, { kind: 'type', text }, ac.signal);
       await vi.waitFor(() => expect((a.of('text').at(-1) ?? '').length).toBeGreaterThan(before + 50), { timeout: 10_000, interval: 10 });
+      const at = (a.of('text').at(-1) ?? '').length;
       ac.abort();
       await expect(p).rejects.toMatchObject({ name: 'AbortError' });
-      await new Promise((res) => setTimeout(res, 300));
+      await new Promise((res) => setTimeout(res, 1000));
       const stopped = (a.of('text').at(-1) ?? '').length;
+      // 已经交给目标的那一两段（每段最多 16 个字）收不回来，再多就是没等它处理完就往下发了
+      expect(stopped - at).toBeLessThanOrEqual(48);
       await new Promise((res) => setTimeout(res, 500));
       expect((a.of('text').at(-1) ?? '').length).toBe(stopped);
-      expect(stopped - before).toBeLessThan(text.length);
     } finally {
       a.close();
       b.close();
