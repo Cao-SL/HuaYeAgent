@@ -9,6 +9,7 @@ import { Store } from '@huaye/storage';
 import { AgentService } from './agent-service';
 import { AssetStore } from './assets';
 import { CheckpointManager } from './checkpoints';
+import { LoopService } from './loops';
 import { ClaudeCliService } from './claude-cli-service';
 import { MediaService } from './media-service';
 import { PendingQuestions } from './pending-questions';
@@ -16,6 +17,7 @@ import { ProviderService } from './provider-service';
 import { SkillsService } from './skills-service';
 import type { HostToolFactory } from './tools';
 import { askTools } from './tools/ask-tools';
+import { loopTools } from './tools/loop-tools';
 import { memoryTools } from './tools/memory-tools';
 import type { WebService } from './web-service';
 import { wire } from '../../../../packages/claude-cli/src/testing/wire';
@@ -32,10 +34,12 @@ let composer: InboundMessage[] | null;
 /** CLI 忙闲的每次变化：设置里据此禁用「更新」 */
 let cliBusy: boolean[];
 let hostTools: HostToolFactory | null;
+let loops: LoopService | null;
 
 beforeEach(async () => {
   cliBusy = [];
   hostTools = null;
+  loops = null;
   dir = await mkdtemp(join(tmpdir(), 'huaye-agent-'));
   store = new Store(':memory:');
   updates = [];
@@ -60,6 +64,7 @@ beforeEach(async () => {
     returnToComposer: (_cid, items) => !!composer?.push(...items),
     notify: () => undefined,
     hostTools: (scope) => hostTools?.(scope) ?? [],
+    loopReminder: (cid, toolName) => loops?.reminder(cid, toolName) ?? null,
   });
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -206,6 +211,16 @@ describe('Claude CLI 引擎', () => {
     expect(replies.map((m) => [m.meta?.engine, m.meta?.engineFallback])).toEqual([['cli', undefined], ['cli', undefined]]);
     // 每一轮运行期间登记为忙、结束后恢复：运行中更新 CLI 会撞上被锁住的文件。第一个 false 是首次检测完成时发的
     expect(cliBusy.filter((b, i) => b !== cliBusy[i - 1])).toEqual([false, true, false, true, false]);
+  });
+
+  it('循环的说明用 CLI 里的工具名', async () => {
+    const c = await claude(say('a', '还没好'));
+    loops = new LoopService({ now: () => 0, send: async () => undefined, isBusy: () => false, exists: () => true, onChanged: () => undefined });
+    loops.start({ conversationId: c.id, prompt: '检查部署', intervalMs: 300_000 });
+    await agent.send({ conversationId: c.id, text: '检查部署' });
+    await idle();
+    loops.dispose();
+    expect(JSON.stringify((await calls())[0])).toContain('调用 mcp__huaye__schedule_wakeup 并传 stop: true');
   });
 
   it('记忆：内容和用法都随提示词交给 CLI，不附在每轮的消息里；工具用 CLI 里的名字；关掉后都没有', async () => {
@@ -421,6 +436,87 @@ describe('记忆', () => {
     expect(sub.tools?.map((t) => t.name).filter((n) => n.startsWith('memory_'))).toEqual(['memory_read']);
     expect(sub.system).not.toContain('## 记忆');
     expect(JSON.stringify(sub.messages[0]?.content)).toContain('叫我小林');
+  });
+});
+
+describe('会话内循环', () => {
+  let ended: Array<string | undefined>;
+  /** 与 index.ts 的接法一致 */
+  const useLoops = () => {
+    ended = [];
+    const l = new LoopService({
+      now: () => Date.now(),
+      send: async (conversationId, text, loopRound, opts) => void (await agent.send({ conversationId, text, ...opts }, undefined, { loopRound })),
+      isBusy: (cid) => agent.activeRuns().some((r) => r.conversationId === cid),
+      exists: (cid) => !!store.getConversation(cid),
+      onChanged: (c) => {
+        if (!c.state) ended.push(c.ended);
+      },
+    });
+    onEvent = (e) => {
+      if (e.type === 'run_end') l.onRunEnd(e.conversationId, e.reason);
+    };
+    hostTools = loopTools(l);
+    return (loops = l);
+  };
+  afterEach(() => loops?.dispose());
+  const asked = (id: string) => store.listMessages(id).filter((m) => m.role === 'user' && m.content.some((b) => b.type === 'text'));
+
+  it('循环发的消息带轮次，用户自己发的不带；这一轮的环境信息里有循环的说明', async () => {
+    const l = useLoops();
+    const c = conversation('mock://fast');
+    await agent.send({ conversationId: c.id, text: '你好' });
+    await idle();
+    const prompt = '/tool schedule_wakeup {"delaySeconds":600,"reason":"等部署"}';
+    l.start({ conversationId: c.id, prompt, intervalMs: null });
+    await vi.waitFor(() => expect(l.get(c.id)).toMatchObject({ rounds: 1, running: false, reason: '等部署' }), { timeout: 10_000 });
+    await idle();
+    expect(l.runNow(c.id)).toMatchObject({ rounds: 2, running: true });
+    await vi.waitFor(() => expect(l.get(c.id)?.running).toBe(false), { timeout: 10_000 });
+    await idle();
+    const [first, ...looped] = asked(c.id);
+    expect(first?.meta?.loop).toBeUndefined();
+    expect(first?.meta?.context?.loop).toBeUndefined();
+    expect(looped.map((m) => [messageText(m), m.meta?.loop])).toEqual([[prompt, { round: 1 }], [prompt, { round: 2 }]]);
+    expect(looped[0]?.meta?.context?.loop).toContain('调用 schedule_wakeup');
+    // 逐字节相同才不会每轮都重发一遍
+    expect(looped[1]?.meta?.context?.loop).toBe(looped[0]?.meta?.context?.loop);
+  });
+
+  it('这一轮没有安排回来：循环结束，之后的消息不再带说明，模型被告知已经结束', async () => {
+    const l = useLoops();
+    const spy = vi.spyOn(MockProvider.prototype, 'stream');
+    const c = conversation('mock://fast');
+    l.start({ conversationId: c.id, prompt: '检查部署', intervalMs: null });
+    await vi.waitFor(() => expect(l.get(c.id)).toBeNull(), { timeout: 10_000 });
+    await idle();
+    expect(JSON.stringify(spy.mock.calls[0]![0].messages)).toContain('间隔由你决定');
+    spy.mockClear();
+    await agent.send({ conversationId: c.id, text: '好的' });
+    await idle();
+    expect(asked(c.id).at(-1)?.meta?.context?.loop).toBeUndefined();
+    expect(JSON.stringify(spy.mock.calls[0]![0].messages.at(-1))).toContain('循环已经结束');
+  });
+
+  it('用户点停止生成：循环以此为由结束', async () => {
+    const l = useLoops();
+    const c = conversation('mock://slow');
+    const onLoopEvent = onEvent;
+    onEvent = (e) => {
+      onLoopEvent(e);
+      if (e.type === 'text_delta') agent.stop(c.id);
+    };
+    l.start({ conversationId: c.id, prompt: '检查部署', intervalMs: 60_000 });
+    await vi.waitFor(() => expect(ended).toEqual(['cancelled']), { timeout: 10_000 });
+    await idle();
+  });
+
+  it('会话正忙时带着轮次发送：照常排队，不出错', async () => {
+    const c = conversation('mock://slow');
+    await agent.send({ conversationId: c.id, text: '你好' });
+    expect((await agent.send({ conversationId: c.id, text: '检查部署' }, undefined, { loopRound: 1 })).queuedId).toBeTruthy();
+    agent.stop(c.id);
+    await idle();
   });
 });
 

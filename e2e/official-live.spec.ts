@@ -386,3 +386,34 @@ for (const engine of ['cli', 'builtin'] as const) {
     await expect(win.locator('main [data-chapter-id]')).toHaveCount(2);
   });
 }
+
+// 循环由 /loop 开启；第一轮里模型自己安排 60 秒后回来，第二轮到点由应用发起，模型在那一轮结束循环
+for (const engine of ['cli', 'builtin'] as const) {
+  test(`官方端点，会话内循环（${engine === 'cli' ? 'Claude CLI 引擎' : '自研引擎'}）：AI 安排多久后回来，到点发起下一轮，AI 结束循环`, async () => {
+    test.setTimeout(LONG_TEST_TIMEOUT);
+    const conversationId = await open();
+    await expectOpened();
+    if (engine === 'builtin') {
+      const conv = await call('conversations', 'get', conversationId);
+      expectedEngine = 'builtin';
+      await call('providers', 'setModelEngine', conv!.providerId!, model, 'builtin');
+    }
+    const ids = async () => new Set((await call('conversations', 'messages', conversationId)).map((m) => m.id));
+    const before = await ids();
+    await composer().fill('/loop 这是循环里的一轮。如果这是你第一次看到这句话：安排 60 秒后回来，原因写「等第二轮」，然后只回复「已安排」。如果你之前已经安排过一次：结束这个循环，然后只回复「结束了」。');
+    await composer().press('Enter');
+
+    const first = await waitTurn(conversationId, before, SHORT_REPLY_TIMEOUT);
+    expect(first[0]?.meta?.loop, '第一轮的消息应由循环发出').toEqual({ round: 1 });
+    const [loop] = await call('loops', 'list');
+    expect(loop, '第一轮之后循环应当还在').toMatchObject({ conversationId, intervalMs: null, rounds: 1, running: false, reason: '等第二轮' });
+    const wait = loop!.nextAt! - Date.now();
+    expect(wait).toBeGreaterThan(0);
+    expect(wait).toBeLessThanOrEqual(60_000);
+
+    const mid = await ids();
+    const second = await waitTurn(conversationId, mid, SHORT_REPLY_TIMEOUT + 60_000);
+    expect(second[0]?.meta?.loop, '第二轮应由循环到点发出').toEqual({ round: 2 });
+    expect(await call('loops', 'list'), '模型结束循环之后不应再有循环').toEqual([]);
+  });
+}

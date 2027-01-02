@@ -58,6 +58,8 @@ export function diffContext(cur: TurnContext, prev: TurnContext | undefined, pro
     out.push('记忆已关闭或已清空，不要再依据之前给出的记忆。');
   }
   if (cur.background && prev?.background !== cur.background) out.push(cur.background);
+  if (cur.loop && prev?.loop !== cur.loop) out.push(cur.loop);
+  else if (!cur.loop && prev?.loop) out.push('会话里的循环已经结束，不会再自动发起新的一轮。');
   return out;
 }
 

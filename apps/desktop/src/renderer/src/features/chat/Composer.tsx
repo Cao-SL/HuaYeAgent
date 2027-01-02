@@ -10,6 +10,7 @@ import {
   MessageCircleQuestion,
   MessagesSquare,
   Paperclip,
+  Repeat,
   Sparkles,
   Square,
   Target,
@@ -23,6 +24,7 @@ import { QUEUE_LIMIT, TEXT_ATTACHMENT_MAX_CHARS, type Attachment, type SkillSumm
 import { startCodeReview } from '../../lib/code-review';
 import { filterByQuery, isGoalClear, matchCommands, parseSlash } from '../../lib/slash';
 import { DRAFT_GOAL, useSession } from '../../stores/session';
+import { useLoops } from '../../stores/loops';
 import type { QueuedItem } from '../../stores/chat';
 import { api, modKey } from '../../lib/api';
 import { basename, displayTitle, fileToBase64, formatBytes } from '../../lib/format';
@@ -34,6 +36,7 @@ import { joinDraft } from './composer/append-text';
 import { COMMANDS, type ComposerCommand } from './composer/commands';
 import { EnvironmentRow } from './composer/EnvironmentRow';
 import { PlusMenu } from './composer/PlusMenu';
+import { formatInterval, loopAction } from './loop-format';
 import { useModelOptions, useModelRecord, type ModelChoice } from './pickers';
 import type { ThinkingLevel } from '../../lib/thinking';
 import { classifyPaste, nextPastedName, type PasteDecision } from '../../lib/paste';
@@ -44,6 +47,12 @@ export interface ComposerValue {
   attachments: Attachment[];
   /** 运行中立即插话：打断当前步骤，马上交给 AI */
   steer?: boolean;
+}
+
+export interface LoopRequest {
+  /** null 表示由 AI 决定间隔 */
+  intervalMs: number | null;
+  prompt: string;
 }
 
 export interface ComposerHandle {
@@ -62,6 +71,8 @@ interface Props {
   thinking: ThinkingLevel;
   onThinkingChange(level: ThinkingLevel): void;
   onSend(v: ComposerValue): Promise<boolean> | boolean;
+  /** `/loop …`：在这个会话里开启循环，草稿会先创建会话。返回 false 时输入的内容保留 */
+  onStartLoop(v: LoopRequest): Promise<boolean>;
   onStop(): void;
   /** 环境行最右的状态位（上下文用量），由会话视图提供数据 */
   contextMeter?: ReactNode;
@@ -80,7 +91,7 @@ interface Props {
   autoFocus?: boolean;
   /** 草稿持久化键（每个会话独立） */
   draftKey: string;
-  /** 当前会话；草稿（尚未创建）时为空。/compact、/clear、/goal 作用于它 */
+  /** 当前会话；草稿（尚未创建）时为空。/compact、/clear、/goal、/loop 作用于它 */
   conversationId?: string;
 }
 
@@ -101,7 +112,7 @@ function toPending(a: Attachment): PendingFile {
   };
 }
 
-/** 补全弹层的一行：命令名，或 /model、/skills、/goal 的参数候选 */
+/** 补全弹层的一行：命令名，或 /model、/skills、/goal、/loop 的参数候选 */
 interface SlashRow {
   key: string;
   icon: LucideIcon;
@@ -289,6 +300,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     setMenu((cur) => ((cur === 'mode') === (target === 'mode') ? null : cur));
   };
   const goal = useSession((s) => s.goals[props.conversationId ?? DRAFT_GOAL]) ?? null;
+  const looping = useLoops((s) => !!props.conversationId && !!s.loops[props.conversationId]);
   const [skills, setSkills] = useState<SkillSummary[] | null>(null);
   const wantSkills = !!slash?.spaced && slash.name === 'skills';
   useEffect(() => {
@@ -385,6 +397,35 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
       if (goal) out.push({ key: 'goal-clear', icon: Eraser, title: translate('slash.goal.clear'), detail: goal, run: () => setGoal(null) });
       // 「/goal clear」而当前没有目标：没什么可做，只给提示
       return out.length ? out : [{ key: 'goal-hint', icon: Target, title: translate('slash.goal.hint'), disabled: true }];
+    }
+    if (name === 'loop') {
+      const action = loopAction(translate, arg, { active: looping, attachments: files.length > 0 });
+      switch (action.kind) {
+        case 'start':
+          return [
+            {
+              key: 'loop-start',
+              icon: Repeat,
+              title: translate(looping ? 'loop.cmd.replace' : 'loop.cmd.start'),
+              detail: `${formatInterval(translate, action.intervalMs)} · ${action.prompt}`,
+              run: () => void startLoop(action),
+            },
+          ];
+        case 'stop':
+          return [
+            {
+              key: 'loop-stop',
+              icon: Repeat,
+              title: translate('loop.stop'),
+              run: () => {
+                setText('');
+                if (props.conversationId) void useLoops.getState().stop(props.conversationId);
+              },
+            },
+          ];
+        case 'hint':
+          return [{ key: 'loop-hint', icon: Repeat, title: action.text, detail: action.detail, disabled: true }];
+      }
     }
     return [];
   };
@@ -544,7 +585,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     }
     // 从这里往下都会改写输入框
     if (keepText) offerDraftUndo();
-    if (c.cmd === '/model' || c.cmd === '/skills' || c.cmd === '/goal') {
+    if (c.cmd === '/model' || c.cmd === '/skills' || c.cmd === '/goal' || c.cmd === '/loop') {
       // 进入参数输入；/goal 带上现有目标，直接改就行
       replaceText(c.cmd === '/goal' && goal ? `/goal ${goal}` : `${c.cmd} `);
       return;
@@ -564,10 +605,31 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
 
   const applySkill = (name: string) => replaceText(translate('composer.cmd.skills.template', { name }));
 
+  const startLoop = async ({ intervalMs, prompt }: LoopRequest) => {
+    if (sending) return;
+    setSending(true);
+    try {
+      if (await props.onStartLoop({ intervalMs, prompt })) {
+        setText('');
+        drafts.delete(draftKey);
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+
   const send = async (steer = false) => {
     if (sending) return;
     const trimmed = text.trim();
     if (!trimmed && files.length === 0) return;
+    // 点发送按钮不经过补全弹层；/loop 这行字不能当消息发出去
+    const typed = parseSlash(trimmed);
+    if (typed?.name === 'loop') {
+      const [row] = argRows('loop', typed.arg);
+      if (row?.run) row.run();
+      else if (row) toast(row.title, row.detail ? { description: row.detail } : undefined);
+      return;
+    }
     if (running && queued.length >= QUEUE_LIMIT) {
       toast.error(translate('composer.queue.full', { count: QUEUE_LIMIT }));
       return;

@@ -12,6 +12,7 @@ import {
   Pencil,
   Play,
   RefreshCw,
+  Repeat,
   Settings2,
   TriangleAlert,
   Zap,
@@ -210,6 +211,12 @@ export const UserMessage = memo(function UserMessage({
             />
           )}
         </span>
+        {message.meta?.loop && (
+          <span className="flex items-center gap-1 pr-1 text-xs text-tertiary">
+            <Repeat className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
+            {t('loop.round', { round: message.meta.loop.round })}
+          </span>
+        )}
       </div>
     </div>
   );

@@ -34,6 +34,7 @@ let store: Store;
 let sent: Array<{ event: EventName; payload: unknown; from: unknown }>;
 let agent: { stop(): void; activeRuns(): never[]; setGoal: ReturnType<typeof vi.fn>; setContextStart: ReturnType<typeof vi.fn>; switchBranch: ReturnType<typeof vi.fn> };
 let answerQuestion: ReturnType<typeof vi.fn>;
+let loops: Record<'list' | 'start' | 'stop' | 'runNow' | 'remove', ReturnType<typeof vi.fn>>;
 let cli: { info: ReturnType<typeof vi.fn>; checkLatest: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
 let providers: { invalidate(): void; test: ReturnType<typeof vi.fn>; addModels(): string[] };
 const call = (channel: string, ...args: unknown[]): Promise<unknown> => (electron.invoke as Invoke)({ sender }, channel, ...args);
@@ -44,6 +45,7 @@ beforeEach(() => {
   closed = [];
   agent = { stop: () => undefined, activeRuns: () => [], setGoal: vi.fn(() => '目标'), setContextStart: vi.fn(() => true), switchBranch: vi.fn(() => []) };
   answerQuestion = vi.fn(() => true);
+  loops = { list: vi.fn(() => ['l']), start: vi.fn(() => 'started'), stop: vi.fn(), runNow: vi.fn(() => null), remove: vi.fn() };
   providers = { invalidate: () => undefined, test: vi.fn(async () => ({ ok: true, models: 1 })), addModels: () => ['m'] };
   cli = { info: vi.fn(async () => 'info'), checkLatest: vi.fn(async () => 'latest'), update: vi.fn(async () => 'updated') };
   // 只给这些处理函数用得到的依赖；别的处理函数在这里不会被调用
@@ -52,6 +54,7 @@ beforeEach(() => {
     agent,
     providers,
     cli,
+    loops,
     backgroundTasks: { forget: async () => undefined },
     conversationDeleted: () => undefined,
     conversationUpdated: () => undefined,
@@ -164,6 +167,43 @@ it('回答提问：校验后交给等待中的提问，结果原样返回', asyn
     await expect(call('chat.answerQuestion', bad)).rejects.toThrow('参数无效');
   }
   expect(answerQuestion).toHaveBeenCalledTimes(2);
+});
+
+describe('会话内循环', () => {
+  const input = { conversationId: 'c', prompt: ' 检查部署 ', intervalMs: 300_000 };
+
+  it('四个调用都转给循环服务；会话不在时开启报错', async () => {
+    const c = store.createConversation({ title: 't' });
+    expect(await call('loops.list')).toEqual(['l']);
+    expect(await call('loops.start', { ...input, conversationId: c.id, thinking: true })).toBe('started');
+    expect(loops.start).toHaveBeenCalledWith({ conversationId: c.id, prompt: '检查部署', intervalMs: 300_000, thinking: true });
+    await call('loops.stop', c.id);
+    expect(loops.stop).toHaveBeenCalledWith(c.id);
+    expect(await call('loops.runNow', c.id)).toBeNull();
+    await expect(call('loops.start', input)).rejects.toThrow('会话');
+    expect(loops.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('拒绝不合规的参数', async () => {
+    for (const bad of [{ ...input, prompt: '  ' }, { ...input, intervalMs: 1000 }, { ...input, intervalMs: 25 * 3600_000 }, { conversationId: 'c', prompt: 'x' }]) {
+      await expect(call('loops.start', bad)).rejects.toThrow('参数无效');
+    }
+    await expect(call('loops.stop', '')).rejects.toThrow('参数无效');
+    expect(loops.start).not.toHaveBeenCalled();
+  });
+
+  it('归档、删除会话时结束循环，取消归档不动；删除时先结束循环再停止运行，原因才对得上', async () => {
+    const c = store.createConversation({ title: 't' });
+    await call('conversations.setArchived', c.id, true);
+    expect(loops.remove).toHaveBeenCalledTimes(1);
+    await call('conversations.setArchived', c.id, false);
+    expect(loops.remove).toHaveBeenCalledTimes(1);
+    const order: string[] = [];
+    loops.remove.mockImplementation(() => order.push('loop'));
+    agent.stop = () => order.push('run');
+    await call('conversations.delete', c.id);
+    expect(order).toEqual(['loop', 'run']);
+  });
 });
 
 describe('记忆', () => {

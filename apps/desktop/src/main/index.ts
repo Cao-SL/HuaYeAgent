@@ -16,6 +16,7 @@ import { taskTools } from './tools/task-tools';
 import { askTools } from './tools/ask-tools';
 import { memoryTools } from './tools/memory-tools';
 import { chapterTools } from './tools/chapter-tools';
+import { loopTools } from './tools/loop-tools';
 import { visualTools } from './tools/visual-tools';
 import { browserTools } from './tools/browser-tools';
 import { BrowserService } from './browser-service';
@@ -34,6 +35,7 @@ import { ProviderService } from './provider-service';
 import { TerminalService } from './terminal-service';
 import { UpdateService } from './updater';
 import { SchedulerService } from './scheduler';
+import { LoopService } from './loops';
 import { WebService } from './web-service';
 import { applyThemeSource, createConversationWindow, createMainWindow } from './window';
 import { appMenuTemplate } from './app-menu';
@@ -193,6 +195,7 @@ async function bootstrap(): Promise<void> {
       approvals.track(e);
       questions.track(e);
       send('agent:event', e);
+      if (e.type === 'run_end') loops.onRunEnd(e.conversationId, e.reason);
     },
     conversationUpdated: (c) => send('conversation:updated', c),
     returnToComposer: (conversationId, items) => {
@@ -206,10 +209,23 @@ async function bootstrap(): Promise<void> {
     extraTools: () => mcp.tools(),
     hostTools: (scope) => hostToolsFor(scope),
     backgroundReminder: (cid) => backgroundTasks.reminderFor(cid),
+    loopReminder: (cid, toolName) => loops.reminder(cid, toolName),
     autoVerify: (pid) => {
       const l = devServers.list(pid);
       return { enabled: l.autoVerify, servers: l.servers };
     },
+  });
+  const loops: LoopService = new LoopService({
+    now: () => Date.now(),
+    send: async (conversationId, text, loopRound, opts) => {
+      await agent.send({ conversationId, text, ...opts }, undefined, { loopRound });
+    },
+    isBusy: (cid) => agent.activeRuns().some((r) => r.conversationId === cid),
+    exists: (cid) => {
+      const conv = store.getConversation(cid);
+      return !!conv && !conv.archivedAt;
+    },
+    onChanged: (change) => send('loops:changed', change),
   });
   registerHostTools(
     sessionTools({
@@ -222,7 +238,11 @@ async function bootstrap(): Promise<void> {
         const r = await agent.send({ conversationId: cid, text, thinking: s.thinkingEnabled, thinkingEffort: s.thinkingEffort }, from);
         return { queued: !!r.queuedId };
       },
-      setArchived: (cid, archived) => store.setConversationArchived(cid, archived),
+      setArchived: (cid, archived) => {
+        const conv = store.setConversationArchived(cid, archived);
+        if (archived) loops.remove(cid);
+        return conv;
+      },
       rename: (cid, title) => store.updateConversation(cid, { title }),
       broadcastUpdated: (c) => send('conversation:updated', c),
     }),
@@ -232,6 +252,7 @@ async function bootstrap(): Promise<void> {
   registerHostTools(memoryTools({ store, enabled: () => store.getSettings().memoryEnabled, changed: () => send('memory:changed', null) }));
   registerHostTools(visualTools());
   registerHostTools(chapterTools());
+  registerHostTools(loopTools(loops));
   registerHostTools(reviewTools);
 
   const language = () => {
@@ -419,6 +440,7 @@ async function bootstrap(): Promise<void> {
     cli,
     updates,
     scheduler,
+    loops,
     prWatch,
     backgroundTasks,
     quickAsk,
@@ -523,6 +545,7 @@ async function bootstrap(): Promise<void> {
     updates.stop();
     // 先停调度再停会话，免得退出途中又启动新的
     scheduler.stop();
+    loops.dispose();
     prWatch.stop();
     quickAsk.stopAll();
     agent.stopAll();

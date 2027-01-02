@@ -11,6 +11,7 @@ import {
   Rows3,
   Brain,
   Gauge,
+  CircleStop,
   Cpu,
   FolderOpen,
   FolderTree,
@@ -59,6 +60,7 @@ import { chaptersOf } from '../chat/chapters';
 import { OPEN_CONTEXT_METER_EVENT } from '../chat/ContextMeter';
 import { LANGUAGES, useT } from '../../i18n';
 import { checkCliUpdates } from '../../stores/cli';
+import { useLoops } from '../../stores/loops';
 import { DRAFT_GOAL, useSession } from '../../stores/session';
 import { archiveConversation } from '../sidebar/actions';
 
@@ -73,6 +75,7 @@ export function CommandMenu(): ReactElement {
   const inChat = useApp((s) => s.view === 'chat');
   const language = useApp((s) => s.settings.language);
   const goal = useSession((s) => s.goals[conv?.id ?? DRAFT_GOAL]);
+  const looping = useLoops((s) => !!conv && !!s.loops[conv.id]);
   const sendOnEnter = useApp((s) => s.settings.sendOnEnter);
   // 只在当前会话运行中且有排队消息时出现：其余时候这条命令没有意义
   const canSteer = useChat((s) => !!conv && !!s.runs[conv.id] && (s.queued[conv.id]?.length ?? 0) > 0);
@@ -189,6 +192,9 @@ export function CommandMenu(): ReactElement {
         ...(goal
           ? [{ id: 'slash-goal-clear', label: t('slash.goal.clear'), description: goal, icon: <Eraser {...ICON} />, keywords: ['/goal', 'goal', 'clear', '目标', '清除'], onSelect: () => void session().setGoal(conv?.id ?? null, null) }]
           : []),
+        ...(conv && looping
+          ? [{ id: 'loop-stop', label: t('loop.stop'), icon: <CircleStop {...ICON} />, keywords: ['/loop', 'loop', 'stop', 'xunhuan', '循环', '停止'], onSelect: () => void useLoops.getState().stop(conv.id) }]
+          : []),
         // 等命令面板关闭、焦点归还后再聚焦旁聊输入框
         { id: 'side-chat', label: t('side.cmd'), icon: <MessageCircleQuestion {...ICON} />, shortcut: 'Mod+;', keywords: ['/btw', 'side', 'ask', 'panliao', '旁聊', '提问'], onSelect: () => setTimeout(() => runCommand('side-chat'), 50) },
         { id: 'slash-code-review', label: t('review.command'), icon: <ScanSearch {...ICON} />, keywords: ['/code-review', 'review', 'shencha', '审查', '代码审查'], onSelect: () => void startCodeReview(conv?.id ?? null, app().currentProjectId()) },
@@ -278,7 +284,7 @@ export function CommandMenu(): ReactElement {
       });
     }
     return result;
-  }, [conv, inSplit, hasChapters, conversations, projects, language, goal, canSteer, sendOnEnter, t]);
+  }, [conv, inSplit, hasChapters, conversations, projects, language, goal, looping, canSteer, sendOnEnter, t]);
 
   return (
     <CommandPalette

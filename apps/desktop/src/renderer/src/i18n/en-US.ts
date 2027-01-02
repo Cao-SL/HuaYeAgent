@@ -19,6 +19,7 @@ import { questionsEn } from './parts/questions';
 import { memoryEn } from './parts/memory';
 import { chartEn } from './parts/chart';
 import { chaptersEn } from './parts/chapters';
+import { loopsEn } from './parts/loops';
 import { visualsEn } from './parts/visuals';
 import type { Messages } from './types';
 
@@ -897,4 +898,5 @@ export const enUS: Messages = {
   ...chartEn,
   ...visualsEn,
   ...chaptersEn,
+  ...loopsEn,
 };
