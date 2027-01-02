@@ -173,6 +173,34 @@ describe('等待回答提问的会话', () => {
     expect(asking()).toEqual([]);
   });
 
+  it('等用户的调用：别的会话里同编号的调用留下的耗时和失败不算在它头上', () => {
+    const s = useChat.getState();
+    s.handle({ type: 'tool_result', runId: 'x', result: { type: 'tool_result', callId: 'call_5', name: 'computer_screenshot', content: [], isError: true }, durationMs: 3, conversationId: 'other' });
+    expect(useChat.getState().failedCalls.call_5).toBe(true);
+    s.handle({ type: 'run_start', runId: 'r', conversationId: 'q' });
+    s.handle({ type: 'tool_call', runId: 'r', messageId: 'm1', call: ask('call_5', 'computer_request_access'), conversationId: 'q' });
+    const after = useChat.getState();
+    expect('call_5' in after.durations).toBe(false);
+    expect(after.failedCalls.call_5).toBeUndefined();
+    // 自研引擎不单独发 tool_call，调用随整条消息到达
+    s.handle({ type: 'tool_result', runId: 'x', result: { type: 'tool_result', callId: 'call_9', name: 'shell', content: [], isError: true }, durationMs: 3, conversationId: 'other' });
+    s.handle({ type: 'message_end', runId: 'r', message: { id: 'm2', role: 'assistant', content: [ask('call_9', 'computer_request_access')], createdAt: 1 }, conversationId: 'q' });
+    expect('call_9' in useChat.getState().durations).toBe(false);
+    expect(useChat.getState().failedCalls.call_9).toBeUndefined();
+    // 不等用户的调用很快就有结果，不去动
+    s.handle({ type: 'tool_result', runId: 'x', result: { type: 'tool_result', callId: 'call_6', name: 'shell', content: [], isError: false }, durationMs: 7, conversationId: 'other' });
+    s.handle({ type: 'tool_call', runId: 'r', messageId: 'm1', call: ask('call_6', 'shell'), conversationId: 'q' });
+    expect(useChat.getState().durations.call_6).toBe(7);
+  });
+
+  it('申请查看程序窗口也算等用户，两种引擎的名字都认', () => {
+    const s = useChat.getState();
+    s.handle({ type: 'run_start', runId: 'r', conversationId: 'q' });
+    const content = [ask('c5', 'computer_request_access'), ask('c6', 'mcp__huaye__computer_request_access'), ask('c7', 'computer_screenshot')];
+    s.handle({ type: 'message_end', runId: 'r', message: { id: 'm1', role: 'assistant', content, createdAt: 1 }, conversationId: 'q' });
+    expect(asking()).toEqual(['c5', 'c6']);
+  });
+
   it('后打开的窗口从 activeRuns 得知会话停在提问上', async () => {
     activeRuns.mockResolvedValue([{ conversationId: 'q', runId: 'r', asking: 'c4' }]);
     await useChat.getState().syncActiveRuns();

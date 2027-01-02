@@ -7,6 +7,7 @@ import type { EngineFallback, EngineKind } from './engine';
 import type { PermissionMode } from './permissions';
 import type { MemoryNoteBlock } from './memory';
 import type { QuestionResultBlock } from './questions';
+import type { ComputerAccessResultBlock } from './computer';
 import type { ChapterBlock } from './chapters';
 import type { OrchestrationBlock } from './orchestration';
 import type { ChartBlock, WidgetBlock } from './visuals';
@@ -97,7 +98,7 @@ export interface TaskSuggestionBlock {
   reason?: string;
 }
 /** 只给界面展示的工具产物 */
-export type DisplayBlock = MediaOutputBlock | DeckBlock | ReviewBlock | TaskSuggestionBlock | QuestionResultBlock | MemoryNoteBlock | ChartBlock | WidgetBlock | ChapterBlock | OrchestrationBlock;
+export type DisplayBlock = MediaOutputBlock | DeckBlock | ReviewBlock | TaskSuggestionBlock | QuestionResultBlock | ComputerAccessResultBlock | MemoryNoteBlock | ChartBlock | WidgetBlock | ChapterBlock | OrchestrationBlock;
 
 export type ContentBlock =
   | TextBlock

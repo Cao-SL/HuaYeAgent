@@ -88,6 +88,8 @@ export function placeholderText(block: DisplayBlock): string {
   if (block.type === 'task_suggestion') return `[已建议任务：${block.title}]`;
   // 回答的内容已经在工具结果的文字里，这里只留个记号
   if (block.type === 'question_result') return '[用户已回答提问]';
+  // 同上：用户同意了哪些程序已经写在工具结果的文字里
+  if (block.type === 'computer_access_result') return '[用户已决定电脑操作的授权]';
   if (block.type === 'memory_note') return `[记忆：${block.title}]`;
   if (block.type === 'chart') return `[已显示图表${block.spec.title ? `：${block.spec.title}` : ''}]`;
   if (block.type === 'chapter') return `[章节：${block.title}]`;

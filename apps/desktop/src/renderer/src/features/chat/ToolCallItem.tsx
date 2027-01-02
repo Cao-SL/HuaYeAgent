@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { Check, ChevronRight, ExternalLink, ShieldCheck, ShieldX, X } from 'lucide-react';
 import { Badge, CodeBlock, DiffView, Markdown, Spinner, Tooltip, cn } from '@huaye/ui';
-import type { HookNote, ToolCallBlock, ToolResultBlock } from '@huaye/shared';
+import { COMPUTER_ACCESS_TOOL, COMPUTER_SCREENSHOT_TOOL, type HookNote, type ToolCallBlock, type ToolResultBlock } from '@huaye/shared';
 import { formatDuration } from '../../lib/format';
 import { panelFilePath } from '../../lib/project-place';
 import { useApp, useCurrentProject } from '../../stores/app';
@@ -105,6 +105,29 @@ function Detail({ call, result, progress, hooks, blocked }: Pick<Props, 'call' |
       // 前三个是 harness 内部动作，结果对用户没有阅读价值；编排的结论在下面的进度块里逐个看。展开都只看参数
       body = <CodeBlock code={JSON.stringify(call.input, null, 2)} lang="json" collapseAfter={12} />;
       break;
+    case COMPUTER_ACCESS_TOOL:
+    case COMPUTER_SCREENSHOT_TOOL: {
+      // 要看哪个程序已经写在这一行上，不再列参数；出错的原因在下面显示
+      const reason = str(input.reason);
+      const output = result?.isError ? '' : text || progress;
+      // AI 看到了什么，用户也要能看到：截到的画面在这里原样显示
+      const shot = result?.isError ? undefined : result?.content.find((b) => b.type === 'image' && b.source.kind === 'base64');
+      body = (
+        <div className="space-y-2">
+          {reason && <div className="rounded-md bg-subtle px-3 py-2 text-xs wrap-anywhere text-secondary">{reason}</div>}
+          {output && <CodeBlock code={output} lang="text" collapseAfter={16} />}
+          {shot?.type === 'image' && shot.source.kind === 'base64' && (
+            <img
+              src={`data:${shot.mimeType};base64,${shot.source.data}`}
+              alt={t('computer.shot.alt')}
+              className="max-h-80 max-w-full rounded-md border border-border object-contain"
+            />
+          )}
+          {!reason && !output && !result?.isError && <div className="text-xs text-tertiary">{t('computer.noOutput')}</div>}
+        </div>
+      );
+      break;
+    }
     default:
       body = (
         <div className="space-y-2">

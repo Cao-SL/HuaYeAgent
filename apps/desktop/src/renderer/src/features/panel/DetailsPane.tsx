@@ -10,6 +10,7 @@ import { useSession } from '../../stores/session';
 import { PrCard } from './PrCard';
 import { RemoteUnsupported } from './RemoteUnsupported';
 import { ChangesCard } from './details/ChangesCard';
+import { ComputerCard } from './details/ComputerCard';
 import { ContextCard } from './details/ContextCard';
 import { CardCollapseProvider, CardNote, DetailCard } from './details/DetailCard';
 import { EnvironmentCard, useConversationModel } from './details/EnvironmentCard';
@@ -35,7 +36,7 @@ function PrSection({ projectId, conversationId }: { projectId: string; conversat
   );
 }
 
-/** 会话详情：环境、PR、改动、上下文、目标与任务、项目说明 */
+/** 会话详情：环境、PR、电脑操作的授权、改动、上下文、目标与任务、项目说明 */
 export function DetailsPane({ visible, projectId }: { visible: boolean; projectId?: string }): ReactElement {
   const t = useT();
   const conv = useActiveConversation();
@@ -68,6 +69,7 @@ export function DetailsPane({ visible, projectId }: { visible: boolean; projectI
             ))}
           {conv ? (
             <>
+              <ComputerCard key={`computer:${conv.id}`} conversationId={conv.id} visible={visible} />
               <ChangesCard conversationId={conv.id} visible={visible} />
               <ContextCard key={conv.id} conv={conv} messages={messages} model={model} visible={visible} />
               <PlanCard conversationId={conv.id} messages={messages} visible={visible} />

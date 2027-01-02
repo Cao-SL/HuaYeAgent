@@ -8,6 +8,7 @@ import { noticeSteerDeferred, steerQueued } from '../../lib/steer';
 import { formatDuration } from '../../lib/format';
 import { useActiveConversation, useApp, useIsFocusedSide, useScopedConversationId } from '../../stores/app';
 import { indexToolResults, isToolResultMessage, isUserTurn, useChat } from '../../stores/chat';
+import { useComputer } from '../../stores/computer';
 import { placeTurnHooks } from '../../stores/hook-notes';
 import { activeResearch } from '../../stores/research';
 import { Header } from './Header';
@@ -233,6 +234,8 @@ function MessageList({
       .flatMap(([id, o]) => (o.ended ? [] : [`orchestration:${id}`]))
       .join(),
   );
+  // 授权卡要等主进程对上程序才出现，比那次调用晚，也没有新消息
+  const accessing = useComputer((s) => s.pending[conversationId]?.callId);
   const liveResearch = useChat((s) => s.research[conversationId]);
   // 核对引用的那条消息也在这一轮里，所以从用户的上一句话算起
   const research = useMemo(() => activeResearch(liveResearch, runId, visible.slice(visible.findLastIndex(isUserTurn) + 1)), [liveResearch, runId, visible]);
@@ -241,7 +244,7 @@ function MessageList({
   const content = useFollowGrowth(
     scroll.ref,
     scroll.atBottom,
-    [...(run?.approvals.map((a) => a.id) ?? []), ...[...changes.values()].map((c) => c.runId), ...[...turnHooks.values()].map((h) => `hook:${h.runId}`), ...widgets, ...(orchestrating ? [orchestrating] : []), ...(research ? [`research:${research.runId}`] : []), ...(sourced ? [`sources:${sourced}`] : [])].join(),
+    [...(run?.approvals.map((a) => a.id) ?? []), ...[...changes.values()].map((c) => c.runId), ...[...turnHooks.values()].map((h) => `hook:${h.runId}`), ...widgets, ...(orchestrating ? [orchestrating] : []), ...(accessing ? [`access:${accessing}`] : []), ...(research ? [`research:${research.runId}`] : []), ...(sourced ? [`sources:${sourced}`] : [])].join(),
   );
 
   return (

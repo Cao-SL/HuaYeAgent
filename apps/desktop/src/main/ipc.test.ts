@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HOOK_COMMAND_MAX, HOOK_MAX_RULES, HOOK_TIMEOUT_MAX_SEC, MEMORY_MAX_PER_SCOPE, SPEECH_MAX_BYTES, type HookRule, type MemoryRecord } from '@huaye/shared';
 import { Store } from '@huaye/storage';
 import type { EventName } from '../shared/api';
+import { ComputerAccess } from './computer/access';
 
 type Invoke = (event: { sender: unknown }, channel: string, ...args: unknown[]) => Promise<unknown>;
 const electron = vi.hoisted(() => ({ invoke: undefined as unknown }));
@@ -37,6 +38,7 @@ let answerQuestion: ReturnType<typeof vi.fn>;
 let loops: Record<'list' | 'start' | 'stop' | 'runNow' | 'remove', ReturnType<typeof vi.fn>>;
 let speech: Record<'target' | 'options' | 'transcribe' | 'cancel', ReturnType<typeof vi.fn>>;
 let cli: { info: ReturnType<typeof vi.fn>; checkLatest: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
+let computerAccess: ComputerAccess;
 let providers: { invalidate(): void; test: ReturnType<typeof vi.fn>; addModels(): string[] };
 const call = (channel: string, ...args: unknown[]): Promise<unknown> => (electron.invoke as Invoke)({ sender }, channel, ...args);
 
@@ -46,6 +48,7 @@ beforeEach(() => {
   closed = [];
   agent = { stop: () => undefined, activeRuns: () => [], setGoal: vi.fn(() => '目标'), setContextStart: vi.fn(() => true), switchBranch: vi.fn(() => []) };
   answerQuestion = vi.fn(() => true);
+  computerAccess = new ComputerAccess();
   loops = { list: vi.fn(() => ['l']), start: vi.fn(() => 'started'), stop: vi.fn(), runNow: vi.fn(() => null), remove: vi.fn() };
   speech = { target: vi.fn(() => null), options: vi.fn(() => []), transcribe: vi.fn(async () => ({ text: '你好' })), cancel: vi.fn() };
   providers = { invalidate: () => undefined, test: vi.fn(async () => ({ ok: true, models: 1 })), addModels: () => ['m'] };
@@ -59,6 +62,7 @@ beforeEach(() => {
     loops,
     speech,
     backgroundTasks: { forget: async () => undefined },
+    computer: { supported: true, access: computerAccess },
     conversationDeleted: () => undefined,
     settingsChanged: () => undefined,
     conversationUpdated: () => undefined,
@@ -70,6 +74,48 @@ beforeEach(() => {
   } as unknown as IpcDeps);
 });
 afterEach(() => store.close());
+
+describe('电脑操作的授权', () => {
+  const excel = { id: 'c:\\office\\excel.exe', name: 'Microsoft Excel', exe: 'EXCEL.EXE', path: 'C:\\Office\\EXCEL.EXE' };
+  const ask = (cid: string, callId: string) => computerAccess.request(cid, { callId, apps: [excel], reason: 'r' }, new AbortController().signal);
+
+  it('读申请、回答、读授权、撤回；入参不对的不接受', async () => {
+    expect(await call('computer.supported')).toBe(true);
+    const waiting = ask('c1', 'k1');
+    expect(await call('computer.pending', 'c1')).toMatchObject({ callId: 'k1', apps: [excel] });
+    expect(await call('computer.pending', 'c2')).toBeNull();
+    await expect(call('computer.answer', { conversationId: 'c1', callId: 'k1' })).rejects.toThrow();
+    await expect(call('computer.answer', { conversationId: 'c1', callId: 'k1', allow: 'yes' })).rejects.toThrow();
+    expect(await call('computer.answer', { conversationId: 'c1', callId: '别的', allow: true })).toBe(false);
+    expect(await call('computer.answer', { conversationId: 'c1', callId: 'k1', allow: true, appIds: [excel.id] })).toBe(true);
+    expect(await waiting).toEqual([excel]);
+    expect(await call('computer.grants', 'c1')).toEqual([excel]);
+    await call('computer.revoke', 'c1', excel.id);
+    expect(await call('computer.grants', 'c1')).toEqual([]);
+    await expect(call('computer.revoke', 'c1')).rejects.toThrow();
+  });
+
+  it('关掉开关：授权全部作废，等着的申请按拒绝处理；删除会话：那个会话的授权作废', async () => {
+    await call('settings.update', { computerUse: true });
+    const a = ask('c1', 'k1');
+    computerAccess.answer({ conversationId: 'c1', callId: 'k1', allow: true });
+    await a;
+    const waiting = ask('c2', 'k2');
+    // 别的设置变了不受影响
+    await call('settings.update', { inputSuggestions: false });
+    expect(computerAccess.grants('c1')).toEqual([excel]);
+    await call('settings.update', { computerUse: false });
+    expect(await waiting).toEqual([]);
+    expect(computerAccess.grants('c1')).toEqual([]);
+
+    const conv = store.createConversation({ title: 't', providerId: 'p', model: 'm', mode: 'ask' });
+    const b = ask(conv.id, 'k3');
+    computerAccess.answer({ conversationId: conv.id, callId: 'k3', allow: true });
+    await b;
+    await call('conversations.delete', conv.id);
+    expect(computerAccess.grants(conv.id)).toEqual([]);
+  });
+});
 
 describe('通知别的窗口', () => {
   it('服务商和模型的每种修改都通知，且排除发起的窗口', async () => {
