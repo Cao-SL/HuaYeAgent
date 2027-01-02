@@ -4,10 +4,10 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { StepInterrupter } from '@huaye/agent-core';
 import { killProcessTree } from '@huaye/sandbox';
-import { newId, type AgentEvent, type CanonicalMessage, type RunEndReason, type ToolResultBlock } from '@huaye/shared';
+import { messageText, newId, type AgentEvent, type CanonicalMessage, type RunEndReason, type ToolResultBlock } from '@huaye/shared';
 import { historyContent, mergeText, userContent } from './attachments';
 import { CliEventMapper } from './event-mapper';
-import { startGate, type GateHandler } from './gate';
+import { startGate, type GateHandler, type PostToolHandler } from './gate';
 import { buildCliArgs, buildCliEnv, buildCliSettings, buildMcpConfig, cliTmpDir, type CliEndpoint, type CliMcpServer, type CliThinking } from './launch';
 import type { CliCommand } from './locate';
 import { interruptLine, parseCliLine, userLine, type CliEvent, type WireInputBlock } from './protocol';
@@ -46,6 +46,10 @@ export interface ClaudeCliParams {
   signal: AbortSignal;
   /** 每次工具调用前调用；抛错视为拒绝 */
   gate: GateHandler;
+  /** 每次工具成功之后调用，返回要交给模型的文字。不传时 CLI 不会来问，没有额外的往返 */
+  postTool?: PostToolHandler;
+  /** 主代理要结束时调用；返回消息就并入本轮，让模型接着做。不传时 CLI 不会来问 */
+  stop?(signal: AbortSignal): Promise<CanonicalMessage | null>;
   emit(e: AgentEvent): void;
   /** 默认 process.env */
   baseEnv?: NodeJS.ProcessEnv;
@@ -153,11 +157,35 @@ async function runOnce(p: ClaudeCliParams, plan: TurnPlan, mapper: CliEventMappe
   await mkdir(cliTmpDir(p.configDir), { recursive: true });
   // 走文件而不是命令行：系统提示词可能超过 Windows 的命令行长度，令牌也不会出现在进程列表里
   const runDir = await mkdtemp(path.join(p.configDir, 'run-'));
-  const gate = await startGate(async (call, signal) => {
-    if (!call.subagent) await mapper.whenSeen(call.id, SEEN_TIMEOUT_MS);
-    if (signal.aborted) return { allow: false, reason: '运行已结束' };
-    return p.gate(call, signal);
-  });
+  const { postTool, stop } = p;
+  const gate = await startGate(
+    async (call, signal) => {
+      if (!call.subagent) await mapper.whenSeen(call.id, SEEN_TIMEOUT_MS);
+      if (signal.aborted) return { allow: false, reason: '运行已结束' };
+      return p.gate(call, signal);
+    },
+    {
+      ...(postTool ? { postTool: async (call, signal) => (p.signal.aborted ? null : postTool(call, AbortSignal.any([p.signal, signal]))) } : {}),
+      ...(stop
+        ? {
+            stop: async (signal) => {
+              // CLI 被停止时连接要等进程退出才断开，所以运行自己的信号也要看
+              const waiting = AbortSignal.any([p.signal, signal]);
+              if (waiting.aborted) return null;
+              // 与钩子同时开始等：钩子通常要跑几秒，那时回答早就到了
+              const answered = mapper.whenAnswered(SEEN_TIMEOUT_MS);
+              const message = await stop(waiting);
+              if (!message) return null;
+              await answered;
+              // 正在被插话打断：接下来是用户的新消息，CLI 也不会再看这次的回答
+              if (waiting.aborted || mapper.interrupting) return null;
+              mapper.append(message);
+              return messageText(message);
+            },
+          }
+        : {}),
+    },
+  );
   try {
     const settingsFile = path.join(runDir, 'settings.json');
     await writeFile(settingsFile, JSON.stringify(buildCliSettings(gate)), { mode: 0o600 });

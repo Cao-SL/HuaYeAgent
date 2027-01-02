@@ -11,7 +11,7 @@ export {
   type CliMcpServer,
   type CliThinking,
 } from './launch';
-export { startGate, type Gate, type GateCall, type GateDecision, type GateHandler } from './gate';
+export { startGate, type FinishedCall, type Gate, type GateCall, type GateDecision, type GateExtras, type GateHandler, type PostToolHandler, type StopHandler } from './gate';
 export { CliEventMapper, isSteeredResult, STEERED_RESULT } from './event-mapper';
 export { planTurn, renderTranscript, type CliSessionState, type SessionKey, type TurnPlan } from './session';
 export { HOST_MCP_SERVER, toInternalCall } from './tool-names';

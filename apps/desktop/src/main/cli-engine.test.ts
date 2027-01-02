@@ -5,7 +5,7 @@ import { setTimeout as realSleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineTool, FileReadState, StepInterrupter, ToolRegistry, type AgentDeps, type AskReviewer, type ReviewOutcome, type Tool } from '@huaye/agent-core';
+import { defineTool, FileReadState, hookBlockText, hookFeedbackText, hookTurnEndMessage, StepInterrupter, ToolRegistry, type AgentDeps, type AskReviewer, type BeforeEnd, type ReviewOutcome, type Tool, type ToolHooks } from '@huaye/agent-core';
 import { createPermissionChecker } from '@huaye/permissions';
 import { createGuardedFs } from '@huaye/sandbox';
 import type { AgentEvent, ApprovalResponse, CanonicalMessage, PermissionMode, ToolResultBlock } from '@huaye/shared';
@@ -94,7 +94,7 @@ const slowPicture = defineTool<{ prompt: string }, ToolServices>({
   },
 });
 
-async function turn(steps: object[], o: { mode?: PermissionMode; answer?: ApprovalResponse['choice']; stopOnApproval?: AbortController; steerOnApproval?: boolean; steerOnProgress?: boolean; projectRoot?: string | null; questions?: PendingQuestions; memory?: Store; loops?: LoopService; interrupter?: StepInterrupter; env?: NodeJS.ProcessEnv; reviewer?: AskReviewer } = {}) {
+async function turn(steps: object[], o: { mode?: PermissionMode; answer?: ApprovalResponse['choice']; stopOnApproval?: AbortController; steerOnApproval?: boolean; steerOnProgress?: boolean; projectRoot?: string | null; questions?: PendingQuestions; memory?: Store; loops?: LoopService; interrupter?: StepInterrupter; env?: NodeJS.ProcessEnv; reviewer?: AskReviewer; hooks?: Partial<ToolHooks>; beforeEnd?: BeforeEnd } = {}) {
   pictureRuns.mockClear();
   const scenario = join(dir, 'scenario.json');
   const dump = join(dir, 'dump.jsonl');
@@ -126,6 +126,7 @@ async function turn(steps: object[], o: { mode?: PermissionMode; answer?: Approv
         if (o.steerOnApproval) interrupter.interrupt();
       }),
     ...(o.reviewer ? { reviewer: o.reviewer } : {}),
+    ...(o.hooks ? { hooks: { beforeTool: async () => ({}), afterTool: async () => ({}), ...o.hooks } } : {}),
     toolContext: (c: { id: string }, signal: AbortSignal, progress: (t: string) => void) => ({ runId: 'r1', callId: c.id, signal, progress, readState: new FileReadState() }),
     describeContext: () => ({ cwd: project, projectRoot: project, resolvePath: (p: string) => join(project, p) }),
     audit: (_a: unknown, d: { verdict: string }) => verdicts.push(d.verdict),
@@ -154,14 +155,15 @@ async function turn(steps: object[], o: { mode?: PermissionMode; answer?: Approv
     thinking: { enabled: false },
     interrupter,
     takeQueued: async () => [user('q1', '换个方向')],
+    ...(o.beforeEnd ? { beforeEnd: o.beforeEnd } : {}),
     signal: (o.stopOnApproval ?? new AbortController()).signal,
     fs,
     snapshot,
     baseEnv: { ...process.env, FAKE_CLI_SCENARIO: scenario, FAKE_CLI_DUMP: dump, ...o.env },
   });
   const toolResults = result.messages.flatMap((m) => m.content).filter((b): b is ToolResultBlock => b.type === 'tool_result');
-  const args = (JSON.parse((await readFile(dump, 'utf8')).trim().split('\n').at(-1)!) as { args: string[] }).args;
-  return { result, events, outcomes, verdicts, snapshot, toolResults, args };
+  const { args, settings } = JSON.parse((await readFile(dump, 'utf8')).trim().split('\n').at(-1)!) as { args: string[]; settings: { hooks: object } };
+  return { result, events, outcomes, verdicts, snapshot, toolResults, args, cliHooks: Object.keys(settings.hooks) };
 }
 
 describe('runCliTurn', () => {
@@ -275,6 +277,68 @@ describe('runCliTurn', () => {
       expect(fixed(smart.args)).toEqual(fixed(auto.args));
       expect(smart.args[smart.args.indexOf('--permission-mode') + 1]).toBe('default');
       expect(smart.args.join(' ')).not.toContain('smart');
+    });
+  });
+
+  describe('用户配置的钩子', () => {
+    const edit = call('t1', 'Edit', { file_path: 'a.ts', old_string: 'x', new_string: 'y' });
+    /** 假 CLI 记下的钩子请求和回答 */
+    const asked = async () =>
+      (await readFile(join(dir, 'hooks.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean).map((l) => (JSON.parse(l) as { reply: { reason: string } | null }).reply?.reason ?? null);
+    const env = () => ({ FAKE_CLI_HOOK_DUMP: join(dir, 'hooks.jsonl') });
+
+    it('没有钩子时 CLI 只来问权限', async () => {
+      expect((await turn([...edit, ...done])).cliHooks).toEqual(['PreToolUse']);
+      expect((await turn([...edit, ...done], { hooks: {} })).cliHooks).toEqual(['PreToolUse', 'PostToolUse']);
+      expect((await turn([...edit, ...done], { beforeEnd: async () => null })).cliHooks).toEqual(['PreToolUse', 'Stop']);
+    });
+
+    it('调用前拦下：不审核、不出审批、不做快照，审计按拒绝记', async () => {
+      const beforeTool = vi.fn(async () => ({ block: '别动 a.ts' }));
+      const afterTool = vi.fn(async () => ({}));
+      const next = vi.fn(() => ({ by: 'user' as const }));
+      const r = await turn([...edit, ...done], { mode: 'ask', hooks: { beforeTool, afterTool }, reviewer: { next, review: vi.fn(), userApproved: vi.fn() } });
+      expect(beforeTool.mock.calls[0]).toMatchObject([{ callId: 't1', action: { tool: 'edit_file', kind: 'write', paths: [expect.stringMatching(/a\.ts$/)] } }, expect.anything()]);
+      expect(r.toolResults[0]).toMatchObject({ isError: true, content: [{ text: hookBlockText('别动 a.ts') }] });
+      expect(next).not.toHaveBeenCalled();
+      expect(r.events.some((e) => e.type === 'approval_request')).toBe(false);
+      expect(r.snapshot).not.toHaveBeenCalled();
+      expect([r.verdicts, r.outcomes]).toEqual([['ask'], ['denied']]);
+      expect(afterTool).not.toHaveBeenCalled();
+    });
+
+    it('规则拒绝的不运行钩子', async () => {
+      const beforeTool = vi.fn(async () => ({}));
+      await turn([...call('t1', 'Write', { file_path: '../outside.txt', content: '' }), ...done], { mode: 'full', hooks: { beforeTool } });
+      expect(beforeTool).not.toHaveBeenCalled();
+    });
+
+    it('调用前的钩子运行期间插话：不执行，按取消记审计，运行继续', async () => {
+      const interrupter = new StepInterrupter();
+      const beforeTool = () => (interrupter.interrupt(), new Promise<never>(() => undefined));
+      const r = await turn([...edit, { turn: true }, ...done], { interrupter, hooks: { beforeTool } });
+      expect(r.result.reason).toBe('done');
+      expect(r.outcomes).toEqual(['cancelled']);
+      expect(r.toolResults[0]?.isError).toBe(true);
+    });
+
+    it('调用后：用同一份操作描述，反馈交给 CLI；没有调用 ID 时重新算；子代理的不带调用 ID', async () => {
+      const afterTool = vi.fn<ToolHooks['afterTool']>().mockResolvedValueOnce({ feedback: '格式不对' }).mockResolvedValue({});
+      const variant = (id: string, extra: object) => call(id, 'Edit', { file_path: 'b.ts', old_string: 'x', new_string: 'y' }).map((s) => ('gate' in s ? { gate: { ...s.gate, ...extra } } : s));
+      await turn([...edit, ...variant('t2', { postId: false }), ...variant('t3', { agent_id: 'x' }), ...done], { hooks: { afterTool }, env: env() });
+      expect(afterTool.mock.calls.map(([c]) => [c.callId, c.action.tool, c.action.kind])).toEqual([['t1', 'edit_file', 'write'], ['', 'edit_file', 'write'], ['', 'edit_file', 'write']]);
+      expect(afterTool.mock.calls[1]![0].action.paths![0]).toMatch(/b\.ts$/);
+      expect(await asked()).toEqual([hookFeedbackText('格式不对'), null, null]);
+    });
+
+    it('一轮结束时：返回的消息并入本轮，CLI 接着做', async () => {
+      const message = hookTurnEndMessage('npm test', '1 failed');
+      const beforeEnd = vi.fn<BeforeEnd>().mockResolvedValueOnce(message).mockResolvedValue(null);
+      const answer = (id: string) => [{ out: wire.start(id) }, { out: wire.block(id, { type: 'text', text: id }) }, { out: wire.end('end_turn') }, { out: wire.stop() }];
+      const r = await turn([...answer('a'), { stop: true }, ...answer('b'), { stop: true }], { beforeEnd, env: env() });
+      expect(r.result.messages.map((m) => m.role)).toEqual(['assistant', 'user', 'assistant']);
+      expect(r.result.messages[1]).toBe(message);
+      expect(await asked()).toEqual([(message.content[0] as { text: string }).text, null]);
     });
   });
 

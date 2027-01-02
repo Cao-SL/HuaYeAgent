@@ -31,6 +31,11 @@ describe('currentTodoPlan', () => {
     expect(currentTodoPlan(msgs, [], false)?.goal).toBeUndefined();
   });
 
+  it('一轮结束时钩子的输出不算新的一轮：清单和目标都还在', () => {
+    const hook: CanonicalMessage = { ...user('没有通过'), meta: { hook: { command: 'npm test' } } };
+    expect(currentTodoPlan([user('一'), ...call(plan([['a', 'in_progress']], '目标')), hook], [], false)?.goal).toBe('目标');
+  });
+
   it('空白 goal 视为没写', () => {
     expect(currentTodoPlan([user('x'), ...call(plan([['a', 'pending']], '   '))], [], false)?.goal).toBeUndefined();
   });

@@ -81,6 +81,27 @@ describe('启动参数', () => {
   });
 });
 
+describe('用户配置的钩子', () => {
+  type Hooks = Record<string, Array<{ hooks: Array<Record<string, unknown>> }>>;
+  const hooksOf = (gate: Parameters<typeof buildCliSettings>[0]) => buildCliSettings(gate).hooks as Hooks;
+
+  it('没有处理函数时只有权限闸门', () => {
+    expect(Object.keys(hooksOf({ url: 'u', token: 't' }))).toEqual(['PreToolUse']);
+  });
+
+  it('有时才注册，带令牌，失败时不拦；不注册子代理结束的事件', () => {
+    const hooks = hooksOf({ url: 'u', token: 't', postToolUrl: 'p', stopUrl: 's' });
+    expect(Object.keys(hooks)).toEqual(['PreToolUse', 'PostToolUse', 'Stop']);
+    for (const [event, url] of [['PostToolUse', 'p'], ['Stop', 's']] as const) {
+      const hook = hooks[event]![0]!.hooks[0]!;
+      expect(hook).toMatchObject({ type: 'http', url, headers: { Authorization: 'Bearer t' } });
+      expect(hook).not.toHaveProperty('onFailure');
+      // 多条钩子逐条运行，每条最长 600 秒
+      expect(hook.timeout).toBeGreaterThan(600);
+    }
+  });
+});
+
 describe('额外的文件夹', () => {
   it('每个文件夹一个 --add-dir；没有时不出现', () => {
     const args = buildCliArgs({ settingsFile: 's.json', resume: 'id', addDirs: ['D:/my lib', '/docs'] });

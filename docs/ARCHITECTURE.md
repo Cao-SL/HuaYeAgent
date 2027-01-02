@@ -157,6 +157,7 @@ interface ToolContext {
 - 循环上限（默认 50 步）、单次工具超时、用户随时中断（AbortSignal 贯穿）。
 - 记忆（跨会话的短笔记）存在数据库里，分全局和项目两种范围，项目记忆记在父项目名下。带给模型的方式两种引擎不同：自研引擎放在每条用户消息的环境信息里，变了才再给一次（ADR 0002 第 4 节）；CLI 引擎每轮都给完整的环境信息，所以记忆放在系统提示词里，免得在续接的会话里越积越多。存和删的工具标记 `mainAgentOnly`，子代理拿不到。
 - 自动权限模式（`smart`）：规则判断器把它当作 `auto` 来判，结论相同。规则给出「询问」后，两种引擎都先走 `reviewAsk`（`packages/agent-core/src/review-ask.ts`），由宿主提供的 `AskReviewer`（`main/auto-review.ts`，每轮一个）调用判断器 `reviewAction`。判断器只看存下来的原始消息里用户的话和助手发起的调用，不看工具结果、助手的话、压缩摘要和别的会话送来的消息；任何失败都不放行。评测集和在线评测见 M7-07a。
+- 钩子：用户在设置里写的命令，存在 `AppSettings.hooks`，不读项目里的任何文件。宿主每轮建一个 `createRunHooks`（`main/hooks.ts`），用和 `shell` 工具同一个执行器运行，调用的信息只走环境变量。自研引擎在 `runToolCall` 和一轮将要结束的地方调用它；Claude CLI 引擎的「调用前」接在闸门里，「调用后」「一轮结束时」用 CLI 的 `PostToolUse`、`Stop` HTTP 钩子。顺序：规则判断 → 调用前的钩子 → 自动审核 / 审批 → 执行 → 调用后的钩子。「一轮结束时」的反馈存成带 `meta.hook` 的用户角色消息，各处都不把它当成用户说的话。
 - 语音输入：录音只在界面里做（`MediaRecorder` 录完，解码成 16 kHz 单声道 WAV），整段交给主进程的 `SpeechService`，再由 `packages/media` 的 `createTranscriber` 按协议发给设置里选定的服务商（OpenAI 协议走 `/audio/transcriptions`，Gemini 协议把音频随一句指令发给模型），录音不落盘。主窗口的权限由 `main/app-permissions.ts` 判断：只有应用自己的页面、只要声音时才放行麦克风，回复里的小页面拿不到；其余权限保持 Electron 的默认行为。
 - 会话内循环：`LoopService`（`main/loops.ts`）只把状态放在内存里，每个会话最多一个，应用退出就没有了。到点时走和用户发送相同的入口替用户发一条消息（消息带 `meta.loop`），会话正忙就等它空闲；从对话服务广播的 `run_end` 得知一轮结束。模型通过每轮动态信息里的 `loop` 知道自己在循环里，用 `schedule_wakeup` 决定下次时间或结束循环。
 - 章节：`mark_chapter` 只在结果里带一个 `chapter` 展示块，不另存。分隔线和目录都由界面从当前分支的消息里算出来，所以切换分支、编辑重发之后自然跟着变。

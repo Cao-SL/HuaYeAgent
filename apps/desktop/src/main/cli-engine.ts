@@ -1,7 +1,8 @@
-import { canSendToCli, isAttachment, isCliArtifact, isSteeredResult, runClaudeCli, type ClaudeCliParams, type ClaudeCliResult, type CliCommand, type CliSessionState, type CliThinking, type GateCall, type GateDecision } from '@huaye/claude-cli';
-import { ANTHROPIC_STYLE, askReason, diffContext, memorySection, reminderBlock, reviewAsk, type AgentDeps, type HarnessProfile, type StepInterrupter, type Tool, type ToolOutput } from '@huaye/agent-core';
+import { canSendToCli, isAttachment, isCliArtifact, isSteeredResult, runClaudeCli, type ClaudeCliParams, type ClaudeCliResult, type CliCommand, type CliSessionState, type CliThinking, type FinishedCall, type GateCall, type GateDecision } from '@huaye/claude-cli';
+import { ANTHROPIC_STYLE, askReason, diffContext, memorySection, reminderBlock, reviewAsk, runAfterTool, runBeforeEnd, runBeforeTool, type AgentDeps, type BeforeEnd, type HarnessProfile, type StepInterrupter, type Tool, type ToolOutput } from '@huaye/agent-core';
 import {
   newId,
+  type ActionDescriptor,
   type AgentEvent,
   type ApprovalRequest,
   type CanonicalMessage,
@@ -93,6 +94,8 @@ export interface CliTurnParams {
   /** 立即插话；与自研引擎共用同一个打断器和队列 */
   interrupter: StepInterrupter;
   takeQueued(): Promise<CanonicalMessage[]>;
+  /** 「一轮结束时」的钩子；含义与自研引擎的同名参数相同 */
+  beforeEnd?: BeforeEnd;
   signal: AbortSignal;
   /** 越界与敏感目录检查；不要传带快照的包装 */
   fs: GuardedFs;
@@ -110,6 +113,8 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
   const ready = new Map<string, ToolOutput>();
   const outputs = new Map<string, ToolOutput>();
   const audits = new Map<string, number>();
+  /** 已放行的调用在闸门里算好的操作描述，留给执行后的钩子用。调用失败时 CLI 不会再来问，剩下的随这一轮结束丢弃 */
+  const allowed = new Map<string, ActionDescriptor>();
   let snapshots = Promise.resolve();
   /** 每次插话换一个：只停掉当时正在执行的宿主工具 */
   let step = new AbortController();
@@ -127,6 +132,9 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
   // 文件路径比较前都解析成了真实路径，配置目录也要同样解析：它在链接之下（macOS 的 /tmp）或是 Windows 短路径时，字面上对不上
   let configReal: Promise<string> | undefined;
   const realConfigDir = (): Promise<string> => (configReal ??= p.fs.resolve(p.configDir, 'read').catch(() => p.configDir));
+
+  // 子代理的调用不在界面上显示，不带调用 ID，钩子的提示就不会去找一个不存在的调用
+  const hookCall = (call: { id?: string; subagent: boolean }, action: ActionDescriptor) => ({ callId: call.subagent ? '' : (call.id ?? ''), action });
 
   const gate = async (call: GateCall, signal: AbortSignal): Promise<GateDecision> => {
     const described = describeCliCall(call, deps.tools, tools, deps.describeContext());
@@ -152,12 +160,16 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
     const decision: Decision = violation ? { verdict: 'deny', reason: violation } : deps.permissions.check(action, deps.permissionContext());
     const block = { type: 'tool_call' as const, id: call.id, name: call.name, input: call.input };
     // CLI 被停止时闸门的连接要等进程退出才断开，所以运行自己的信号也要看
-    const asked = decision.verdict === 'ask' ? await reviewAsk(deps, p.runId, { call: block, action, decision }, AbortSignal.any([p.signal, signal])) : null;
+    const interrupted = AbortSignal.any([p.signal, signal]);
+    // 顺序与自研引擎一致：规则拒绝的不跑钩子，钩子拦下的不再审核和审批
+    const hooked = decision.verdict === 'deny' ? null : await runBeforeTool(deps.hooks, hookCall(call, action), interrupted);
+    const asked = decision.verdict === 'ask' && hooked?.kind === 'pass' ? await reviewAsk(deps, p.runId, { call: block, action, decision }, interrupted) : null;
     const auditId = deps.audit?.(action, decision, block, asked && 'outcome' in asked ? asked.outcome : undefined);
     if (auditId !== undefined) audits.set(call.id, auditId);
     if (decision.verdict === 'deny') return deny(call.id, `操作被权限策略拒绝：${decision.reason}`);
 
-    if (asked?.kind === 'interrupted') return deny(call.id, '操作已取消', 'cancelled');
+    if (hooked?.kind === 'block') return deny(call.id, hooked.text);
+    if (hooked?.kind === 'interrupted' || asked?.kind === 'interrupted') return deny(call.id, '操作已取消', 'cancelled');
     if (asked?.kind === 'block') return deny(call.id, asked.text);
 
     if (asked?.kind === 'ask') {
@@ -201,7 +213,19 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
       ready.set(call.id, out);
     }
     if (host) approved.set(call.id, { cliName: call.cliName, input: call.input });
+    if (deps.hooks) allowed.set(call.id, action);
     return { allow: true };
+  };
+
+  const postTool = async (call: FinishedCall, signal: AbortSignal): Promise<string | null> => {
+    let action = call.id === undefined ? undefined : allowed.get(call.id);
+    if (call.id !== undefined) allowed.delete(call.id);
+    if (!action) {
+      const described = describeCliCall({ ...call, id: call.id ?? '' }, deps.tools, tools, deps.describeContext());
+      if (!described.ok) return null;
+      action = described.action;
+    }
+    return runAfterTool(deps.hooks, hookCall(call, action), signal);
   };
 
   const execute = async (callId: string, fullName: string): Promise<ToolOutput> => {
@@ -257,6 +281,8 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
       },
       signal: p.signal,
       gate,
+      ...(deps.hooks ? { postTool } : {}),
+      ...(p.beforeEnd ? { stop: (signal: AbortSignal) => runBeforeEnd(p.beforeEnd, signal) } : {}),
       emit,
       ...(p.baseEnv ? { baseEnv: p.baseEnv } : {}),
     });

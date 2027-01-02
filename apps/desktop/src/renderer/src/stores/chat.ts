@@ -12,6 +12,7 @@ import type {
 import { isAskUserTool } from '@huaye/shared';
 import { api } from '../lib/api';
 import { nextReviews, type CallReviews } from './call-reviews';
+import { nextHookNotes, NO_HOOK_NOTES, type HookNotes } from './hook-notes';
 import type { Attachment, BranchInfo } from '../../../shared/api';
 
 /** 没有审核过的会话共用同一个空对象，选择器的结果才稳定 */
@@ -73,6 +74,8 @@ interface ChatState {
   /** 自动模式的审核状态，见 call-reviews.ts */
   /** 按会话分开存：有的服务商（和演示模型）每个会话的调用编号都从头开始，混在一起会把别的会话的结论显示到这里 */
   reviews: Record<string, CallReviews>;
+  /** 会话 → 钩子的结果，见 hook-notes.ts。按会话分开存的原因同上 */
+  hookNotes: Record<string, HookNotes>;
   /** 最近一次运行的结束原因（用于错误提示） */
   lastEnd: Record<string, { reason: string; error?: string } | undefined>;
   /** 会话 → 排队中的输入（按发送顺序） */
@@ -112,6 +115,7 @@ export const useChat = create<ChatState>((set, get) => ({
   durations: {},
   failedCalls: {},
   reviews: {},
+  hookNotes: {},
   lastEnd: {},
   branches: {},
   queued: {},
@@ -202,6 +206,9 @@ export const useChat = create<ChatState>((set, get) => ({
     const reviewed = s.reviews[cid] ?? NO_REVIEWS;
     const reviews = nextReviews(reviewed, e);
     if (reviews !== reviewed) set({ reviews: { ...s.reviews, [cid]: reviews } });
+    const noted = s.hookNotes[cid] ?? NO_HOOK_NOTES;
+    const hookNotes = nextHookNotes(noted, e);
+    if (hookNotes !== noted) set({ hookNotes: { ...s.hookNotes, [cid]: hookNotes } });
     if (e.type === 'auto_review' && !e.outcome && (e.callId in s.durations || s.failedCalls[e.callId])) {
       // 开始审核说明这是一次新的调用。编号和以前某次调用重复时，那次的耗时和成败不能算在它头上
       const { [e.callId]: _duration, ...durations } = s.durations;
@@ -338,6 +345,11 @@ export function indexToolResults(messages: CanonicalMessage[]): Map<string, Tool
     for (const b of m.content) if (b.type === 'tool_result') map.set(b.callId, b);
   }
   return map;
+}
+
+/** 用户说的话，包括循环替用户发的；「一轮结束时」钩子的输出不算 */
+export function isUserTurn(m: CanonicalMessage): boolean {
+  return m.role === 'user' && !m.meta?.hook && !isToolResultMessage(m);
 }
 
 /** 工具结果消息（role=tool，或旧数据中只含 tool_result 的 user 消息）不单独显示 */

@@ -17,3 +17,4 @@ export * from './visuals';
 export * from './chapters';
 export * from './loops';
 export * from './speech';
+export * from './hooks';

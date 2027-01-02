@@ -101,7 +101,7 @@ function blockText(b: ContentBlock): string {
 export function renderTranscript(messages: CanonicalMessage[], maxMessages: number): { text: string; shown: number; total: number } {
   const lines = messages.flatMap((m) => {
     const body = m.content.map(blockText).filter(Boolean).join('\n');
-    return body && m.role !== 'tool' ? [`${m.role === 'user' ? '用户' : '助手'}：${body}`] : [];
+    return body && m.role !== 'tool' ? [`${m.meta?.hook ? '钩子' : m.role === 'user' ? '用户' : '助手'}：${body}`] : [];
   });
   const out: string[] = [];
   let left = READ_MAX_CHARS;

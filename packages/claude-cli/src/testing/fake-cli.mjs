@@ -1,5 +1,7 @@
 // 假 CLI：按 FAKE_CLI_SCENARIO 指定的步骤输出事件、询问闸门，让进程管理可以离线测试。
 // 每收到一条用户消息，执行到下一个 { turn: true } 为止；没有后续步骤时等输入结束再退出，与真实 CLI 一致。
+// { stop: true } 是主代理要结束的地方：宿主注册了 Stop 钩子并要求继续时接着执行后面的步骤，否则输出 result、这一轮到此为止。
+// 工具成功后，宿主注册了 PostToolUse 时也去问一次；这两种请求和回答记在 FAKE_CLI_HOOK_DUMP 里。
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
@@ -70,6 +72,18 @@ const steps = JSON.parse(readFileSync(process.env.FAKE_CLI_SCENARIO, 'utf8'));
 /** 与 2.1.358 一致：被打断的调用由 CLI 补一条错误结果 */
 const REJECTED = "The user doesn't want to proceed with this tool use. The tool use was rejected.";
 
+/** 空响应、非 2xx、连不上都算没有意见，与官方文档的默认一致 */
+async function askHook(event, input, signal) {
+  const h = settings.hooks[event]?.[0].hooks[0];
+  if (!h) return null;
+  const body = { hook_event_name: event, session_id: 'sess-1', ...input };
+  const res = await fetch(h.url, { method: 'POST', headers: h.headers, body: JSON.stringify(body), signal }).catch(() => null);
+  const text = res?.ok ? await res.text() : '';
+  const reply = text ? JSON.parse(text) : null;
+  if (process.env.FAKE_CLI_HOOK_DUMP) appendFileSync(process.env.FAKE_CLI_HOOK_DUMP, `${JSON.stringify({ body, reply })}\n`);
+  return reply?.decision === 'block' ? reply.reason : null;
+}
+
 async function runGate(input, token, signal) {
   const res = await fetch(hook.url, {
     method: 'POST',
@@ -86,6 +100,7 @@ async function runTurn(signal) {
   const aborted = new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('interrupted')), { once: true }));
   aborted.catch(() => undefined);
   let finished = false;
+  let continued = false;
   /** 已发出、还没有结果的调用 */
   const open = new Set();
   const track = (e) => {
@@ -110,8 +125,23 @@ async function runTurn(signal) {
       if (step.stderr) process.stderr.write(step.stderr);
       if (step.sleep) await Promise.race([new Promise((r) => setTimeout(r, step.sleep)), aborted]);
       if (step.gate) {
-        const { token, ...input } = step.gate;
-        result(input.tool_use_id, await Promise.race([runGate(input, token, signal), aborted]));
+        // postId: false 模拟 PostToolUse 的请求里没有调用 ID
+        const { token, postId, ...input } = step.gate;
+        const r = await Promise.race([runGate(input, token, signal), aborted]);
+        if (!r.is_error) {
+          const { tool_use_id, ...rest } = input;
+          await Promise.race([askHook('PostToolUse', { ...rest, ...(postId === false ? {} : { tool_use_id }), tool_response: r.content }, signal), aborted]);
+        }
+        result(input.tool_use_id, r);
+      }
+      if (step.stop) {
+        const reason = await Promise.race([askHook('Stop', { stop_hook_active: continued }, signal), aborted]);
+        if (reason === null) {
+          print({ type: 'result', subtype: 'success', is_error: false, result: 'ok' });
+          while (steps.length && !steps.shift().turn);
+          return;
+        }
+        continued = true;
       }
       if (step.exit !== undefined) await quit(step.exit);
       finished = step.out?.type === 'result';

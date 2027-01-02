@@ -7,13 +7,15 @@ import { registerSender } from '../../lib/send-message';
 import { noticeSteerDeferred, steerQueued } from '../../lib/steer';
 import { formatDuration } from '../../lib/format';
 import { useActiveConversation, useApp, useIsFocusedSide, useScopedConversationId } from '../../stores/app';
-import { indexToolResults, isToolResultMessage, useChat } from '../../stores/chat';
+import { indexToolResults, isToolResultMessage, isUserTurn, useChat } from '../../stores/chat';
+import { placeTurnHooks } from '../../stores/hook-notes';
 import { Header } from './Header';
 import { useChanges } from '../../stores/changes';
 import { ApprovalCard } from './ApprovalCard';
 import { Composer, type ComposerHandle, type ComposerValue, type LoopRequest } from './Composer';
 import { APPEND_TO_COMPOSER_EVENT, type ComposerAppend } from './composer/append-text';
 import { ContextMeter } from './ContextMeter';
+import { HookMessage, TurnHookNotes } from './HookNotes';
 import { AssistantMessage, LiveAssistant, UserMessage, WorkingIndicator, type BranchControl } from './Messages';
 import type { ToolContextInfo } from './tool-status';
 import { useTurnChanges } from './turn-changes-store';
@@ -62,14 +64,14 @@ function placeBranches(
     const start = anchor === '^' ? 0 : messages.findIndex((m) => m.id === anchor) + 1;
     const first = start > 0 || anchor === '^' ? messages[start] : undefined;
     if (!first) continue;
-    if (first.role === 'user' && !isToolResultMessage(first)) {
+    if (isUserTurn(first)) {
       out.set(first.id, { anchor, info });
       continue;
     }
     let last: CanonicalMessage | undefined;
     for (let i = start; i < messages.length; i++) {
       const m = messages[i]!;
-      if (m.role === 'user' && !isToolResultMessage(m)) break;
+      if (isUserTurn(m)) break;
       if (m.role === 'assistant') last = m;
     }
     if (last) out.set(last.id, { anchor, info });
@@ -147,6 +149,8 @@ function MessageList({
   const durations = useChat((s) => s.durations);
   const failedCalls = useChat((s) => s.failedCalls);
   const reviews = useChat((s) => s.reviews[conversationId]);
+  const hookNotes = useChat((s) => s.hookNotes[conversationId]);
+  const callHooks = hookNotes?.calls;
   const loading = useChat((s) => s.loading[conversationId] && !s.messages[conversationId]);
   const results = useMemo(() => indexToolResults(messages), [messages]);
   const branchInfo = useChat((s) => s.branches[conversationId]);
@@ -174,7 +178,7 @@ function MessageList({
     [visible, results, merge, showThinking],
   );
   // 已经做完的消息拿不到 run，引用不变，就不会跟着流式输出重渲染
-  const settled = useMemo((): ToolContextInfo => ({ results, durations, failed: failedCalls, reviews }), [results, durations, failedCalls, reviews]);
+  const settled = useMemo((): ToolContextInfo => ({ results, durations, failed: failedCalls, reviews, hooks: callHooks }), [results, durations, failedCalls, reviews, callHooks]);
   const active: ToolContextInfo = { ...settled, run };
   const turnStart = useMemo(() => visible.findLastIndex((m) => m.role === 'user'), [visible]);
 
@@ -188,6 +192,7 @@ function MessageList({
   const runId = run?.runId;
   // 刷新窗口后可能先拿到改动、后知道还在运行；没结束的这一轮不显示汇总
   const changes = useMemo(() => placeTurnChanges(visible, (turns ?? []).filter((c) => c.runId !== runId)), [visible, turns, runId]);
+  const turnHooks = useMemo(() => placeTurnHooks(hookNotes?.turns, runId), [hookNotes?.turns, runId]);
   useEffect(() => {
     if (!busy) void useTurnChanges.getState().refresh(conversationId);
   }, [conversationId, busy]);
@@ -222,7 +227,7 @@ function MessageList({
   const content = useFollowGrowth(
     scroll.ref,
     scroll.atBottom,
-    [...(run?.approvals.map((a) => a.id) ?? []), ...[...changes.values()].map((c) => c.runId), ...widgets].join(),
+    [...(run?.approvals.map((a) => a.id) ?? []), ...[...changes.values()].map((c) => c.runId), ...[...turnHooks.values()].map((h) => `hook:${h.runId}`), ...widgets].join(),
   );
 
   return (
@@ -237,7 +242,9 @@ function MessageList({
         )}
         {visible.map((m, i) => (
           <Fragment key={m.id}>
-          {m.role === 'user' ? (
+          {m.meta?.hook ? (
+            <HookMessage message={m} />
+          ) : m.role === 'user' ? (
             <UserMessage
               key={m.id}
               message={m}
@@ -268,6 +275,7 @@ function MessageList({
               onContinue={!busy && m.id === lastAssistantId ? onContinue : undefined}
             />
           )}
+          {turnHooks.has(m.id) && <TurnHookNotes {...turnHooks.get(m.id)!} />}
           {m.id === dividerAfter && <ContextDivider conversationId={conversationId} disabled={busy} />}
           </Fragment>
         ))}
@@ -410,7 +418,7 @@ export function ChatView(): ReactElement {
   };
 
   const editLast = () => {
-    const last = [...messages].reverse().find((m) => m.role === 'user' && !isToolResultMessage(m));
+    const last = messages.findLast(isUserTurn);
     if (last && !last.meta?.loop && !run) setEditingId(last.id);
   };
 

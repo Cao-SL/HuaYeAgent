@@ -1,6 +1,6 @@
 import type { BrowserWindow, WebContents } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MEMORY_MAX_PER_SCOPE, SPEECH_MAX_BYTES, type MemoryRecord } from '@huaye/shared';
+import { HOOK_COMMAND_MAX, HOOK_MAX_RULES, HOOK_TIMEOUT_MAX_SEC, MEMORY_MAX_PER_SCOPE, SPEECH_MAX_BYTES, type HookRule, type MemoryRecord } from '@huaye/shared';
 import { Store } from '@huaye/storage';
 import type { EventName } from '../shared/api';
 
@@ -121,6 +121,41 @@ it('自动模式和审核用的模型能存进设置；不认识的模式拒绝'
   await call('settings.update', { reviewProviderId: undefined, reviewModel: undefined });
   expect(store.getSettings().reviewModel).toBeUndefined();
   await expect(call('settings.update', { defaultMode: 'other' })).rejects.toThrow();
+});
+
+describe('钩子的设置', () => {
+  const hook: HookRule = { id: 'h1', enabled: true, event: 'before_tool', match: 'write', command: 'npm run fmt', projectId: 'p', timeoutSec: 30 };
+  const save = (...hooks: unknown[]) => call('settings.update', { hooks });
+
+  it('合格的能存，命令去掉首尾空白；可以清空', async () => {
+    const end = { id: 'h2', enabled: false, event: 'turn_end', match: 'any', command: '  npm test\n' };
+    await save(hook, end);
+    expect(store.getSettings().hooks).toEqual([hook, { ...end, command: 'npm test' }]);
+    await save();
+    expect(store.getSettings().hooks).toEqual([]);
+  });
+
+  it.each<[string, object]>([
+    ['空命令', { command: '  ' }],
+    ['命令太长', { command: 'x'.repeat(HOOK_COMMAND_MAX + 1) }],
+    ['不认识的时机', { event: 'session_start' }],
+    ['不认识的范围', { match: 'read' }],
+    ['超时为 0', { timeoutSec: 0 }],
+    ['超时太长', { timeoutSec: HOOK_TIMEOUT_MAX_SEC + 1 }],
+    ['超时不是整数', { timeoutSec: 1.5 }],
+    ['没有 ID', { id: '' }],
+  ])('拒绝：%s', async (_n, patch) => {
+    await expect(save({ ...hook, ...patch })).rejects.toThrow();
+    expect(store.getSettings().hooks).toBeUndefined();
+  });
+
+  it('拒绝重复的 ID 和过多的条数', async () => {
+    await expect(save(hook, hook)).rejects.toThrow();
+    const many = Array.from({ length: HOOK_MAX_RULES + 1 }, (_, i) => ({ ...hook, id: `h${i}` }));
+    await expect(save(...many)).rejects.toThrow();
+    await save(...many.slice(1));
+    expect(store.getSettings().hooks).toHaveLength(HOOK_MAX_RULES);
+  });
 });
 
 it('窗口带着删除的撤销提示关掉时，通知别的窗口收尾，之后不能再撤销', async () => {

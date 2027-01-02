@@ -25,6 +25,7 @@ import { renderProgressReminders } from './progress-reminders';
 import { loadedDeferredTools } from './tool-search';
 import type { ReviewOutcome } from './auto-review';
 import { askReason, reviewAsk, type AskReviewer } from './review-ask';
+import { runAfterTool, runBeforeEnd, runBeforeTool, type BeforeEnd, type ToolHooks } from './hooks';
 
 export interface AgentDeps<S> {
   provider: ModelProvider;
@@ -36,6 +37,8 @@ export interface AgentDeps<S> {
   requestApproval(req: ApprovalRequest, signal: AbortSignal): Promise<ApprovalResponse>;
   /** 自动模式：规则给出「询问」后先交给它。没有时一律问用户 */
   reviewer?: AskReviewer;
+  /** 用户配置的工具类钩子；子代理共用。没有适用的钩子时不给，调用就没有额外开销 */
+  hooks?: ToolHooks;
   /** 为某次工具调用构造执行上下文 */
   toolContext(call: ToolCallBlock, signal: AbortSignal, progress: (t: string) => void): ToolContext<S>;
   describeContext(): ToolDescribeContext;
@@ -76,6 +79,11 @@ export interface AgentRunParams {
   takeQueued?(): Promise<CanonicalMessage[]>;
   /** 立即插话：打断当前这一步（不结束整轮），取走排队消息后马上重新请求。子代理不传 */
   interrupter?: StepInterrupter;
+  /**
+   * 模型答完、也没有排队消息，这一轮就要正常结束时调用；返回消息就并入本轮，让模型接着做。
+   * 最多接着做几次由宿主控制。子代理不传：它的结束不是一轮的结束，只是主代理的一步。
+   */
+  beforeEnd?: BeforeEnd;
   signal: AbortSignal;
 }
 
@@ -357,8 +365,12 @@ async function runToolCall<S>(
   }
 
   const decision = deps.permissions.check(action, deps.permissionContext());
+  // 规则拒绝的不必再跑钩子。钩子排在审核和审批之前：它要拦的，就不用再花一次审核、打扰一次用户
+  const hookCall = { callId: call.id, action };
+  const hooked = decision.verdict === 'deny' ? null : await runBeforeTool(deps.hooks, hookCall, signal);
   // 先审核再记审计，审核的结论才能写进同一条记录
-  const asked = decision.verdict === 'ask' ? await reviewAsk(deps, runId, { call, action, decision }, signal) : null;
+  const asked =
+    decision.verdict === 'ask' && hooked?.kind === 'pass' ? await reviewAsk(deps, runId, { call, action, decision }, signal) : null;
   const auditId = deps.audit?.(action, decision, call, asked && 'outcome' in asked ? asked.outcome : undefined);
 
   if (decision.verdict === 'deny') {
@@ -366,7 +378,11 @@ async function runToolCall<S>(
     return fail(`操作被权限策略拒绝：${decision.reason}`);
   }
 
-  if (asked?.kind === 'interrupted') {
+  if (hooked?.kind === 'block') {
+    if (auditId !== undefined) deps.auditOutcome?.(auditId, 'denied');
+    return fail(hooked.text);
+  }
+  if (hooked?.kind === 'interrupted' || asked?.kind === 'interrupted') {
     if (auditId !== undefined) deps.auditOutcome?.(auditId, 'cancelled');
     if (params.signal.aborted) throw cancelledError();
     return fail(STEERED_TOOL);
@@ -418,7 +434,10 @@ async function runToolCall<S>(
     );
     const out = await withTimeout(tool.execute(input, ctx), tool.timeoutMs ?? DEFAULT_TOOL_TIMEOUT, ctrl.signal);
     if (auditId !== undefined) deps.auditOutcome?.(auditId, out.isError ? 'error' : 'ok');
-    return result(out);
+    if (out.isError) return result(out);
+    // 在工具自己的时限之外运行。这期间被打断也照常返回结果：操作已经生效，说成「未完成」模型会再做一遍
+    const feedback = await runAfterTool(deps.hooks, hookCall, signal);
+    return result(feedback === null ? out : { ...out, content: [...out.content, { type: 'text', text: feedback }] });
   } catch (e) {
     ctrl.abort();
     if (params.signal.aborted) {
@@ -579,6 +598,19 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
             usedTools && params.toolsEnabled !== false && announceNudges < MAX_ANNOUNCE_NUDGES && looksLikeUnfinishedAnnouncement(text);
           if (!announced) {
             if (stopReason === 'refusal') return finish('incomplete', '回复被模型的内容策略中止。');
+            // 放在排队消息和催促之后：那两种情况这一轮都还没到头，这时跑「结束时」的检查，查的是做了一半的东西
+            const more = await runBeforeEnd(params.beforeEnd, stepSignal);
+            if (params.signal.aborted) return finish('cancelled');
+            if (more) {
+              produced.push(more);
+              deps.emit({ type: 'message_end', runId, message: more });
+            }
+            // 钩子可能跑了几分钟，期间用户又说了话（或立即插话打断了钩子）：接着在这一轮里处理
+            const queued = params.beforeEnd ? await drainQueued() : false;
+            if (more || queued) {
+              retries = 0;
+              continue;
+            }
             return finish('done');
           }
           announceNudges++;
@@ -618,6 +650,8 @@ export async function runAgent<S>(deps: AgentDeps<S>, params: AgentRunParams): P
       // 插话点：工具都结束了、下一次请求还没发，此时追加的用户消息不会打断任何调用，协议上也合法
       await drainQueued();
     }
+    // 停止可能正好在最后一步的钩子运行时到达
+    if (params.signal.aborted) return finish('cancelled');
     return finish('max_steps', `已达到单轮最大步数（${maxSteps}），已暂停。可以发送「继续」让我接着做。`);
   } catch (e) {
     if (params.signal.aborted || (e instanceof Error && e.name === 'AbortError')) {

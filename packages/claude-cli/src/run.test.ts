@@ -195,6 +195,129 @@ describe('runClaudeCli', () => {
   });
 });
 
+describe('用户配置的钩子', () => {
+  const feedback = (text: string): CanonicalMessage => ({ ...user(`hook-${text}`, text), meta: { hook: { command: 'npm test' } } });
+  const answer = (id: string, text: string) => [{ out: wire.start(id) }, { out: wire.block(id, { type: 'text', text }) }, { out: wire.end('end_turn') }, { out: wire.stop() }];
+
+  /** 返回假 CLI 记下的请求和收到的回答 */
+  async function hooked(steps: object[], over: Partial<ClaudeCliParams>) {
+    const file = path.join(dir, 'hooks.jsonl');
+    const r = await run(steps, over, { FAKE_CLI_HOOK_DUMP: file });
+    const asked = (await readFile(file, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((l) => JSON.parse(l) as { body: Record<string, unknown>; reply: unknown });
+    return { ...r, asked };
+  }
+
+  it('不传时不注册，CLI 不会来问', async () => {
+    const { result, calls, asked } = await hooked([...call('t1', 'Edit', { file_path: 'a' }), ...answer('a', '好'), { stop: true }], {});
+    expect(result.reason).toBe('done');
+    expect(Object.keys(calls[0]?.settings.hooks as object)).toEqual(['PreToolUse']);
+    expect(asked).toEqual([]);
+  });
+
+  it('工具成功后：收到内部工具名，反馈交给 CLI；没有意见是空响应，没有调用 ID 也能处理', async () => {
+    const postTool = vi.fn<NonNullable<ClaudeCliParams['postTool']>>().mockResolvedValueOnce('格式不对').mockResolvedValue(null);
+    const { asked } = await hooked([...call('t1', 'Edit', { file_path: 'a' }), ...call('t2', 'Bash', { command: 'ls' }, { postId: false, agent_id: 'x' }), ...say('好')], { postTool });
+    expect(postTool.mock.calls.map((c) => c[0])).toEqual([
+      { id: 't1', name: 'edit_file', input: { path: 'a' }, cliName: 'Edit', subagent: false },
+      { name: 'shell', input: { command: 'ls' }, cliName: 'Bash', subagent: true },
+    ]);
+    expect(asked.map((a) => a.reply)).toEqual([{ decision: 'block', reason: '格式不对' }, null]);
+  });
+
+  it('工具被拒绝时不问；处理函数抛错当作没有意见', async () => {
+    const postTool = vi.fn(async () => Promise.reject(new Error('boom')));
+    const denied = await hooked([...call('t1', 'Bash', { command: 'ls' }), ...say('好')], { postTool, gate: async () => ({ allow: false, reason: '不行' }) });
+    expect(postTool).not.toHaveBeenCalled();
+    expect(denied.asked).toEqual([]);
+    const { result, asked } = await hooked([...call('t1', 'Bash', { command: 'ls' }), ...answer('a', '好'), { stop: true }], { postTool, stop: postTool });
+    expect(postTool).toHaveBeenCalledTimes(2);
+    expect(asked.map((a) => a.reply)).toEqual([null, null]);
+    expect(result.reason).toBe('done');
+  });
+
+  it('一轮结束时：反馈并入同一轮，排在刚结束的回答之后，会话可以续接', async () => {
+    const stop = vi.fn<NonNullable<ClaudeCliParams['stop']>>().mockResolvedValueOnce(feedback('测试没过')).mockResolvedValue(null);
+    const { result, events, calls, asked } = await hooked([...answer('a', '改完了'), { stop: true }, ...answer('b', '修好了'), { stop: true }], { stop });
+    expect(result).toMatchObject({ reason: 'done', steps: 2, session: { sessionId: 'sess-1', lastMessageId: result.messages[2]?.id } });
+    expect(result.messages).toMatchObject([
+      { role: 'assistant', content: [{ text: '改完了' }] },
+      { role: 'user', content: [{ text: '测试没过' }], meta: { hook: { command: 'npm test' } } },
+      { role: 'assistant', content: [{ text: '修好了' }] },
+    ]);
+    expect(events.flatMap((e) => (e.type === 'message_end' ? [e.message.id] : []))).toEqual(result.messages.map((m) => m.id));
+    expect(asked).toMatchObject([
+      { body: { stop_hook_active: false }, reply: { decision: 'block', reason: '测试没过' } },
+      { body: { stop_hook_active: true }, reply: null },
+    ]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('端点不支持流式时，回答也排在反馈之前', async () => {
+    const stop = vi.fn<NonNullable<ClaudeCliParams['stop']>>().mockResolvedValueOnce(feedback('没过')).mockResolvedValue(null);
+    const { result } = await hooked([{ out: wire.block('a', { type: 'text', text: '改完了' }) }, { stop: true }, { out: wire.block('b', { type: 'text', text: '修好了' }) }, { stop: true }], { stop });
+    expect(result.messages.map((m) => (m.content[0] as { text: string }).text)).toEqual(['改完了', '没过', '修好了']);
+  });
+
+  it('一轮结束的钩子运行期间停止：通知钩子，反馈不并入', async () => {
+    const ctrl = new AbortController();
+    let aborted = false;
+    const { result } = await hooked([...answer('a', '改完了'), { stop: true }, ...answer('b', '不该出现'), { stop: true }], {
+      signal: ctrl.signal,
+      stop: (signal) =>
+        new Promise((resolve) => {
+          signal.addEventListener('abort', () => {
+            aborted = true;
+            resolve(feedback('没过'));
+          });
+          ctrl.abort();
+        }),
+    });
+    expect(aborted).toBe(true);
+    expect(result.reason).toBe('cancelled');
+    expect(result.messages.some((m) => m.role === 'user')).toBe(false);
+  });
+
+  it('一轮结束的钩子运行期间插话：接着处理用户的话，反馈作废', async () => {
+    const interrupter = new StepInterrupter();
+    let first = true;
+    const { result, calls } = await hooked([...answer('a', '改完了'), { stop: true }, { turn: true }, ...answer('b', '好的'), { stop: true }], {
+      interrupter,
+      takeQueued: async () => [user('q1', '换个方向')],
+      stop: (signal) => {
+        if (!first) return Promise.resolve(null);
+        first = false;
+        return new Promise((resolve) => {
+          signal.addEventListener('abort', () => resolve(feedback('没过')));
+          interrupter.interrupt();
+        });
+      },
+    });
+    expect(result.reason).toBe('done');
+    expect(calls.map((c) => c.prompt)).toEqual(['你好', '换个方向']);
+    expect(result.messages.map((m) => m.id).includes('q1')).toBe(true);
+    expect(JSON.stringify(result.messages)).not.toContain('没过');
+  });
+
+  it('两个地址同样要令牌', async () => {
+    const { startGate } = await import('./gate');
+    const stop = vi.fn(async () => '没过');
+    const gate = await startGate(async () => ({ allow: true }), { stop, postTool: async () => null });
+    try {
+      for (const url of [gate.stopUrl!, gate.postToolUrl!]) {
+        const res = await fetch(url, { method: 'POST', headers: { authorization: 'Bearer wrong' }, body: '{"hook_event_name":"Stop"}' });
+        expect(res.status).toBe(403);
+      }
+      expect(stop).not.toHaveBeenCalled();
+      const ask = (body: string) => fetch(gate.stopUrl!, { method: 'POST', headers: { authorization: `Bearer ${gate.token}` }, body }).then((r) => r.text());
+      expect(await ask('{"hook_event_name":"Stop"}')).toContain('没过');
+      expect(await ask('{"hook_event_name":"SubagentStop"}')).toBe('');
+      expect(stop).toHaveBeenCalledTimes(1);
+    } finally {
+      await gate.close();
+    }
+  });
+});
+
 describe('附件与思考强度', () => {
   const image = (assetId: string) => ({ type: 'image' as const, mimeType: 'image/jpg', source: { kind: 'asset' as const, assetId } });
   const pdf = { type: 'file' as const, mimeType: 'application/pdf', name: 'a.pdf', source: { kind: 'asset' as const, assetId: 'pdf' } };

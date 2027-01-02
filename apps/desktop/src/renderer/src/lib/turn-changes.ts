@@ -48,6 +48,8 @@ export function placeTurnChanges(messages: CanonicalMessage[], changes: TurnChan
     last = undefined;
   };
   for (const m of messages) {
+    // 「一轮结束时」的钩子让 AI 接着做，还是同一轮，合计放在它真正结束的地方
+    if (m.meta?.hook) continue;
     if (m.role !== 'assistant') {
       close();
       continue;
