@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import {
   buildSystemPrompt,
   trailingAnswer,
@@ -34,7 +34,8 @@ import {
   type ToolOutput,
 } from '@huaye/agent-core';
 import { createPermissionChecker, suggestPattern } from '@huaye/permissions';
-import { containerExtraPath, createExecutor, createGuardedFs, detectShell } from '@huaye/sandbox';
+import { containerExtraPath, createExecutor, createGuardedFs, detectShell, RemoteConnectFailure, RemoteSessionError } from '@huaye/sandbox';
+import { remoteLocationOf, RemoteUnsupportedError, type RemoteProjects, type RemoteRuntime } from './remote-projects';
 import { createBuiltinTools, type ToolServices } from '@huaye/tools';
 import type { CliCommand, CliSessionState } from '@huaye/claude-cli';
 import {
@@ -61,6 +62,7 @@ import {
   type ResearchAvailability,
   type ResearchSummary,
   type TurnContext,
+  type GuardedFs,
 } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
 import {
@@ -148,6 +150,8 @@ export interface AgentServiceDeps {
   providers: ProviderService;
   assets: AssetStore;
   checkpoints: CheckpointManager;
+  /** 远程项目的连接；测试里不关心远程时可以不给，此时远程项目直接报「暂不支持」 */
+  remote?: RemoteProjects;
   media: MediaService;
   web: WebService;
   /** PDF 的文字提取和打印；测试里可以不给，这时读写 PDF 的功能不可用 */
@@ -162,7 +166,7 @@ export interface AgentServiceDeps {
   notify(title: string, body: string): void;
   extraTools?(): import('@huaye/agent-core').Tool<unknown, ToolServices>[];
   /** 主进程自己实现的工具（浏览器、后台任务、跨会话…），见 main/tools；两种引擎都能用 */
-  hostTools?(scope: { conversationId: string; projectId?: string; projectRoot: string | null }): import('@huaye/agent-core').Tool<unknown, ToolServices>[];
+  hostTools?(scope: { conversationId: string; projectId?: string; projectRoot: string | null; remote?: boolean }): import('@huaye/agent-core').Tool<unknown, ToolServices>[];
   /** 这个会话的后台命令有需要让模型知道的情况时，返回一段提醒 */
   backgroundReminder?(conversationId: string): string | null;
   /** 这个会话有循环在进行时，返回给模型的说明；toolName 是模型看到的 schedule_wakeup 的名字 */
@@ -449,7 +453,7 @@ export class AgentService {
     if (resp.choice === 'allow_session' || resp.choice === 'allow_always') {
       const conv = this.d.store.getConversation(request.conversationId);
       const project = conv?.projectId ? this.d.store.getProject(conv.projectId) : undefined;
-      const pattern = request.suggestedPattern ?? suggestPattern(request.action, project?.path ?? null);
+      const pattern = request.suggestedPattern ?? suggestPattern(request.action, remoteLocationOf(project)?.root ?? project?.path ?? null);
       if (resp.choice === 'allow_session') {
         const list = this.sessionRules.get(request.conversationId) ?? [];
         list.push({ id: newId('srule'), effect: 'allow', pattern, scope: 'session', scopeId: request.conversationId, createdAt: Date.now() });
@@ -593,6 +597,19 @@ export class AgentService {
     return '';
   }
 
+  /** 远程项目的说明文件经文件接口读 */
+  private async loadRemoteMemory(fs: GuardedFs): Promise<string> {
+    for (const name of ['AGENTS.md', 'CLAUDE.md', '.huaye/instructions.md']) {
+      try {
+        return await fs.readText(name);
+      } catch (e) {
+        // 连接断了时不能当成「没有说明文件」继续跑：后面每个工具调用都会失败
+        if (e instanceof RemoteSessionError || e instanceof RemoteConnectFailure) throw e;
+      }
+    }
+    return '';
+  }
+
   private start(conv: ConversationRecord, opts: RunOptions): RunState {
     const runId = newId('run');
     const ctrl = new AbortController();
@@ -665,16 +682,31 @@ export class AgentService {
       return 'error';
     }
 
+    // 远程项目先连上：连不上时这一轮没法做任何事，直接把原因告诉用户
+    let remote: RemoteRuntime | null = null;
+    const remoteLocation = remoteLocationOf(project);
+    if (remoteLocation) {
+      try {
+        if (!this.d.remote) throw new RemoteUnsupportedError();
+        remote = await this.d.remote.runtime(remoteLocation);
+      } catch (e) {
+        emit({ type: 'run_start', runId, conversationId: conv.id });
+        this.saveError(conv.id, runId, (e as Error).message, emit);
+        return 'error';
+      }
+    }
+
     const settings = store.getSettings();
     const info = this.d.providers.modelInfo(providerId, model);
-    const projectRoot = project?.path ?? null;
+    // 远程项目时是远程的绝对路径（POSIX），下面凡是拿它做路径运算的地方都要按 POSIX 规则
+    const projectRoot = remote ? remote.root : (project?.path ?? null);
     const workspace = join(this.d.dataDir, 'workspace', conv.id);
     if (!projectRoot) mkdirSync(workspace, { recursive: true });
     const cwd = projectRoot ?? workspace;
     // 开跑时定下来：中途增删文件夹从下一轮起生效，免得同一轮里提示词、沙箱、权限各说各话
-    const extraDirs = projectRoot ? await usableExtraDirs(projectRoot, conv.extraDirs) : [];
+    const extraDirs = projectRoot && !remote ? await usableExtraDirs(projectRoot, conv.extraDirs) : [];
 
-    const baseFs = createGuardedFs({
+    const baseFs = remote && this.d.remote ? this.d.remote.fsOf(remote) : createGuardedFs({
       cwd,
       readRoots: [],
       writeRoots: projectRoot ? [projectRoot, ...extraDirs] : [workspace],
@@ -683,12 +715,21 @@ export class AgentService {
         await shell.trashItem(p);
       },
     });
-    const fs = projectRoot
-      ? this.d.checkpoints.wrapFs(baseFs, { conversationId: conv.id, runId, projectRoot })
+    // 检查点里记的项目位置：远程项目记位置串，撤销时据它找回远程的文件接口
+    const fs = projectRoot && project
+      ? this.d.checkpoints.wrapFs(baseFs, { conversationId: conv.id, runId, projectRoot: project.path })
       : baseFs;
     const shellInfo = detectShell();
     const sandbox = project?.sandbox ?? 'host-restricted';
-    const exec = projectRoot ? createExecutor(sandbox, { workspaceRoot: projectRoot, extraRoots: extraDirs }) : null;
+    const exec = remote && this.d.remote
+      ? this.d.remote.executorOf(remote)
+      : projectRoot
+        ? createExecutor(sandbox, { workspaceRoot: projectRoot, extraRoots: extraDirs })
+        : null;
+    // 权限判断要按远程的路径规则和主目录来：本机是 Windows 时，用本机的规则会把 /home/x 当成带盘符的路径
+    const checker = remote
+      ? createPermissionChecker({ platform: remote.platform, homeDir: remote.info.home, extraSensitivePaths: remote.deny })
+      : this.checker;
     const extraDirInfo = extraDirs.map((path, i) => ({ path, ...(sandbox === 'docker' ? { commandPath: containerExtraPath(i) } : {}) }));
 
     const imageAvailable = this.d.media.imageAvailable();
@@ -705,9 +746,10 @@ export class AgentService {
     });
     // MCP 工具数量和 schema 都不可控，一律 deferred，按需加载
     for (const t of this.d.extraTools?.() ?? []) tools.register({ ...t, loading: 'deferred' });
-    for (const t of this.d.hostTools?.({ conversationId: conv.id, projectId: project?.id, projectRoot: projectRoot ?? null }) ?? []) tools.register(t);
+    for (const t of this.d.hostTools?.({ conversationId: conv.id, projectId: project?.id, projectRoot: projectRoot ?? null, remote: !!remote }) ?? []) tools.register(t);
     const profile = selectProfile(model, provider.config.protocol);
-    const skillSource = this.d.skills.source(projectRoot);
+    // 项目里的技能要读本机目录，远程项目只有用户自己的技能
+    const skillSource = this.d.skills.source(remote ? null : projectRoot);
     const skills = skillSource.list();
     tools.register(createTodoWriteTool<ToolServices>());
     if (skills.length) tools.register(createSkillTool<ToolServices>(skillSource));
@@ -740,15 +782,23 @@ export class AgentService {
     let readState = this.readStates.get(conv.id);
     if (!readState) this.readStates.set(conv.id, (readState = new FileReadState()));
 
-    const memory = projectRoot ? await this.loadProjectMemory(projectRoot) : '';
+    let memory = '';
+    try {
+      memory = remote ? await this.loadRemoteMemory(baseFs) : projectRoot ? await this.loadProjectMemory(projectRoot) : '';
+    } catch (e) {
+      emit({ type: 'run_start', runId, conversationId: conv.id });
+      this.saveError(conv.id, runId, (e as Error).message, emit);
+      return 'error';
+    }
     const systemInput: SystemPromptInput = {
-      platform: process.platform,
+      platform: remote ? remote.platform : process.platform,
+      ...(remote ? { remoteHost: remote.label } : {}),
       projectRoot,
       projectName: project?.name,
       extraDirs: extraDirInfo,
       projectMemory: memory,
-      shell: projectRoot ? shellInfo : null,
-      sandboxLevel: projectRoot ? project?.sandbox : undefined,
+      shell: remote ? { kind: posix.basename(remote.info.shell) || 'sh', path: remote.info.shell } : projectRoot ? shellInfo : null,
+      sandboxLevel: projectRoot && !remote ? project?.sandbox : undefined,
       globalInstructions: settings.globalInstructions,
       custom: conv.systemPrompt,
       profile,
@@ -787,7 +837,7 @@ export class AgentService {
         })
       ).messages;
     const route = await this.chooseEngine(
-      { protocol: provider.config.protocol, modelId: model, engine: info.engine, sandbox: project?.sandbox },
+      { protocol: provider.config.protocol, modelId: model, engine: info.engine, sandbox: project?.sandbox, remote: !!remote },
       visibleHistory,
     );
     const isFirstExchange = history.filter((m) => m.role === 'user' && !isHostCheckMessage(m)).length === 1;
@@ -805,7 +855,8 @@ export class AgentService {
         .map((t): [string, string] => [t.name, toolSummary(t as Tool<unknown, unknown>)])
         .sort((a, b) => (a[0] < b[0] ? -1 : 1));
       const goal = this.goal(conv.id);
-      const git = isFirst && projectRoot ? (turnUser.meta?.context?.git ?? (await gitSnapshot(projectRoot))) : undefined;
+      // 远程项目的 Git 状态要在远程查，这里先不带（M7-13c）
+      const git = isFirst && projectRoot && !remote ? (turnUser.meta?.context?.git ?? (await gitSnapshot(projectRoot))) : undefined;
       const background = this.d.backgroundReminder?.(conv.id);
       const shownName = (name: string): string => (route.engine === 'cli' ? hostToolName(name) : externalName(profile, name));
       const readTool = info.capabilities.tools ? shownName(MEMORY_READ_TOOL) : undefined;
@@ -832,7 +883,7 @@ export class AgentService {
     const describeContext = (): ToolDescribeContext => ({
       cwd,
       projectRoot,
-      resolvePath: (p) => (/^([a-zA-Z]:[\\/]|[\\/])/.test(p) ? p : join(cwd, p)),
+      resolvePath: (p) => (remote ? (p.startsWith('/') ? p : posix.join(cwd, p)) : /^([a-zA-Z]:[\\/]|[\\/])/.test(p) ? p : join(cwd, p)),
     });
     const calls: CallLog = [];
     // 一轮一份：主代理和子代理共用计数，换着让子代理去试也算同一轮
@@ -845,7 +896,7 @@ export class AgentService {
       provider: (id) => this.d.providers.get(id),
       current: { providerId, model },
       projectRoot,
-      platform: process.platform,
+      platform: remote ? remote.platform : process.platform,
     });
     // 一轮一份：接着做的次数按轮计。副本里的会话按父项目算，与项目规则一致
     const hooks =
@@ -863,7 +914,7 @@ export class AgentService {
     const makeDeps = (rs: FileReadState,emitEvent: (e: AgentEvent) => void, registry: ToolRegistry<ToolServices>): AgentDeps<ToolServices> => ({
       provider,
       tools: registry,
-      permissions: this.checker,
+      permissions: checker,
       permissionContext,
       requestApproval: (request, signal) =>
         new Promise<ApprovalResponse>((resolve, reject) => {
@@ -1000,7 +1051,8 @@ export class AgentService {
         }),
       );
     }
-    if (project && this.d.autoVerify) {
+    // 自动验证靠开发服务器和预览，远程项目没有
+    if (project && this.d.autoVerify && !remote) {
       const state = this.d.autoVerify;
       const wrap = createAutoVerify<ToolServices>(() => state(project.id), (id) => externalName(profile, id));
       for (const t of tools.list()) tools.register(wrap(t));
@@ -1050,7 +1102,7 @@ export class AgentService {
         }),
         history: appendTurnNote(
           context ? withTurnContext(visible, context, previous) : visible,
-          project && this.d.autoVerify ? autoVerifyTurnNote(this.d.autoVerify(project.id), hostToolName) : null,
+          project && this.d.autoVerify && !remote ? autoVerifyTurnNote(this.d.autoVerify(project.id), hostToolName) : null,
         ),
         contextStart: this.contextStart(conv.id),
         session: store.getKv<CliSessionState | null>(cliSessionKey(conv.id), null),
@@ -1142,7 +1194,7 @@ export class AgentService {
 
   /** 决定本轮引擎。检测 CLI 和整理历史都有代价，只在确实可能走 CLI 时才做 */
   private async chooseEngine(
-    base: Pick<Parameters<typeof routeEngine>[0], 'protocol' | 'modelId' | 'engine' | 'sandbox'>,
+    base: Pick<Parameters<typeof routeEngine>[0], 'protocol' | 'modelId' | 'engine' | 'sandbox' | 'remote'>,
     visibleHistory: () => Promise<CanonicalMessage[]>,
   ): Promise<EngineRoute & { command?: CliCommand }> {
     const optimistic = routeEngine({ ...base, unsupportedAttachments: false, cli: 'ok' });

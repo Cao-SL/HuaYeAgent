@@ -15,6 +15,10 @@ const MAX_READ_LINES = 2000;
 const MAX_LINE_CHARS = 2000;
 const GLOB_LIMIT = 200;
 const GREP_DEFAULT_LIMIT = 250;
+/** 超过这个大小的文件不搜：多半是生成的产物或数据，整个读进来太慢 */
+const GREP_MAX_FILE_BYTES = 2 * 1024 * 1024;
+/** 文件接口支持成批读取时，一次最多要这么多个文件（实际返回多少由它按内容总量决定） */
+const GREP_BATCH_FILES = 200;
 
 function looksBinary(text: string): boolean {
   return text.slice(0, 8000).includes('\u0000');
@@ -370,17 +374,32 @@ export const grepTool = defineTool<GrepInput, ToolServices>({
       if (total >= skip && rows.length < limit) rows.push(row);
       total++;
     };
-    for (const f of files) {
+    // 每读一个文件都要一次往返的文件接口（远程）会提供成批读取；一批读回来的先放着，用到时取
+    const batch = new Map<number, string | null>();
+    const readAt = async (idx: number): Promise<string | null> => {
+      const f = files[idx]!;
+      if (ctx.fs.readMany) {
+        if (!batch.has(idx)) {
+          batch.clear();
+          const part = await ctx.fs.readMany(files.slice(idx, idx + GREP_BATCH_FILES).map((x) => x.abs), { maxBytes: GREP_MAX_FILE_BYTES });
+          part.forEach((r, k) => batch.set(idx + k, r.text));
+        }
+        return batch.get(idx) ?? null;
+      }
+      const st = await ctx.fs.stat(f.abs);
+      if (!st || st.type !== 'file' || st.size > GREP_MAX_FILE_BYTES) return null;
+      try {
+        return await ctx.fs.readText(f.abs);
+      } catch {
+        return null;
+      }
+    };
+    for (let idx = 0; idx < files.length; idx++) {
+      const f = files[idx]!;
       if (ctx.signal.aborted) break;
       if (rows.length >= limit) break;
-      const st = await ctx.fs.stat(f.abs);
-      if (!st || st.type !== 'file' || st.size > 2 * 1024 * 1024) continue;
-      let text: string;
-      try {
-        text = await ctx.fs.readText(f.abs);
-      } catch {
-        continue;
-      }
+      const text = await readAt(idx);
+      if (text === null) continue;
       if (looksBinary(text)) continue;
       const lines = text.split(/\r?\n/);
       const matched: number[] = [];

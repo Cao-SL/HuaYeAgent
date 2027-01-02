@@ -6,6 +6,7 @@ import type { MessageKey } from '../../i18n/core';
 
 const REASON: Record<EngineFallback, MessageKey> = {
   docker: 'engine.fallback.docker',
+  remote: 'engine.fallback.remote',
   attachments: 'engine.fallback.attachments',
   cli_missing: 'engine.fallback.missing',
   cli_outdated: 'engine.fallback.outdated',

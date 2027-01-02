@@ -98,6 +98,15 @@ describe('planLocalLink', () => {
     expect(await planLocalLink('../elsewhere/secret.txt', { workspace })).toMatchObject({ kind: 'reveal' });
   });
 
+  it('in a remote project only opens what lives in the local workspace', async () => {
+    // 生成的 PPT 在本机的会话工作目录里，照常打开
+    expect(await planLocalLink('汇报.pptx', { workspace, remote: true })).toEqual({ kind: 'open', abs: join(workspace, '汇报.pptx') });
+    // 指向远程文件的：本机上没有，或者碰巧有个同名的，都不碰
+    expect(await planLocalLink('src/missing.ts', { workspace, remote: true })).toEqual({ kind: 'remote' });
+    expect(await planLocalLink(join(outside, 'secret.txt'), { workspace, remote: true })).toEqual({ kind: 'remote' });
+    expect(await planLocalLink('https://example.com', { workspace, remote: true })).toEqual({ kind: 'ignored' });
+  });
+
   it('reports missing files and ignores non-local links', async () => {
     expect(await planLocalLink('nope.txt', { workspace })).toEqual({ kind: 'missing', abs: join(workspace, 'nope.txt'), path: 'nope.txt' });
     expect(await planLocalLink('https://example.com', { workspace })).toEqual({ kind: 'ignored' });

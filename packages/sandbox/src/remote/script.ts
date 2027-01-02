@@ -313,6 +313,25 @@ hy_w2() {
   return 1
 }
 
+hy_readmany() {
+  hy_cx=$1; hy_sep=$2; hy_max=$3; hy_left=$4; hy_first=1; shift 4
+  printf 'OK\n'
+  for hy_f do
+    hy_ec=
+    if ! hy_chk "$hy_cx" r "$hy_f" || [ ! -f "$R" ] || [ ! -r "$R" ]; then printf '\n%s s\n' "$hy_sep"; continue; fi
+    hy_o=$(hy_stat "$R" 2>/dev/null) || { printf '\n%s s\n' "$hy_sep"; continue; }
+    hy_sz=\${hy_o%% *}
+    case $hy_sz in ''|*[!0-9]*) printf '\n%s s\n' "$hy_sep"; continue;; esac
+    if [ "$hy_sz" -gt "$hy_max" ]; then printf '\n%s s\n' "$hy_sep"; continue; fi
+    if [ -z "$hy_first" ] && [ "$hy_sz" -gt "$hy_left" ]; then printf '\n%s m\n' "$hy_sep"; break; fi
+    hy_first=; hy_left=$((hy_left - hy_sz))
+    printf '\n%s f\n' "$hy_sep"
+    cat "$R"
+  done
+  hy_ec=
+  return 0
+}
+
 hy_cwd() {
   hy_chk "$1" r "$2" || return 1
   if [ ! -d "$R" ]; then hy_fail ENOENT; return 1; fi

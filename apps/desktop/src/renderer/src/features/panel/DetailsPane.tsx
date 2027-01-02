@@ -3,15 +3,17 @@ import { ScrollArea } from '@huaye/ui';
 import type { CanonicalMessage } from '@huaye/shared';
 import type { PrAvailability } from '../../../../shared/api';
 import { useT } from '../../i18n';
+import { isRemoteProject } from '../../lib/project-place';
 import { useActiveConversation, useCurrentProject } from '../../stores/app';
 import { useChat } from '../../stores/chat';
 import { useSession } from '../../stores/session';
 import { PrCard } from './PrCard';
+import { RemoteUnsupported } from './RemoteUnsupported';
 import { ChangesCard } from './details/ChangesCard';
 import { ContextCard } from './details/ContextCard';
 import { CardCollapseProvider, CardNote, DetailCard } from './details/DetailCard';
 import { EnvironmentCard, useConversationModel } from './details/EnvironmentCard';
-import { MemoryCard } from './details/MemoryCard';
+import { MemoryCard, RemoteMemoryCard } from './details/MemoryCard';
 import { PlanCard } from './details/PlanCard';
 
 const EMPTY: CanonicalMessage[] = [];
@@ -38,6 +40,7 @@ export function DetailsPane({ visible, projectId }: { visible: boolean; projectI
   const t = useT();
   const conv = useActiveConversation();
   const project = useCurrentProject();
+  const remote = isRemoteProject(project);
   const convId = conv?.id;
   const messages = useChat((s) => (convId ? (s.messages[convId] ?? EMPTY) : EMPTY));
   const model = useConversationModel(conv);
@@ -55,7 +58,14 @@ export function DetailsPane({ visible, projectId }: { visible: boolean; projectI
       <ScrollArea className="flex-1">
         <div className="flex min-w-0 flex-col gap-2 p-2">
           <EnvironmentCard conv={conv} project={project} model={model} messages={messages} visible={visible} />
-          {projectId && <PrSection key={projectId} projectId={projectId} conversationId={convId} />}
+          {projectId &&
+            (remote ? (
+              <DetailCard id="pr" title={t('details.pr')}>
+                <RemoteUnsupported compact feature="pr" />
+              </DetailCard>
+            ) : (
+              <PrSection key={projectId} projectId={projectId} conversationId={convId} />
+            ))}
           {conv ? (
             <>
               <ChangesCard conversationId={conv.id} visible={visible} />
@@ -67,7 +77,12 @@ export function DetailsPane({ visible, projectId }: { visible: boolean; projectI
               <CardNote>{t('details.noConversation')}</CardNote>
             </div>
           )}
-          {projectId && <MemoryCard key={`memory:${projectId}`} projectId={projectId} conversationId={convId ?? null} visible={visible} />}
+          {projectId &&
+            (remote ? (
+              <RemoteMemoryCard projectId={projectId} conversationId={convId ?? null} />
+            ) : (
+              <MemoryCard key={`memory:${projectId}`} projectId={projectId} conversationId={convId ?? null} visible={visible} />
+            ))}
         </div>
       </ScrollArea>
     </CardCollapseProvider>

@@ -12,12 +12,14 @@ import {
 } from '@huaye/ui';
 import { isMac, isWin, modKey } from '../../lib/api';
 import { PANE_ORDER, useApp, useCurrentProject, type PaneId } from '../../stores/app';
+import { isRemoteProject } from '../../lib/project-place';
 import { ResizeHandle } from '../../components/ResizeHandle';
 import { ChangesTab } from './ChangesTab';
 import { DeckTab } from './DeckTab';
 import { FilesTab } from './FilesTab';
 import { GitTab } from './GitTab';
 import { NoProject } from './shared';
+import { RemoteUnsupported } from './RemoteUnsupported';
 import { TerminalView } from './TerminalView';
 import { resizablePairs, resizeWeights } from './pane-layout';
 import { PANES } from './registry';
@@ -46,23 +48,27 @@ function ChangesHeader(): ReactElement | null {
   );
 }
 
-function PaneBody({ id, visible, projectId }: { id: PaneId; visible: boolean; projectId?: string }): ReactNode {
+/** remote：项目在 SSH 主机或 WSL 里。文件、终端、Git 在这里就换成说明，里面的组件不挂载，也就不会去调主进程 */
+function PaneBody({ id, visible, projectId, remote }: { id: PaneId; visible: boolean; projectId?: string; remote: boolean }): ReactNode {
   const view = useApp((s) => s.panel.changesView);
   const def = PANES[id];
   const t = useT();
   if (def.needsProject && !projectId) return <NoProject description={t(def.needsProject)} />;
   switch (id) {
     case 'changes':
+      if (view === 'git' && remote) return <RemoteUnsupported feature="git" />;
       return view === 'git' && projectId ? (
         <GitTab key={projectId} projectId={projectId} active={visible} />
       ) : (
         <ChangesTab active={visible} />
       );
     case 'files':
+      if (remote) return <RemoteUnsupported feature="files" />;
       return projectId ? <FilesTab key={projectId} projectId={projectId} /> : null;
     case 'deck':
       return <DeckTab active={visible} />;
     case 'terminal':
+      if (remote) return <RemoteUnsupported feature="terminal" />;
       return projectId ? <TerminalView projectId={projectId} /> : null;
     default: {
       const Body = def.Body;
@@ -200,6 +206,7 @@ export function PaneStack(): ReactElement {
   const filePath = useApp((s) => s.panel.filePath);
   const project = useCurrentProject();
   const projectId = project?.id;
+  const remote = isRemoteProject(project);
   const t = useT();
   const column = useRef<HTMLDivElement>(null);
   const refs = useRef<Partial<Record<PaneId, HTMLElement | null>>>({});
@@ -268,7 +275,7 @@ export function PaneStack(): ReactElement {
               onDragStart={startDrag}
             />
             <div className={cn('min-h-0 flex-1 flex-col', min ? 'hidden' : 'flex')}>
-              <PaneBody id={id} visible={open && !min} projectId={projectId} />
+              <PaneBody id={id} visible={open && !min} projectId={projectId} remote={remote} />
             </div>
           </section>
         );

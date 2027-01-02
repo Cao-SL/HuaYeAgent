@@ -28,6 +28,8 @@ export type LinkPlan =
   | { kind: 'reveal'; abs: string }
   /** path 是链接里写的路径，提示给用户看；abs 是解析结果 */
   | { kind: 'missing'; abs: string; path: string }
+  /** 项目在远程，链接指的多半是那边的文件：本机上打不开，也不该拿本机上碰巧同名的文件顶替 */
+  | { kind: 'remote' }
   | { kind: 'ignored' };
 
 /** Markdown 链接地址 → 本地路径；网页链接、未知协议返回 null */
@@ -78,10 +80,10 @@ async function looksText(abs: string, size: number): Promise<boolean> {
 }
 
 /**
- * 决定点击链接后怎么处理。相对路径按会话工作目录（项目根或 workspace）解析；
+ * 决定点击链接后怎么处理。相对路径按会话工作目录（项目根或 workspace）解析；远程项目不传 projectRoot、传 remote；
  * 比较前都解析真实路径，避免工作区里的符号链接把范围检查绕到外面去。
  */
-export async function planLocalLink(href: string, roots: { projectRoot?: string; workspace: string }): Promise<LinkPlan> {
+export async function planLocalLink(href: string, roots: { projectRoot?: string; workspace: string; remote?: boolean }): Promise<LinkPlan> {
   const p = parseLocalHref(href);
   if (p === null) return { kind: 'ignored' };
   const base = roots.projectRoot ?? roots.workspace;
@@ -94,12 +96,14 @@ export async function planLocalLink(href: string, roots: { projectRoot?: string;
   try {
     real = await realpath(abs);
   } catch {
-    return { kind: 'missing', abs, path: p };
+    return roots.remote ? { kind: 'remote' } : { kind: 'missing', abs, path: p };
   }
   const st = await stat(real);
   const project = roots.projectRoot ? await canonical(roots.projectRoot) : undefined;
   const inProject = project !== undefined && isWithin(project, real);
   const inWorkspace = isWithin(await canonical(roots.workspace), real);
+  // 远程项目里只有会话工作目录是本机的（生成的图片、PPT 存在那里），别处的一律不碰
+  if (roots.remote && !inWorkspace) return { kind: 'remote' };
 
   if (st.isDirectory() || (!inProject && !inWorkspace)) return { kind: 'reveal', abs: real };
   const ext = extname(real).toLowerCase();

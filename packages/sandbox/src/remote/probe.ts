@@ -25,28 +25,34 @@ export interface ProbeOptions {
 
 export type ProbeResult = { ok: true; info: RemoteInfo } | { ok: false; error: RemoteConnectError };
 
+/** 在一条已有的会话上问远程的情况。连不上时抛 RemoteConnectFailure */
+export async function readRemoteInfo(session: RemoteSession): Promise<RemoteInfo> {
+  // 纯文本回应：远程缺 base64 时也要能问出缺什么
+  const text = (await session.call('hy_info', [], { plain: true })).toString('utf8');
+  const values = new Map<string, string>();
+  for (const line of text.split('\n')) {
+    const space = line.indexOf(' ');
+    if (space > 0) values.set(line.slice(0, space), line.slice(space + 1).trim());
+  }
+  const get = (k: string): string => values.get(k) ?? '';
+  const info: RemoteInfo = {
+    os: get('os'),
+    arch: get('arch'),
+    home: get('home'),
+    shell: get('shell'),
+    user: get('user'),
+    hostname: get('hostname'),
+    missing: session.missingCommands,
+  };
+  const git = get('git');
+  return git ? { ...info, git } : info;
+}
+
 /** 连一次远程，报告它的情况；连不上时给出归好类的原因。不会抛错 */
 export async function probeRemote(transport: RemoteTransport, opts: ProbeOptions = {}): Promise<ProbeResult> {
   const session = new RemoteSession({ transport, connectTimeoutMs: opts.timeoutMs, requestTimeoutMs: opts.timeoutMs });
   try {
-    const text = (await session.call('hy_info', [], { plain: true })).toString('utf8');
-    const values = new Map<string, string>();
-    for (const line of text.split('\n')) {
-      const space = line.indexOf(' ');
-      if (space > 0) values.set(line.slice(0, space), line.slice(space + 1).trim());
-    }
-    const get = (k: string): string => values.get(k) ?? '';
-    const info: RemoteInfo = {
-      os: get('os'),
-      arch: get('arch'),
-      home: get('home'),
-      shell: get('shell'),
-      user: get('user'),
-      hostname: get('hostname'),
-      missing: session.missingCommands,
-    };
-    const git = get('git');
-    return { ok: true, info: git ? { ...info, git } : info };
+    return { ok: true, info: await readRemoteInfo(session) };
   } catch (e) {
     if (e instanceof RemoteConnectFailure) return { ok: false, error: e.connect };
     return { ok: false, error: { kind: 'unknown', detail: e instanceof Error ? e.message : String(e) } };

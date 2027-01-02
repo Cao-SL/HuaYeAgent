@@ -12,6 +12,8 @@ describe('routeEngine', () => {
     ['其他 Anthropic 协议模型手动开启', { modelId: 'deepseek-v4.1', engine: 'cli' }, { engine: 'cli' }],
     ['OpenAI 协议即使开启也不走 CLI', { protocol: 'openai', engine: 'cli' }, { engine: 'builtin' }],
     ['Docker 沙箱', { sandbox: 'docker' }, { engine: 'builtin', fallback: 'docker' }],
+    ['项目在远程主机上', { remote: true }, { engine: 'builtin', fallback: 'remote' }],
+    ['远程优先于 Docker：远程项目里沙箱设置不起作用', { remote: true, sandbox: 'docker' }, { engine: 'builtin', fallback: 'remote' }],
     ['带 CLI 传不了的附件', { unsupportedAttachments: true }, { engine: 'builtin', fallback: 'attachments' }],
     ['未安装', { cli: 'not_found' }, { engine: 'builtin', fallback: 'cli_missing' }],
     ['版本过低', { cli: 'too_old' }, { engine: 'builtin', fallback: 'cli_outdated' }],

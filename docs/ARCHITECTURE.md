@@ -230,7 +230,7 @@ interface SandboxExecutor {
 
 - 本机当前未安装 Docker，所以 host-restricted 必须完整可用；Docker 级别在检测到 Docker 时才可选。
 - 文件工具（GuardedFs）独立于 shell 沙箱：所有路径 `realpath` 后校验是否在允许根目录内，防止 `..` 与符号链接逃逸。
-- 远程（`packages/sandbox/src/remote`，ADR 0004）：项目在 SSH 主机或 WSL 里时，`GuardedFs` 和 `SandboxExecutor` 各有一个远程实现。文件操作走一条常驻的远程 `sh`（一行请求、一段 base64 回应，越界检查在远程和操作同一个请求里做）；每条命令单独启动一次 `ssh` / `wsl.exe`。启动参数里只有主机名（或发行版名）和端口，脚本、路径、内容都走标准输入。凭据和主机指纹全部留给系统的 `ssh`。
+- 远程（`packages/sandbox/src/remote`，ADR 0004）：项目在 SSH 主机或 WSL 里时，`GuardedFs` 和 `SandboxExecutor` 各有一个远程实现。文件操作走一条常驻的远程 `sh`（一行请求、一段 base64 回应，越界检查在远程和操作同一个请求里做）；每条命令单独启动一次 `ssh` / `wsl.exe`。启动参数里只有主机名（或发行版名）和端口，脚本、路径、内容都走标准输入。凭据和主机指纹全部留给系统的 `ssh`。项目记录的 `path` 存位置串（`ssh://主机[:端口]/绝对路径`、`wsl://发行版/绝对路径`），不加新列；主进程的 `remote-projects.ts` 按目标复用会话、缓存探测到的远程信息。远程项目只走自研引擎（`routeEngine` 的退回原因 `remote`），文件接口、执行器、权限判断、系统提示词、项目说明、检查点都换成远程的；凡是要本机目录的接口都经 `localProjectRoot()` 取，远程项目在那里报「暂不支持」，不会把远程路径当本机路径访问。
 
 ### 3.6 媒体生成（packages/media）
 

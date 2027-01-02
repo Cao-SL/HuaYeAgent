@@ -116,9 +116,13 @@ export function Field({
       </label>
       {children}
       {error ? (
-        <p className="text-xs text-danger">{error}</p>
+        <p id={htmlFor && `${htmlFor}-message`} className="text-xs text-danger">
+          {error}
+        </p>
       ) : hint ? (
-        <p className="text-xs text-tertiary">{hint}</p>
+        <p id={htmlFor && `${htmlFor}-message`} className="text-xs text-tertiary">
+          {hint}
+        </p>
       ) : null}
     </div>
   );

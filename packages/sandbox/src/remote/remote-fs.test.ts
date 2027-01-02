@@ -68,6 +68,13 @@ describe('createRemoteFs 的参数', () => {
     }
     await expect(fs.writeText('/home/me/.ssh/authorized_keys', 'x')).rejects.toThrow('敏感目录');
   });
+  it('不分大小写的禁止路径：换个大小写也拦住（WSL 里挂载的 Windows 盘）', async () => {
+    const fs = createRemoteFs({ ...base, denyPathsIgnoreCase: ['/mnt/c/Users/Me/.ssh'] });
+    for (const p of ['/mnt/c/Users/Me/.ssh/id_rsa', '/mnt/c/users/me/.SSH/id_rsa', '/mnt/C/USERS/ME/.ssh']) {
+      await expect(fs.readText(p)).rejects.toThrow('敏感目录');
+    }
+    expect(await fs.readMany!(['/mnt/c/users/me/.SSH/id_rsa'], { maxBytes: 100 })).toEqual([{ path: '/mnt/c/users/me/.SSH/id_rsa', text: null }]);
+  });
   it('敏感目录按远程主目录计算', () => {
     const list = remoteSensitivePaths('/home/me');
     expect(list).toEqual(expect.arrayContaining(['/home/me/.ssh', '/home/me/.docker/config.json', '/etc/shadow']));
@@ -110,6 +117,43 @@ for d in node_modules/pkg dist .git coverage src/build; do mkdir -p "ws/$d"; pri
     expect(await fs.resolve('src/../src/a.ts', 'read')).toBe(`${ws}/src/a.ts`);
     expect(await fs.resolve('not/yet', 'write')).toBe(`${ws}/not/yet`);
     expect(await fs.resolve('.', 'read')).toBe(ws);
+  });
+
+  it('readMany：一次读一批，读不了的给 null，顺序和给的一致', async () => {
+    script(`printf 'line1\\nline2' >ws/m1.txt; printf '中文\\n' >ws/m2.txt; : >ws/m-empty.txt; printf '012345678901' >ws/m-big.txt; mkdir -p ws/m-dir`);
+    const paths = ['m1.txt', 'no-such.txt', 'm2.txt', 'm-empty.txt', 'm-big.txt', 'm-dir', '../outside/secret.txt', `${home}/.ssh/id_rsa`, 'src/a.ts'];
+    const got = await make({ readRoots: [] }).readMany!(paths, { maxBytes: 11 });
+    // 敏感目录在发请求之前就拦下了，它和后面的留到下一次：返回的是前面一段
+    expect(got).toEqual([
+      { path: 'm1.txt', text: 'line1\nline2' },
+      { path: 'no-such.txt', text: null },
+      { path: 'm2.txt', text: '中文\n' },
+      { path: 'm-empty.txt', text: '' },
+      { path: 'm-big.txt', text: null },
+      { path: 'm-dir', text: null },
+      { path: '../outside/secret.txt', text: 'outside' },
+    ]);
+    expect(await make({ readRoots: [] }).readMany!(paths.slice(7), { maxBytes: 100 })).toEqual([
+      { path: `${home}/.ssh/id_rsa`, text: null },
+      { path: 'src/a.ts', text: 'export const a = 1;\n' },
+    ]);
+    // 读取受限时，范围外的文件算跳过，不报错
+    expect(await fs.readMany!(['../outside/secret.txt', 'm1.txt'], { maxBytes: 100 })).toEqual([
+      { path: '../outside/secret.txt', text: null },
+      { path: 'm1.txt', text: 'line1\nline2' },
+    ]);
+    script('rm -rf ws/m1.txt ws/m2.txt ws/m-empty.txt ws/m-big.txt ws/m-dir');
+  });
+
+  it('readMany：内容总量到上限就停，调用方接着要剩下的', async () => {
+    // 每个 1.5 MB，上限 4 MB：第一次只回得来两个
+    script(`i=0; while [ $i -lt 3 ]; do head -c 1572864 /dev/zero | tr '\\0' "$i" >ws/big$i.txt; i=$((i+1)); done`);
+    const paths = ['big0.txt', 'big1.txt', 'big2.txt'];
+    const first = await fs.readMany!(paths, { maxBytes: 2 * 1024 * 1024 });
+    expect(first.map((r) => [r.path, r.text?.length, r.text?.[0]])).toEqual([['big0.txt', 1572864, '0'], ['big1.txt', 1572864, '1']]);
+    const rest = await fs.readMany!(paths.slice(first.length), { maxBytes: 2 * 1024 * 1024 });
+    expect(rest.map((r) => [r.path, r.text?.length, r.text?.[0]])).toEqual([['big2.txt', 1572864, '2']]);
+    script('rm -f ws/big0.txt ws/big1.txt ws/big2.txt');
   });
 
   it('越界被拦：..、绝对路径、名字相似的兄弟目录', async () => {

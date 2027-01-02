@@ -3,8 +3,10 @@ import { ArrowLeft, ArrowRight, CircleAlert, ExternalLink, Globe, RotateCw, X } 
 import { Button, EmptyState, IconButton, Input, toast } from '@huaye/ui';
 import type { BrowserState } from '../../../../shared/api';
 import { api, isMac, onEvent } from '../../lib/api';
-import { useApp } from '../../stores/app';
+import { isRemoteProject } from '../../lib/project-place';
+import { useApp, useCurrentProject } from '../../stores/app';
 import { useT } from '../../i18n';
+import { RemoteUnsupported } from './RemoteUnsupported';
 import { attempt } from './shared';
 import { DevServerSection } from './browser/DevServerSection';
 import { useNativeView } from './browser/use-native-view';
@@ -25,6 +27,8 @@ export function BrowserPane({ visible, projectId }: { visible: boolean; projectI
   const address = useRef<HTMLInputElement>(null);
   const slot = useRef<HTMLDivElement>(null);
   const t = useT();
+  // 网页本身照常能看，只是没有开发服务器
+  const remote = isRemoteProject(useCurrentProject());
   const blank = !state.url;
   const covered = useNativeView(slot, visible && !blank && !state.error);
 
@@ -113,10 +117,17 @@ export function BrowserPane({ visible, projectId }: { visible: boolean; projectI
         {state.loading && <div role="progressbar" aria-label={t('browser.loading')} className="absolute inset-x-0 bottom-0 h-0.5 animate-pulse bg-accent motion-reduce:animate-none" />}
       </div>
 
-      {projectId && <DevServerSection key={projectId} projectId={projectId} visible={visible} />}
+      {projectId &&
+        (remote ? (
+          <div className="shrink-0 border-b border-border px-3 py-2">
+            <RemoteUnsupported compact feature="devServer" />
+          </div>
+        ) : (
+          <DevServerSection key={projectId} projectId={projectId} visible={visible} />
+        ))}
 
       {blank ? (
-        <EmptyState className="flex-1" icon={<Globe />} title={t('browser.empty')} description={t(projectId ? 'browser.emptyDesc' : 'browser.emptyDescNoProject')} />
+        <EmptyState className="flex-1" icon={<Globe />} title={t('browser.empty')} description={t(projectId && !remote ? 'browser.emptyDesc' : 'browser.emptyDescNoProject')} />
       ) : state.error ? (
         <EmptyState
           className="flex-1"

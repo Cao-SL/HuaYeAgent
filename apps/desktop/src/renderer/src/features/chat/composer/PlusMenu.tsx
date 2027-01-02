@@ -111,6 +111,7 @@ export function PlusMenu({
   onModeChange,
   focusInput,
 }: {
+  /** 远程项目不传：引用文件、项目里的技能都用不了，和没有项目时一样 */
   projectId: string | undefined;
   onAttach(): void;
   onMention(): void;

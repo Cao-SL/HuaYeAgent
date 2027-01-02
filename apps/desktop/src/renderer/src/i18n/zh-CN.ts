@@ -27,6 +27,7 @@ import { orchestrationZh } from './parts/orchestration';
 import { researchZh } from './parts/research';
 import { documentsZh } from './parts/documents';
 import { visualsZh } from './parts/visuals';
+import { remoteZh } from './parts/remote';
 
 /**
  * 简体中文文案，是所有界面文案的唯一来源：新增 key 先加在这里，en-US 缺 key 会直接编译失败。
@@ -206,6 +207,7 @@ export const zhCN = {
   'engine.cli.hint': '由本机的 Claude CLI 运行',
   'engine.builtin': '内置引擎',
   'engine.fallback.docker': '项目使用 Docker 沙箱，Claude CLI 不支持，本轮改用内置引擎',
+  'engine.fallback.remote': '项目在远程主机上，Claude CLI 用不了，本轮改用内置引擎',
   'engine.fallback.attachments': '本轮消息带有 Claude CLI 无法读取的文件类型，已改用内置引擎',
   'engine.fallback.missing': '没有找到 Claude CLI，本轮改用内置引擎。可在「设置 → 模型」查看安装方法',
   'engine.fallback.outdated': 'Claude CLI 版本过低，本轮改用内置引擎。可在「设置 → 模型」查看更新方法',
@@ -898,4 +900,5 @@ export const zhCN = {
   ...orchestrationZh,
   ...researchZh,
   ...documentsZh,
+  ...remoteZh,
 } as const;

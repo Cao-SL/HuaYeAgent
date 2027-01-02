@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, onEvent } from '../../../lib/api';
+import { isRemoteProject } from '../../../lib/project-place';
+import { useApp } from '../../../stores/app';
 import { useDebouncedCallback } from '../../panel/shared';
 
-/** 当前项目的 Git 分支；不是仓库、游离 HEAD 或读取失败时为 undefined */
-export function useGitBranch(projectId: string | undefined): string | undefined {
+/** 项目的 Git 分支；不是仓库、游离 HEAD、读取失败，或者是远程项目时为 undefined */
+export function useGitBranch(id: string | undefined): string | undefined {
+  // 远程项目暂时查不了 Git：当作没有项目，就不会发请求
+  const remote = useApp((s) => isRemoteProject(s.projects.find((p) => p.id === id)));
+  const projectId = remote ? undefined : id;
   // 连同项目一起存：切换项目后、新结果回来前，不能把上一个项目的分支显示出来
   const [state, setState] = useState<{ projectId: string; branch?: string } | null>(null);
   const seq = useRef(0);

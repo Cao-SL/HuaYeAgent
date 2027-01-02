@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { CalendarClock, Archive, Blocks, FolderPlus, Images, PanelLeftClose, Search, Settings, SquarePen, X } from 'lucide-react';
+import { CalendarClock, Archive, Blocks, FolderPlus, Images, PanelLeftClose, Search, Server, Settings, SquarePen, X } from 'lucide-react';
 import { Button, IconButton, ScrollArea, cn, formatShortcut, toast } from '@huaye/ui';
 import { useShallow } from 'zustand/react/shallow';
 import { useT } from '../../i18n';
@@ -211,9 +211,14 @@ function SessionList(): ReactElement {
       <div className="flex flex-col items-start gap-2 px-2 py-2 text-xs text-tertiary">
         {t('sidebar.empty')}
         {projects.length === 0 && (
-          <Button size="sm" icon={<FolderPlus />} onClick={() => void openProjectFolder()}>
-            {t('common.openFolder')}
-          </Button>
+          <>
+            <Button size="sm" icon={<FolderPlus />} onClick={() => void openProjectFolder()}>
+              {t('common.openFolder')}
+            </Button>
+            <Button size="sm" icon={<Server />} onClick={() => useApp.getState().setConnectRemoteOpen(true)}>
+              {t('remote.connect')}
+            </Button>
+          </>
         )}
       </div>
     </>

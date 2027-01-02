@@ -9,6 +9,7 @@ import {
   SHEET_PREVIEW_ROWS,
   documentKindOf,
   type ApprovalRequest,
+  type GuardedFs,
   type DocumentPreview,
 } from '@huaye/shared';
 import { readDocx, readXlsx } from '@huaye/tools';
@@ -121,6 +122,21 @@ export async function readApprovalTarget(request: ApprovalRequest | undefined): 
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw e;
   }
+}
+
+/** 同上，项目在远程时经远程的文件接口读：审批里的路径是远程的，不能拿到本机上去找 */
+export async function readRemoteApprovalTarget(
+  fs: Pick<GuardedFs, 'stat' | 'readBytes'>,
+  request: ApprovalRequest | undefined,
+): Promise<{ content: string; binary: boolean; size: number } | null> {
+  const target = request?.action.kind === 'write' ? request.action.paths?.[0] : undefined;
+  if (!target || !target.startsWith('/')) throw new Error('approval has no file to preview');
+  const s = await fs.stat(target);
+  if (!s || s.type !== 'file') return null;
+  if (s.size > 5 * 1024 * 1024) return { content: '', binary: true, size: s.size };
+  const buf = Buffer.from(await fs.readBytes(target));
+  if (looksBinary(buf)) return { content: '', binary: true, size: s.size };
+  return { content: buf.toString('utf8'), binary: false, size: s.size };
 }
 
 async function readTextFile(abs: string): Promise<{ content: string; binary: boolean; size: number }> {

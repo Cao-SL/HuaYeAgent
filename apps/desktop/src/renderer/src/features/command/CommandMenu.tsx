@@ -29,6 +29,7 @@ import {
   Plug,
   Presentation,
   ScanSearch,
+  Server,
   Settings,
   ShieldCheck,
   Sun,
@@ -54,6 +55,7 @@ import { displayTitle } from '../../lib/format';
 import { api } from '../../lib/api';
 import { startCodeReview } from '../../lib/code-review';
 import { startInitInstructions } from '../../lib/init-instructions';
+import { projectPlace } from '../../lib/project-place';
 import { steerQueued } from '../../lib/steer';
 import { topProjects } from '../../lib/worktree';
 import { useActiveConversation, useApp } from '../../stores/app';
@@ -104,6 +106,13 @@ export function CommandMenu(): ReactElement {
             ? [{ id: 'open-window', label: t('split.openCurrentInWindow'), icon: <AppWindow {...ICON} />, keywords: ['window', 'xinchuangkou', '窗口'], onSelect: () => openInNewWindow(conv.id) }]
             : []),
           { id: 'open', label: t('command.openFolder'), icon: <FolderOpen {...ICON} />, shortcut: 'Mod+Shift+O', keywords: ['project', 'folder', 'xiangmu'], onSelect: () => runCommand('open-folder') },
+          {
+            id: 'connect-remote',
+            label: t('remote.connect.command'),
+            icon: <Server {...ICON} />,
+            keywords: ['remote', 'ssh', 'wsl', 'folder', 'yuancheng', '远程', '主机', '服务器'],
+            onSelect: () => app().setConnectRemoteOpen(true),
+          },
           {
             id: 'ppt',
             label: t('composer.cmd.ppt'),
@@ -281,16 +290,19 @@ export function CommandMenu(): ReactElement {
     if (projects.length) {
       result.push({
         heading: t('sidebar.projects'),
-        items: topProjects(projects).slice(0, 8).map((p) => ({
-          id: `project-${p.id}`,
-          label: p.name,
-          description: p.path,
-          icon: <FolderOpen {...ICON} />,
-          onSelect: () => {
-            app().newConversation(p.id);
-            requestAnimationFrame(focusComposer);
-          },
-        })),
+        items: topProjects(projects).slice(0, 8).map((p) => {
+          const place = projectPlace(p);
+          return {
+            id: `project-${p.id}`,
+            label: p.name,
+            description: place.text,
+            icon: place.kind === 'local' ? <FolderOpen {...ICON} /> : <Server {...ICON} />,
+            onSelect: () => {
+              app().newConversation(p.id);
+              requestAnimationFrame(focusComposer);
+            },
+          };
+        }),
       });
     }
 

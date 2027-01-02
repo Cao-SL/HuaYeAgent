@@ -1,5 +1,6 @@
 import { toast } from '@huaye/ui';
 import { t } from '../i18n/core';
+import { isRemoteProjectId } from '../stores/app';
 import { api } from './api';
 import { buildInitPrompt, findMemoryFiles } from './project-instructions';
 import { sendMessage } from './send-message';
@@ -16,9 +17,10 @@ export async function loadMemoryFiles(projectId: string): Promise<string[]> {
 export async function startInitInstructions(conversationId: string | null, projectId: string | null): Promise<void> {
   // 没有项目时 AI 读不到文件，说明文件也没有地方放
   if (!projectId) return void toast(t('init.needProject'));
-  let files: string[];
+  let files: string[] | null;
   try {
-    files = await loadMemoryFiles(projectId);
+    // 远程的文件暂时列不出来，由 AI 自己先看有没有
+    files = isRemoteProjectId(projectId) ? null : await loadMemoryFiles(projectId);
   } catch (e) {
     toast.error(t('details.memory.loadFailed'), { description: e instanceof Error ? e.message : String(e) });
     return;

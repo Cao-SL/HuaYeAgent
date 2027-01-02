@@ -30,6 +30,12 @@ export interface GuardedFs {
   rename(from: string, to: string): Promise<void>;
   /** 返回相对 cwd（或 opts.cwd）的匹配路径（/ 分隔），默认忽略 node_modules、.git 等 */
   glob(pattern: string | string[], opts?: { cwd?: string; limit?: number; dot?: boolean }): Promise<string[]>;
+  /**
+   * 可选：一次读一批文本文件。每读一个文件都要一次往返的实现（远程）才提供，给 grep 这类要扫很多文件的工具用。
+   * 按顺序返回 paths 里**前面若干个**的结果（至少一个，可能不是全部：一次返回的内容有总量上限），调用方从没返回的那个接着要。
+   * text 为 null 表示这个文件跳过了：不存在、不是普通文件、超过 maxBytes、读不了或不允许访问。
+   */
+  readMany?(paths: string[], opts: { maxBytes: number }): Promise<Array<{ path: string; text: string | null }>>;
 }
 
 export type ExecEvent =

@@ -5,7 +5,10 @@ import type { ToolServices } from '@huaye/tools';
 export interface HostToolScope {
   conversationId: string;
   projectId?: string;
+  /** 远程项目时是远程的绝对路径（POSIX），不能当本机路径用 */
   projectRoot: string | null;
+  /** 项目在 SSH 主机或 WSL 里。要用本机目录的工具（开发服务器、预览）对它不提供 */
+  remote?: boolean;
 }
 
 export type HostTool = Tool<unknown, ToolServices>;

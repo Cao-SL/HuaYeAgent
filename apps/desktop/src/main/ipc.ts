@@ -36,13 +36,16 @@ import {
   type PermissionMode,
   type QuestionResponse,
   type ThinkingEffort,
+  formatProjectLocation,
+  isRemoteProjectPath,
 } from '@huaye/shared';
 import { MemoryStoreError, type Store } from '@huaye/storage';
 import { API_SHAPE, EXTRA_DIRS_MAX, SIDE_HISTORY_LIMIT, SIDE_HISTORY_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type EventName, type HuayeApi, type HuayeEvents } from '../shared/api';
 import type { AgentService } from './agent-service';
 import type { AssetStore } from './assets';
 import type { CheckpointManager } from './checkpoints';
-import { createEntry, listDir, locateInProject, readApprovalTarget, readProjectFile, previewProjectDocument,
+import { createEntry, listDir, locateInProject, readApprovalTarget,
+  readRemoteApprovalTarget, readProjectFile, previewProjectDocument,
   readProjectPdf, renameEntry, searchFiles, writeProjectFile } from './files';
 import { planLocalLink } from './local-link';
 import { memoryOwnerId } from './memory-context';
@@ -67,6 +70,7 @@ import * as gh from './gh';
 import type { PrWatcher } from './pr-watch';
 import type { BrowserService } from './browser-service';
 import type { DevServers } from './dev-servers';
+import { localProjectRoot, localProjectRootOrNull, remoteLabel, remoteLocationOf, RemoteProblemError, type RemoteProjects } from './remote-projects';
 import type { QuickAskService } from './quick-ask';
 
 export interface IpcDeps {
@@ -89,6 +93,7 @@ export interface IpcDeps {
   quickAsk: QuickAskService;
   browser: BrowserService;
   devServers: DevServers;
+  remote: RemoteProjects;
   dataDir: string;
   getWindow(): BrowserWindow | null;
   /** 会话里还在等批准的请求 */
@@ -372,6 +377,15 @@ const SCHEMAS: Schemas = {
     remove: t(id),
     pickDir: t(z.object({ projectId: id, dirs: extraDirs }).strict().optional()),
   },
+  remote: {
+    wslDistros: none,
+    addProject: t(
+      z.union([
+        z.object({ kind: z.literal('ssh'), host: z.string().min(1).max(255), port: z.number().int().min(1).max(65535).optional(), path: z.string().min(1).max(4096) }).strict(),
+        z.object({ kind: z.literal('wsl'), distro: z.string().min(1).max(255), path: z.string().min(1).max(4096) }).strict(),
+      ]),
+    ),
+  },
   files: {
     list: t(id, relPath),
     read: t(id, relPath),
@@ -627,7 +641,8 @@ export function registerIpc(d: IpcDeps): void {
   const projectRoot = (projectId: string): string => {
     const p = store.getProject(projectId);
     if (!p) throw new Error(mt('error.projectMissing'));
-    return p.path;
+    // 远程项目没有本机目录：下面用到它的功能（文件、Git、终端等）对远程项目一律报「暂不支持」
+    return localProjectRoot(p);
   };
 
   /** 选一个要添加到会话的文件夹；取消返回 null */
@@ -757,7 +772,7 @@ export function registerIpc(d: IpcDeps): void {
       create: async (input) => {
         const s = store.getSettings();
         const project = input?.projectId ? store.getProject(input.projectId) : undefined;
-        const dirs = await localized(resolveExtraDirs(input?.extraDirs ?? [], project?.path));
+        const dirs = await localized(resolveExtraDirs(input?.extraDirs ?? [], localProjectRootOrNull(project) ?? undefined));
         const conv = store.createConversation({
           mode: project?.mode ?? s.defaultMode,
           providerId: project?.providerId ?? s.defaultProviderId,
@@ -791,7 +806,7 @@ export function registerIpc(d: IpcDeps): void {
       },
       addDir: async (cid, dir) => {
         const main = (c: ConversationRecord): string => {
-          const root = c.projectId ? store.getProject(c.projectId)?.path : undefined;
+          const root = c.projectId ? localProjectRootOrNull(store.getProject(c.projectId)) : null;
           if (!root) throw new ExtraDirError('noFolder', { dir: dir ?? '' });
           return root;
         };
@@ -901,6 +916,8 @@ export function registerIpc(d: IpcDeps): void {
           if (r.canceled || !r.filePaths[0]) return null;
           dir = r.filePaths[0];
         }
+        // 远程的位置串不能从这里进来：它没有经过连接检查
+        if (isRemoteProjectPath(dir)) throw new Error(mt('error.remoteOnlyViaConnect'));
         const name = dir.split(/[\\/]/).filter(Boolean).pop() ?? dir;
         const p = store.addProject({ name, path: dir, mode: store.getSettings().defaultMode });
         d.onProjectsChanged();
@@ -918,10 +935,32 @@ export function registerIpc(d: IpcDeps): void {
         return localized(resolveExtraDir(dir, projectRoot(extraFor.projectId), extraFor.dirs));
       },
     },
+    remote: {
+      wslDistros: () => d.remote.wslDistros(),
+      addProject: async (input) => {
+        const { path, ...target } = input;
+        try {
+          const { root } = await d.remote.checkFolder(target, path);
+          const location = formatProjectLocation({ ...target, root });
+          const name = root.split('/').filter(Boolean).pop() ?? remoteLabel({ ...target, root });
+          const project = store.addProject({ name, path: location, mode: store.getSettings().defaultMode });
+          d.onProjectsChanged();
+          return { ok: true, project };
+        } catch (e) {
+          if (e instanceof RemoteProblemError) return { ok: false, problem: e.problem, message: e.message, detail: e.detail };
+          throw e;
+        }
+      },
+    },
     files: {
       list: async (pid, dir) => listDir(projectRoot(pid), dir),
       read: async (pid, p) => readProjectFile(projectRoot(pid), p),
-      readForApproval: async (cid, requestId) => readApprovalTarget(d.pendingApprovals(cid).find((r) => r.id === requestId)),
+      readForApproval: async (cid, requestId) => {
+        const request = d.pendingApprovals(cid).find((r) => r.id === requestId);
+        const pid = store.getConversation(cid)?.projectId;
+        const location = remoteLocationOf(pid ? store.getProject(pid) : undefined);
+        return location ? readRemoteApprovalTarget(await d.remote.fs(location), request) : readApprovalTarget(request);
+      },
       readPdf: async (pid, p) => readProjectPdf(projectRoot(pid), p),
       previewDocument: async (pid, p) => previewProjectDocument(projectRoot(pid), p),
       write: async (pid, p, content) => writeProjectFile(projectRoot(pid), p, content),
@@ -941,9 +980,12 @@ export function registerIpc(d: IpcDeps): void {
       search: async (pid, q) => searchFiles(projectRoot(pid), q),
       openLink: async (cid, href) => {
         const conv = store.getConversation(cid);
-        const root = conv?.projectId ? store.getProject(conv.projectId)?.path : undefined;
-        const plan = await planLocalLink(href, { projectRoot: root, workspace: join(d.dataDir, 'workspace', cid) });
+        const project = conv?.projectId ? store.getProject(conv.projectId) : undefined;
+        const root = localProjectRootOrNull(project) ?? undefined;
+        const plan = await planLocalLink(href, { projectRoot: root, workspace: join(d.dataDir, 'workspace', cid), remote: !!remoteLocationOf(project) });
         switch (plan.kind) {
+          case 'remote':
+            return { action: 'remote' };
           case 'ignored':
             return { action: 'ignored' };
           case 'missing':
@@ -1088,7 +1130,7 @@ export function registerIpc(d: IpcDeps): void {
       reconnect: (mid) => d.mcp.reconnect(mid),
     },
     skills: {
-      list: async (pid) => d.skills.list(pid ? (store.getProject(pid)?.path ?? null) : null),
+      list: async (pid) => d.skills.list(pid ? localProjectRootOrNull(store.getProject(pid)) : null),
       openDir: async () => {
         mkdirSync(d.skills.userDir(), { recursive: true });
         await shell.openPath(d.skills.userDir());
@@ -1142,7 +1184,7 @@ export function registerIpc(d: IpcDeps): void {
         // 在副本里再开副本，仍然从原项目分出来，不一层套一层
         const parent = p?.parentId ? store.getProject(p.parentId) : p;
         if (!parent) throw new Error(mt('error.projectMissing'));
-        const wt = await createWorktree({ projectPath: parent.path, name: name ?? '', branchPrefix: store.getSettings().worktreeBranchPrefix });
+        const wt = await createWorktree({ projectPath: localProjectRoot(parent), name: name ?? '', branchPrefix: store.getSettings().worktreeBranchPrefix });
         const project = store.addWorktreeProject(parent.id, { name: wt.branch.split('/').pop() || wt.branch, path: wt.path, branch: wt.branch });
         d.onProjectsChanged();
         return { project, copied: wt.copied, skipped: wt.skipped };

@@ -16,6 +16,8 @@ export async function openLink(href: string): Promise<void> {
     if (r.action === 'panel') useApp.getState().openPanel('files', { filePath: r.path });
     else if (r.action === 'revealed') toast.info(t('link.revealed'));
     else if (r.action === 'missing') toast.error(t('link.missing', { path: r.path }));
+    // 生成的图片、PPT 在本机，照常打开；指向远程文件的在本机上找不到，也不该拿同名的本机文件顶替
+    else if (r.action === 'remote') toast(t('remote.link'));
   } catch (e) {
     toast.error(e instanceof Error ? e.message : String(e));
   }

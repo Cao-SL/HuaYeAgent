@@ -5,6 +5,7 @@ import type { CanonicalMessage, CliAvailability, ConversationRecord, EngineFallb
 import { useT, type MessageKey } from '../../../i18n';
 import { api, isMac } from '../../../lib/api';
 import { modeMeta } from '../../../lib/modes';
+import { projectPlace } from '../../../lib/project-place';
 import { homeProject } from '../../../lib/worktree';
 import { useApp } from '../../../stores/app';
 import { useGitBranch } from '../../chat/composer/use-git-branch';
@@ -15,6 +16,7 @@ import { currentEngine } from './details';
 
 const FALLBACK_REASON: Record<EngineFallback, MessageKey> = {
   docker: 'engine.fallback.docker',
+  remote: 'engine.fallback.remote',
   attachments: 'engine.fallback.attachments',
   cli_missing: 'engine.fallback.missing',
   cli_outdated: 'engine.fallback.outdated',
@@ -88,11 +90,13 @@ export function EnvironmentCard({
   const cli = useCliState(visible);
 
   const mode = modeMeta(conv?.mode ?? defaultMode);
-  const location = t(project?.sandbox === 'docker' ? 'composer.env.docker' : 'composer.env.host');
+  const place = project && projectPlace(project);
+  const remote = place !== undefined && place.kind !== 'local';
+  const location = remote ? place.label : t(project?.sandbox === 'docker' ? 'composer.env.docker' : 'composer.env.host');
   const modelName = record?.displayName || model.model;
   const route =
     provider && model.model
-      ? currentEngine(messages, { protocol: provider.protocol, modelId: model.model, engine: record?.engine, sandbox: project?.sandbox, cli })
+      ? currentEngine(messages, { protocol: provider.protocol, modelId: model.model, engine: record?.engine, sandbox: project?.sandbox, remote, cli })
       : undefined;
   const engineTip = !route
     ? undefined
@@ -105,24 +109,26 @@ export function EnvironmentCard({
   return (
     <DetailCard id="environment" title={t('details.env')}>
       <dl className="flex min-w-0 flex-col">
-        {project ? (
+        {project && place ? (
           <>
             <Row label={t('details.env.folder')} tip={project.name}>
               {project.name}
             </Row>
             <Row
               label={t('details.env.path')}
-              tip={project.path}
+              tip={place.text}
               action={
-                <IconButton
-                  size="sm"
-                  label={t(isMac ? 'common.showInFinder' : 'common.showInExplorer')}
-                  icon={<FolderOpen />}
-                  onClick={() => void attempt(() => api.system.showItemInFolder(project.path))}
-                />
+                remote ? undefined : (
+                  <IconButton
+                    size="sm"
+                    label={t(isMac ? 'common.showInFinder' : 'common.showInExplorer')}
+                    icon={<FolderOpen />}
+                    onClick={() => void attempt(() => api.system.showItemInFolder(project.path))}
+                  />
+                )
               }
             >
-              {project.path}
+              {place.text}
             </Row>
           </>
         ) : (

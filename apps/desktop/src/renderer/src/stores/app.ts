@@ -24,6 +24,7 @@ import {
   type SplitSide,
   type SplitState,
 } from '../lib/split';
+import { isRemoteProject } from '../lib/project-place';
 import { initialConversationId, isSecondaryWindow } from '../lib/window-scope';
 
 /** 右侧可以同时打开的面板。数组顺序就是从上到下的排列顺序 */
@@ -97,6 +98,8 @@ interface AppState extends SplitState {
   settingsTab: SettingsTab;
   commandOpen: boolean;
   shortcutsOpen: boolean;
+  /** 「连接远程文件夹」对话框 */
+  connectRemoteOpen: boolean;
   search: string;
 
   init(): Promise<void>;
@@ -145,6 +148,7 @@ interface AppState extends SplitState {
   closeSettings(): void;
   setCommandOpen(open: boolean): void;
   setShortcutsOpen(open: boolean): void;
+  setConnectRemoteOpen(open: boolean): void;
   setSearch(q: string): void;
 }
 
@@ -247,6 +251,7 @@ export const useApp = create<AppState>((set, get) => ({
   settingsTab: 'general',
   commandOpen: false,
   shortcutsOpen: false,
+  connectRemoteOpen: false,
   search: '',
 
   async init() {
@@ -479,6 +484,9 @@ export const useApp = create<AppState>((set, get) => ({
   setShortcutsOpen(open) {
     set({ shortcutsOpen: open });
   },
+  setConnectRemoteOpen(open) {
+    set({ connectRemoteOpen: open });
+  },
   setSearch(q) {
     set({ search: q });
   },
@@ -511,6 +519,11 @@ export function useIsFocusedSide(): boolean {
 export function useActiveConversation(): ConversationRecord | undefined {
   const id = useScopedConversationId();
   return useApp((s) => (id ? s.conversations.find((c) => c.id === id) : undefined));
+}
+
+/** 发请求之前用它判断：远程项目的文件、Git 等接口在主进程里会报「暂不支持」，不要去调 */
+export function isRemoteProjectId(projectId: string | null | undefined): boolean {
+  return !!projectId && isRemoteProject(useApp.getState().projects.find((p) => p.id === projectId));
 }
 
 export function useCurrentProject(): ProjectRecord | undefined {

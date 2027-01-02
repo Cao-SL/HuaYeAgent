@@ -30,6 +30,7 @@ import { DRAFT_GOAL, useSession } from '../../stores/session';
 import { useLoops } from '../../stores/loops';
 import type { QueuedItem } from '../../stores/chat';
 import { api, modKey } from '../../lib/api';
+import { isRemoteProject } from '../../lib/project-place';
 import { basename, displayTitle, fileToBase64, formatBytes } from '../../lib/format';
 import { useApp, useCurrentProject, useIsFocusedSide, useScopedConversationId } from '../../stores/app';
 import { openSideChat, useSideChat } from '../../stores/side-chat';
@@ -171,6 +172,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   focusedSide.current = useIsFocusedSide();
   const fileInput = useRef<HTMLInputElement>(null);
   const project = useCurrentProject();
+  const remote = isRemoteProject(project);
+  // 引用文件、项目里的技能要读项目文件夹，远程项目暂时做不到，和没有项目时一样处理
+  const localProjectId = remote ? undefined : project?.id;
   const modelRec = useModelRecord(model);
   const sendOnEnter = useApp((s) => s.settings.sendOnEnter);
   const steerKey = sendOnEnter ? `${modKey}+Enter` : `${modKey}+Shift+Enter`;
@@ -231,6 +235,13 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     if (props.autoFocus !== false && focusedSide.current) requestAnimationFrame(() => taRef.current?.focus());
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在切换会话时重置
   }, [draftKey]);
+
+  // 「连接远程文件夹」取消时不会换文件夹，标记要收回，否则之后切到别处会把这段草稿带过去。
+  // 连上时也会走到这里，但上面的 effect 先执行，草稿已经带走了
+  const connectRemoteOpen = useApp((s) => s.connectRemoteOpen);
+  useEffect(() => {
+    if (!connectRemoteOpen) carryDraft.current = false;
+  }, [connectRemoteOpen]);
 
   useEffect(() => {
     drafts.set(draftKey, text);
@@ -327,11 +338,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     if (!wantSkills) return setSkills(null);
     let alive = true;
     // 每次进入 /skills 现查：技能目录随时可能被用户改动
-    void api.skills.list(project?.id).then((list) => alive && setSkills(list));
+    void api.skills.list(localProjectId).then((list) => alive && setSkills(list));
     return () => {
       alive = false;
     };
-  }, [wantSkills, project?.id]);
+  }, [wantSkills, localProjectId]);
 
   /** 把输入框换成 value，光标放到末尾（进入参数输入时用） */
   const replaceText = (value: string) => {
@@ -526,13 +537,13 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   };
 
   const updateMention = (value: string, caret: number) => {
-    if (!project) return setMention(null);
+    if (!localProjectId) return setMention(null);
     const before = value.slice(0, caret);
     const m = /(^|\s)@([^\s@]*)$/.exec(before);
     if (!m) return setMention(null);
     const query = m[2]!;
     const start = caret - query.length - 1;
-    void api.files.search(project.id, query).then((items) => {
+    void api.files.search(localProjectId, query).then((items) => {
       setMention((cur) =>
         cur && cur.start !== start ? cur : { query, start, items: items.slice(0, 8), index: 0 },
       );
@@ -900,7 +911,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
             (running
               ? // 写进文字里的快捷键和快捷键表用同一种写法（macOS 上是 ⌘↩ 这类符号，不是 ⌘+Enter）
                 t('composer.placeholderRunning', { key: formatShortcut(sendOnEnter ? 'Mod+Enter' : 'Mod+Shift+Enter') })
-              : project
+              : localProjectId
                 ? t('composer.prompt.project')
                 : t('composer.prompt.chat'))
           }
@@ -1020,7 +1031,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
           />
           {voice.state.phase === 'idle' ? (
             <PlusMenu
-              projectId={project?.id}
+              projectId={localProjectId}
               onAttach={() => fileInput.current?.click()}
               onMention={insertMention}
               onCommand={(c) => applyCommand(c, true)}

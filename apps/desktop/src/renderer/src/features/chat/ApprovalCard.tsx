@@ -13,6 +13,7 @@ import {
 import type { ApprovalChoice, ApprovalRequest } from '@huaye/shared';
 import { api } from '../../lib/api';
 import { sameFile, shortenProjectPaths } from '../../lib/approval-preview';
+import { remotePlace } from '../../lib/project-place';
 import { asInput, toolPath } from '../../lib/tool-call';
 import { useApp } from '../../stores/app';
 import { useT } from '../../i18n';
@@ -39,7 +40,8 @@ export function ApprovalCard({ request, primary }: { request: ApprovalRequest; p
   const preview = useApprovalPreview(request, call);
   const root = useApp((s) => {
     const projectId = s.conversations.find((c) => c.id === request.conversationId)?.projectId;
-    return s.projects.find((p) => p.id === projectId)?.path;
+    const project = s.projects.find((p) => p.id === projectId);
+    return remotePlace(project)?.root ?? project?.path;
   });
   const paths = action.command ? [] : (action.paths ?? []);
   // 看得到改动时，标题里已有的路径不必再列一遍
