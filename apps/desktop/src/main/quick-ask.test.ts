@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_SETTINGS, type CanonicalMessage, type ChatRequest, type ContentBlock, type ConversationRecord, type ModelProvider, type StreamEvent } from '@huaye/shared';
+import { DEFAULT_SETTINGS, type CanonicalMessage, type ChatRequest, type ContentBlock, type ConversationRecord, type ExtraUsageInput, type ModelProvider, type StreamEvent } from '@huaye/shared';
 import type { HuayeEvents } from '../shared/api';
 import { buildTranscript, cleanSuggestion, lastRound, QuickAskService, sideSystemPrompt, visibleHistory, type QuickAskDeps } from './quick-ask';
 
@@ -118,6 +118,7 @@ type Reply = (req: ChatRequest, signal: AbortSignal) => AsyncIterable<StreamEven
 function setup(reply: Reply, settings: Partial<typeof DEFAULT_SETTINGS> = {}) {
   const requests: ChatRequest[] = [];
   const events: Array<HuayeEvents['side:event']> = [];
+  const usage: ExtraUsageInput[] = [];
   const provider: ModelProvider = {
     config: { id: 'p', name: 'p', protocol: 'anthropic', apiKey: 'k', enabled: true },
     listModels: async () => [],
@@ -136,6 +137,7 @@ function setup(reply: Reply, settings: Partial<typeof DEFAULT_SETTINGS> = {}) {
       getSettings: () => ({ ...DEFAULT_SETTINGS, ...settings }),
       getKv: (_key, fallback) => fallback,
       listMessages: () => [msg('user', '修一下登录'), msg('assistant', '修好了')],
+      addUsage: (u) => usage.push(u),
     },
     providers: {
       get: () => provider,
@@ -145,7 +147,7 @@ function setup(reply: Reply, settings: Partial<typeof DEFAULT_SETTINGS> = {}) {
     },
     emit: (e) => events.push(e),
   };
-  return { service: new QuickAskService(deps), requests, events };
+  return { service: new QuickAskService(deps), requests, events, usage };
 }
 
 async function* say(...parts: string[]): AsyncGenerator<StreamEvent> {
@@ -159,7 +161,28 @@ async function* hang(signal: AbortSignal): AsyncGenerator<StreamEvent> {
   yield { type: 'error', error: { kind: 'cancelled', message: 'cancelled', retryable: false } };
 }
 
+/** 先报用量再出文字，像真实的服务商 */
+async function* sayWithUsage(text: string): AsyncGenerator<StreamEvent> {
+  yield { type: 'usage', usage: { inputTokens: 120, outputTokens: 0, cacheReadTokens: 40 } };
+  yield { type: 'text_delta', text };
+  yield { type: 'usage', usage: { inputTokens: 0, outputTokens: 9 } };
+  yield { type: 'done', stopReason: 'end' };
+}
+
 describe('QuickAskService', () => {
+  it('旁聊和建议的用量记进流水，用途是 quick，模型是实际用的那个', async () => {
+    const side = setup(() => sayWithUsage('答'));
+    side.service.ask({ requestId: 'r', conversationId: 'c', question: 'q', history: [] });
+    await vi.waitFor(() => expect(side.events.at(-1)?.type).toBe('done'));
+    expect(side.usage).toEqual([
+      { conversationId: 'c', kind: 'quick', providerId: 'p', model: 'main-model', usage: { inputTokens: 120, outputTokens: 9, cacheReadTokens: 40, cacheWriteTokens: 0 } },
+    ]);
+
+    const hint = setup(() => sayWithUsage('补一个测试'), { titleModel: 'small' });
+    expect(await hint.service.suggestNext('c')).toBe('补一个测试');
+    expect(hint.usage.map((u) => [u.kind, u.model])).toEqual([['quick', 'small']]);
+  });
+
   it('旁聊：带上主会话内容和之前的问答，不带工具和思考，流式送出', async () => {
     const { service, requests, events } = setup(() => say('因为', 'token 过期'));
     service.ask({

@@ -186,9 +186,9 @@ describe('Store', () => {
 
     // 回退到 M6-13 那条之前再迁移；之后加的列先删掉，重放时才不会重复添加（之后的索引迁移带 IF NOT EXISTS，可重放）
     s.db.exec('ALTER TABLE models DROP COLUMN limit_overrides; ALTER TABLE models DROP COLUMN limits_source; ALTER TABLE models DROP COLUMN engine;');
-    s.db.exec('DROP TABLE memories; DROP TABLE scheduled_runs; DROP TABLE scheduled_tasks; ALTER TABLE conversations DROP COLUMN extra_dirs; ALTER TABLE projects DROP COLUMN branch; ALTER TABLE projects DROP COLUMN parent_id;');
+    s.db.exec('DROP TABLE usage_extra; DROP TABLE memories; DROP TABLE scheduled_runs; DROP TABLE scheduled_tasks; ALTER TABLE conversations DROP COLUMN extra_dirs; ALTER TABLE projects DROP COLUMN branch; ALTER TABLE projects DROP COLUMN parent_id;');
     s.db.exec('ALTER TABLE conversations DROP COLUMN archived_at; ALTER TABLE conversations DROP COLUMN unread;');
-    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 8}`);
+    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 9}`);
     migrate(s.db);
 
     expect(s.listModels(p.id).map((m) => m.id).sort()).toEqual(
@@ -374,9 +374,9 @@ describe('Store', () => {
 
   it('migration treats existing conversations as read and not archived', () => {
     const c = s.createConversation({ title: 'old' });
-    s.db.exec('DROP TABLE memories; DROP TABLE scheduled_runs; DROP TABLE scheduled_tasks; ALTER TABLE conversations DROP COLUMN extra_dirs; ALTER TABLE projects DROP COLUMN branch; ALTER TABLE projects DROP COLUMN parent_id;');
+    s.db.exec('DROP TABLE usage_extra; DROP TABLE memories; DROP TABLE scheduled_runs; DROP TABLE scheduled_tasks; ALTER TABLE conversations DROP COLUMN extra_dirs; ALTER TABLE projects DROP COLUMN branch; ALTER TABLE projects DROP COLUMN parent_id;');
     s.db.exec('ALTER TABLE conversations DROP COLUMN archived_at; ALTER TABLE conversations DROP COLUMN unread;');
-    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 4}`);
+    s.db.exec(`PRAGMA user_version = ${schemaVersion() - 5}`);
     migrate(s.db);
     expect(s.getConversation(c.id)).toEqual(c);
   });
@@ -444,6 +444,7 @@ describe('Store', () => {
         byDay: [],
         byModel: [],
         byConversation: [],
+        byKind: [],
       });
     });
 
@@ -456,6 +457,127 @@ describe('Store', () => {
       ]);
       expect(s.usageRequests(b).map((x) => x.model)).toEqual(['unknown', 'gpt']);
       expect(s.usageRequests(a, 1)).toHaveLength(1);
+    });
+
+    describe('不产生助手消息的请求（M7-18）', () => {
+      const ZERO = { cacheReadTokens: 0, cacheWriteTokens: 0 };
+      beforeEach(() => {
+        s.addUsage({ conversationId: a, kind: 'title', providerId: 'p1', model: 'small', usage: { inputTokens: 30, outputTokens: 4 }, at: T + HOUR });
+        s.addUsage({ conversationId: a, kind: 'subagent', providerId: 'p1', model: 'claude', usage: { inputTokens: 200, outputTokens: 40, cacheReadTokens: 1000 }, requests: 3, at: T + HOUR });
+      });
+
+      it('计入合计、按天、按模型、按会话，并按用途分开', () => {
+        const r = s.usageReport({ tzOffsetMinutes: 480 });
+        expect(r.totals).toEqual({ inputTokens: 294, outputTokens: 101, cacheReadTokens: 1230, cacheWriteTokens: 20, requests: 8 });
+        expect(r.byKind).toEqual([
+          { kind: 'chat', inputTokens: 64, outputTokens: 57, cacheReadTokens: 230, cacheWriteTokens: 20, requests: 4 },
+          { kind: 'subagent', inputTokens: 200, outputTokens: 40, cacheReadTokens: 1000, cacheWriteTokens: 0, requests: 3 },
+          { kind: 'title', inputTokens: 30, outputTokens: 4, ...ZERO, requests: 1 },
+        ]);
+        expect(r.byModel.map((m) => [m.model, m.requests])).toEqual([
+          ['claude', 5],
+          ['gpt', 1],
+          ['small', 1],
+          ['unknown', 1],
+        ]);
+        expect(r.byDay.map((d) => [d.day, d.requests])).toEqual([
+          ['2026-12-02', 6],
+          ['2026-12-04', 2],
+        ]);
+        expect(r.byConversation.map((c) => [c.title, c.requests, c.lastAt])).toEqual([
+          ['会话 A', 6, T + HOUR],
+          ['会话 B', 2, T + 48 * HOUR],
+        ]);
+        // 每种分法加起来都等于合计
+        const tokens = (list: Array<{ inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }>) =>
+          list.reduce((n, x) => n + x.inputTokens + x.outputTokens + x.cacheReadTokens + x.cacheWriteTokens, 0);
+        for (const group of [r.byDay, r.byModel, r.byConversation, r.byKind]) expect(tokens(group)).toBe(tokens([r.totals]));
+      });
+
+      it('时间范围同样作用于流水', () => {
+        expect(s.usageReport({ since: T + 24 * HOUR }).byKind.map((k) => k.kind)).toEqual(['chat']);
+        expect(s.usageReport({ until: T + HOUR }).totals.requests).toBe(1);
+      });
+
+      it('会话累计和逐次请求里都有，带用途', () => {
+        expect(s.conversationUsage(a)).toEqual({ inputTokens: 241, outputTokens: 51, cacheReadTokens: 1230, cacheWriteTokens: 20, requests: 6 });
+        const reqs = s.usageRequests(a);
+        expect(reqs.map((x) => x.kind).sort()).toEqual(['chat', 'chat', 'subagent', 'title']);
+        expect(reqs.at(-1)).toMatchObject({ kind: 'chat', createdAt: T });
+        expect(new Set(reqs.map((x) => x.id)).size).toBe(4);
+      });
+
+      it('全是 0 的不记；会话不存在的不记也不报错；数字收拾成非负整数', () => {
+        const before = s.usageReport().totals.requests;
+        s.addUsage({ conversationId: a, kind: 'quick', model: 'm', usage: { inputTokens: 0, outputTokens: 0 } });
+        s.addUsage({ conversationId: 'gone', kind: 'quick', model: 'm', usage: { inputTokens: 5, outputTokens: 5 } });
+        expect(s.usageReport().totals.requests).toBe(before);
+        s.addUsage({ conversationId: b, kind: 'review', model: '', usage: { inputTokens: 1.6, outputTokens: -3, cacheReadTokens: Number.NaN }, requests: 0 });
+        expect(s.usageRequests(b)[0]).toMatchObject({ kind: 'review', model: 'unknown', inputTokens: 2, outputTokens: 0, cacheReadTokens: 0 });
+        expect(s.usageReport().totals.requests).toBe(before + 1);
+      });
+
+      it('跟着会话一起删除；撤销删除时一起回来', () => {
+        const conv = s.getConversation(a)!;
+        const messages = s.listMessages(a);
+        const extra = s.listExtraUsage(a);
+        expect(extra.map((e) => [e.kind, e.requests])).toEqual([
+          ['title', 1],
+          ['subagent', 3],
+        ]);
+        const full = s.conversationUsage(a);
+        s.deleteConversation(a);
+        expect(s.conversationUsage(a).requests).toBe(0);
+        expect(s.db.prepare('SELECT COUNT(*) AS n FROM usage_extra').get()).toEqual({ n: 0 });
+        s.restoreConversation(conv, messages, extra);
+        expect(s.conversationUsage(a)).toEqual(full);
+      });
+
+      it('估算费用：按每个模型各自的价格；没有价格的不当成 0', () => {
+        const price = (_provider: string | undefined, model: string) =>
+          model === 'claude' ? { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 } : model === 'small' ? { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 } : undefined;
+        const r = s.usageReport({ tzOffsetMinutes: 480 }, price);
+        // claude：消息 (11 入 + 7 出 + 230 读 + 20 写) + 子代理 (200 入 + 40 出 + 1000 读)；small：30 入 + 4 出
+        const claude = (211 * 10 + 47 * 50 + 1230 * 1 + 20 * 12.5) / 1e6;
+        const small = (30 * 1 + 4 * 5) / 1e6;
+        expect(r.totals.cost?.partial).toBe(true);
+        expect(r.totals.cost?.usd).toBeCloseTo(claude + small, 12);
+        expect(r.byModel.find((m) => m.model === 'claude')?.cost).toEqual({ usd: expect.closeTo(claude, 12), partial: false });
+        expect(r.byModel.find((m) => m.model === 'gpt')?.cost).toBeUndefined();
+        expect(r.byKind.find((k) => k.kind === 'title')?.cost).toEqual({ usd: expect.closeTo(small, 12), partial: false });
+        expect(r.byKind.find((k) => k.kind === 'chat')?.cost?.partial).toBe(true);
+        expect(r.byConversation.find((c) => c.title === '会话 B')?.cost).toBeUndefined();
+        expect(r.byDay.map((d) => d.cost?.partial)).toEqual([false, undefined]);
+
+        expect(s.conversationUsage(a, price).cost).toEqual({ usd: expect.closeTo(claude + small, 12), partial: false });
+        expect(s.conversationUsage(b, price).cost).toBeUndefined();
+        const reqs = s.usageRequests(a, undefined, price);
+        expect(reqs.find((x) => x.kind === 'title')?.costUsd).toBeCloseTo(small, 12);
+        expect(s.usageRequests(b, undefined, price).every((x) => x.costUsd === undefined)).toBe(true);
+        // 不传价格时完全没有费用字段
+        expect(s.usageReport().totals).not.toHaveProperty('cost');
+      });
+
+      it('价格查找拿得到记录里的服务商', () => {
+        const asked: Array<[string | undefined, string]> = [];
+        s.conversationUsage(a, (provider, model) => {
+          asked.push([provider, model]);
+          return undefined;
+        });
+        expect(asked).toContainEqual(['p1', 'small']);
+        expect(asked).toContainEqual(['p1', 'claude']);
+        // 消息里没记服务商的旧数据
+        expect(asked).toContainEqual([undefined, 'claude']);
+      });
+    });
+
+    it('旧数据库升级后有流水表，原有的用量数字不变', () => {
+      const before = s.usageReport({ tzOffsetMinutes: 480 });
+      s.db.exec(`DROP TABLE usage_extra; PRAGMA user_version = ${schemaVersion() - 1}`);
+      migrate(s.db);
+      expect(s.usageReport({ tzOffsetMinutes: 480 })).toEqual(before);
+      s.addUsage({ conversationId: a, kind: 'title', model: 'small', usage: { inputTokens: 1, outputTokens: 1 } });
+      expect(s.conversationUsage(a).requests).toBe(3);
     });
 
     it('uses the partial index for time-range queries', () => {
@@ -588,7 +710,7 @@ describe('Store', () => {
 
     it('旧数据库升级后有这张表，原有数据不动', () => {
       const c = s.createConversation({ title: 'old' });
-      s.db.exec(`DROP TABLE memories; PRAGMA user_version = ${schemaVersion() - 1}`);
+      s.db.exec(`DROP TABLE usage_extra; DROP TABLE memories; PRAGMA user_version = ${schemaVersion() - 2}`);
       migrate(s.db);
       expect(s.listMemories()).toEqual([]);
       expect(s.saveMemory(note()).title).toBe('称呼');

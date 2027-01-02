@@ -1195,3 +1195,93 @@ describe('独立副本的权限规则', () => {
     expect(asked).toBe(1);
   });
 });
+
+describe('用量流水（M7-18）', () => {
+  vi.setConfig({ testTimeout: 30_000 });
+  const kinds = (id: string) => store.usageRequests(id).map((r) => r.kind).sort();
+  const git = { command: 'git --no-such-option' };
+
+  it('生成标题的请求记进流水，而且在标题改好之前就记下了', async () => {
+    const p = store.upsertProvider({ name: 'mock', protocol: 'mock', baseURL: 'mock://fast' });
+    const c = store.createConversation({ providerId: p.id, model: 'mock-fast' });
+    const addUsage = vi.spyOn(store, 'addUsage');
+    const rename = vi.spyOn(store, 'updateConversation');
+    await agent.send({ conversationId: c.id, text: '修一下登录页' });
+    await vi.waitFor(() => expect(store.getConversation(c.id)?.title).not.toBe('新对话'));
+    expect(kinds(c.id)).toEqual(['chat', 'title']);
+    const title = store.usageRequests(c.id).find((r) => r.kind === 'title')!;
+    expect(title).toMatchObject({ model: 'mock-fast' });
+    expect(title.inputTokens + title.outputTokens).toBeGreaterThan(0);
+    // 界面在标题变化时重新取用量，那时这条必须已经在库里
+    const renamed = rename.mock.invocationCallOrder[rename.mock.calls.findIndex(([, patch]) => 'title' in patch)]!;
+    expect(addUsage.mock.invocationCallOrder[0]).toBeLessThan(renamed);
+    expect(store.listExtraUsage(c.id)[0]).toMatchObject({ kind: 'title', providerId: p.id });
+  });
+
+  it('子代理的每次请求都记，用途是子代理；它的 usage 事件不发给界面', async () => {
+    const usageEvents: AgentEvent[] = [];
+    onEvent = (e) => void (e.type === 'usage' && usageEvents.push(e));
+    const { project, open, callTool } = projectChat(dir);
+    const c = open(project.id);
+    await callTool(c.id, 'task', { description: '看一眼', prompt: '说一句话' });
+    const sub = store.usageRequests(c.id).filter((r) => r.kind === 'subagent');
+    expect(sub.length).toBeGreaterThan(0);
+    const replies = store.listMessages(c.id).filter((m) => m.role === 'assistant' && m.meta?.usage);
+    expect(store.usageRequests(c.id).filter((r) => r.kind === 'chat')).toHaveLength(replies.length);
+    // 界面用 usage 事件画主对话的上下文占用，子代理的不能混进去
+    expect(usageEvents).toHaveLength(replies.length);
+    expect(store.conversationUsage(c.id).requests).toBe(replies.length + sub.length);
+  });
+
+  it('自动模式的审核请求记进流水', async () => {
+    const { project, open, callTool } = projectChat(dir, { mode: 'smart' });
+    const c = open(project.id);
+    await callTool(c.id, 'shell', git);
+    expect(kinds(c.id).filter((k) => k === 'review')).toHaveLength(1);
+    expect(store.usageReport().byKind.map((k) => k.kind)).toEqual(['chat', 'review']);
+  });
+
+  it('手动压缩的请求记进流水', async () => {
+    const c = conversation('mock://fast');
+    for (const text of ['第一件事', '第二件事', '第三件事']) {
+      await agent.send({ conversationId: c.id, text });
+      await idle();
+    }
+    // 对话很短，摘要不比原文省，结果不会采用；但请求已经发出去了，照样要记
+    await agent.compact(c.id);
+    expect(kinds(c.id).filter((k) => k === 'compact')).toHaveLength(1);
+  });
+
+  it('删除会话再撤销：流水一起回来', async () => {
+    const { project, open, callTool } = projectChat(dir, { mode: 'smart' });
+    const c = open(project.id);
+    await callTool(c.id, 'shell', git);
+    const before = store.conversationUsage(c.id);
+    const extra = store.listExtraUsage(c.id);
+    const messages = store.listMessages(c.id);
+    store.deleteConversation(c.id);
+    expect(store.usageReport().totals.requests).toBe(0);
+    store.restoreConversation(store.getConversation(c.id) ?? c, messages, extra);
+    expect(store.conversationUsage(c.id)).toEqual(before);
+  });
+
+  it('CLI 引擎：CLI 自带子代理的用量从它的账单里取，记在这个会话和服务商名下', async () => {
+    const sub = { type: 'assistant', parent_tool_use_id: 't1', message: { id: 's1', model: 'm', content: [{ type: 'text', text: '内部' }], usage: { input_tokens: 2, output_tokens: 3, cache_read_input_tokens: 900 } } };
+    const bill = { m: { inputTokens: 14, outputTokens: 130, cacheReadInputTokens: 903, cacheCreationInputTokens: 0 } };
+    await writeFile(
+      join(dir, 'scenario.json'),
+      JSON.stringify([{ out: wire.start('a') }, { out: sub }, { out: wire.block('a', { type: 'text', text: '好了' }) }, { out: wire.end('end_turn') }, { out: wire.stop() }, { out: wire.done({ model_usage_since_last_result: bill }) }]),
+    );
+    vi.stubEnv('FAKE_CLI_SCENARIO', join(dir, 'scenario.json'));
+    const p = store.upsertProvider({ name: 'gw', protocol: 'anthropic', baseURL: 'http://127.0.0.1:9', apiKey: 'sk-test' });
+    const c = store.createConversation({ title: 't', providerId: p.id, model: 'claude-test' });
+    await agent.send({ conversationId: c.id, text: '查一下' });
+    await idle();
+    // 主对话那一步记了 10 入 / 5 出 / 3 读（wire.end 的默认值），剩下的是子代理的
+    expect(store.listExtraUsage(c.id)).toEqual([
+      expect.objectContaining({ kind: 'subagent', providerId: p.id, model: 'claude-test', requests: 1, usage: { inputTokens: 4, outputTokens: 125, cacheReadTokens: 900, cacheWriteTokens: 0 } }),
+    ]);
+    expect(store.conversationUsage(c.id)).toMatchObject({ inputTokens: 14, outputTokens: 130, cacheReadTokens: 903, requests: 2 });
+  });
+});
+

@@ -24,7 +24,9 @@ import { formatTokens } from '../../lib/format';
 import { cacheHitRate, formatRate, totalTokens } from '../../lib/usage';
 import { CONTEXT_RANGE, limitInvalidMessage, limitsUnverified, saveModelLimits } from '../../lib/model-limits';
 import { TokenInput } from '../../components/TokenInput';
+import { CostValue } from '../../components/UsageCost';
 import { useApp, useIsFocusedSide } from '../../stores/app';
+import { useChat } from '../../stores/chat';
 import { MenuTooltip } from './composer/MenuTooltip';
 import { ContextUsageSummary, TONE_CLASS, useCompactedBefore, useContextUsage } from './context-usage-view';
 import { triggerClass, useModelRecord, type ModelChoice } from './pickers';
@@ -53,6 +55,7 @@ export function ContextMeter({
   const modelRec = useModelRecord(model);
   const [open, setOpen] = useState(false);
   const focused = useIsFocusedSide();
+  const runId = useChat((s) => s.runs[conversation.id]?.runId);
   const t = useT();
 
   useEffect(() => {
@@ -109,7 +112,8 @@ export function ContextMeter({
           <SessionUsage
             conversationId={conversation.id}
             open={open}
-            version={messages.length}
+            // 有的请求不产生消息：一轮结束时再查一次；标题在一轮结束之后才生成，改名说明它的用量已经记下
+            version={`${messages.length}:${runId ?? ''}:${conversation.title}`}
             onViewAll={() => {
               setOpen(false);
               useApp.getState().openSettings('usage');
@@ -206,7 +210,7 @@ export function MaxTokensInput({
 
 /**
  * 本会话累计用量与缓存命中率。只在浮层打开时向主进程查询（会话可能很长，常驻计算没必要）；
- * 消息数变化说明又有新请求落库，重新查一次。
+ * version 变化说明又有新请求落库，重新查一次。
  */
 function SessionUsage({
   conversationId,
@@ -216,10 +220,9 @@ function SessionUsage({
 }: {
   conversationId: string;
   open: boolean;
-  version: number;
+  version: string;
   onViewAll(): void;
 }): ReactElement | null {
-  const t = useT();
   const [totals, setTotals] = useState<UsageTotals | null>(null);
 
   useEffect(() => {
@@ -235,6 +238,11 @@ function SessionUsage({
   }, [open, conversationId, version]);
 
   if (!totals || totals.requests === 0) return null;
+  return <SessionUsageSummary totals={totals} onViewAll={onViewAll} />;
+}
+
+export function SessionUsageSummary({ totals, onViewAll }: { totals: UsageTotals; onViewAll(): void }): ReactElement {
+  const t = useT();
   const rate = cacheHitRate(totals);
   const cells: Array<[string, number]> = [
     [t('usage.input'), totals.inputTokens],
@@ -265,6 +273,17 @@ function SessionUsage({
           {t('usage.hitRate')}
         </span>
         <span className="font-medium tabular-nums text-primary">{formatRate(rate)}</span>
+      </div>
+      <div className="flex flex-col gap-0.5 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-tertiary" title={t('usage.cost.hint')}>
+            {t('usage.cost')}
+          </span>
+          <span className="font-medium tabular-nums text-primary">
+            <CostValue cost={totals.cost} focusable={false} />
+          </span>
+        </div>
+        {totals.cost?.partial ? <p className="text-tertiary">{t('usage.cost.partial')}</p> : null}
       </div>
       <button
         type="button"

@@ -44,8 +44,16 @@ export interface ModelInfo {
   /** contextWindow / maxOutputTokens 自动值的来源；旧数据可能没有 */
   limitsSource?: ModelLimitSource;
   capabilities: ModelCapabilities;
-  /** 美元 / 百万 token，用于费用估算，可选 */
-  pricing?: { input: number; output: number };
+  /** 用于费用估算，可选 */
+  pricing?: ModelPricing;
+}
+
+/** 公开价，美元 / 百万 token。缓存读写没有单独标价时不写，估算时按服务商的通行比例折算 */
+export interface ModelPricing {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
 }
 
 /** 发给模型的工具声明，inputSchema 为 JSON Schema（draft 2020-12 子集）。 */

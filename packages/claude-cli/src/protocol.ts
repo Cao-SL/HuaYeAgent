@@ -12,6 +12,18 @@ const UsageSchema = z.looseObject({
 });
 export type WireUsage = z.infer<typeof UsageSchema>;
 
+/** result 里按模型列的用量：字段名是驼峰，和消息里的 usage 不是一套 */
+const ModelUsageSchema = z.record(
+  z.string(),
+  z.looseObject({
+    inputTokens: z.number().nullish(),
+    outputTokens: z.number().nullish(),
+    cacheReadInputTokens: z.number().nullish(),
+    cacheCreationInputTokens: z.number().nullish(),
+  }),
+);
+export type WireModelUsage = z.infer<typeof ModelUsageSchema>;
+
 const Base = { session_id: z.string().optional(), parent_tool_use_id: z.string().nullish() };
 
 const AssistantSchema = z.looseObject({
@@ -68,6 +80,12 @@ const ResultSchema = z.looseObject({
   is_error: z.boolean().optional(),
   result: z.string().nullish(),
   errors: z.array(z.string()).nullish(),
+  /**
+   * 上一个 result 之后，这个进程一共发出去的请求的用量，按模型分：主对话、子代理、CLI 自己的附带请求都在内。
+   * 不用 modelUsage：那是整个会话的累计，续接时会把之前进程的也带上（用 2.1.x 实测过）。
+   * 格式不认识时当作没有，不能因此丢掉整个 result。
+   */
+  model_usage_since_last_result: ModelUsageSchema.nullish().catch(null),
 });
 export type WireResult = z.infer<typeof ResultSchema>;
 

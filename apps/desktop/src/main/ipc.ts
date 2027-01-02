@@ -79,6 +79,7 @@ import type { SchedulerService } from './scheduler';
 import type { LoopService } from './loops';
 import type { SpeechService } from './speech-service';
 import type { BackgroundTasks } from './background-tasks';
+import { priceLookup } from './usage-pricing';
 import { applyThemeSource, setTitleBarTheme } from './window';
 import { mt } from './i18n';
 import { createWorktree, removeWorktree, worktreeStatus } from './worktree';
@@ -1325,9 +1326,10 @@ export function registerIpc(d: IpcDeps): void {
       install: () => d.updates.install(),
     },
     usage: {
-      report: async (q) => store.usageReport(q),
-      conversation: async (cid) => store.conversationUsage(cid),
-      requests: async (cid) => store.usageRequests(cid),
+      // 每次查询新建一份价格查找：服务商可能刚被改过协议或删掉
+      report: async (q) => store.usageReport(q, priceLookup(store)),
+      conversation: async (cid) => store.conversationUsage(cid, priceLookup(store)),
+      requests: async (cid) => store.usageRequests(cid, undefined, priceLookup(store)),
     },
     pr: {
       status: async (pid) => gh.status(projectRoot(pid)),

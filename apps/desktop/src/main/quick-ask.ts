@@ -1,4 +1,4 @@
-import type { CompactionState } from '@huaye/agent-core';
+import { meterProvider, type CompactionState } from '@huaye/agent-core';
 import {
   isHostCheckMessage,
   newId,
@@ -16,7 +16,7 @@ import { afterContextStart, contextStartKey } from './session-state';
 /**
  * 「基于当前会话的内容，不带工具地问模型一次」：旁聊和输入建议共用。
  * Claude 模型也直接走服务商接口而不经 CLI：这些请求不该进入 CLI 会话的历史。
- * 用量与生成标题一样不计入会话统计（统计以落库的助手消息为准，这里不落库）。
+ * 这些请求不落成助手消息，用量单独记进流水（用途 quick），和生成标题一样。
  */
 
 const SIDE_TRANSCRIPT_CHARS = 24_000;
@@ -222,7 +222,7 @@ export function sideSystemPrompt(history: { summary?: string; messages: Canonica
 }
 
 export interface QuickAskDeps {
-  store: Pick<Store, 'getConversation' | 'getProject' | 'getSettings' | 'getKv' | 'listMessages'>;
+  store: Pick<Store, 'getConversation' | 'getProject' | 'getSettings' | 'getKv' | 'listMessages' | 'addUsage'>;
   providers: Pick<ProviderService, 'get' | 'modelInfo'>;
   emit(e: HuayeEvents['side:event']): void;
 }
@@ -233,6 +233,11 @@ export class QuickAskService {
   private readonly suggesting = new Map<string, AbortController>();
 
   constructor(private readonly d: QuickAskDeps) {}
+
+  /** 旁聊和输入建议不进主对话，用量单独记进流水（M7-18） */
+  private metered(conversationId: string, providerId: string): ModelProvider {
+    return meterProvider(this.d.providers.get(providerId), (usage, model) => this.d.store.addUsage({ conversationId, kind: 'quick', providerId, model, usage }));
+  }
 
   /** 立即返回；回答和错误都经 side:event 送出 */
   ask(input: SideAskInput): void {
@@ -260,7 +265,7 @@ export class QuickAskService {
       const { providerId, model } = this.resolveModel(conv);
       const info = this.d.providers.modelInfo(providerId, model);
       await streamQuick({
-        provider: this.d.providers.get(providerId),
+        provider: this.metered(conv.id, providerId),
         model,
         system: sideSystemPrompt(this.history(conv.id)),
         history: input.history,
@@ -292,7 +297,7 @@ export class QuickAskService {
     try {
       const { providerId, model } = this.resolveModel(conv);
       const text = await streamQuick({
-        provider: this.d.providers.get(providerId),
+        provider: this.metered(conversationId, providerId),
         // 与生成标题同一套选择：标题模型只存 ID，用当前会话的服务商调用
         model: settings.titleModel || model,
         system: SUGGEST_PROMPT,

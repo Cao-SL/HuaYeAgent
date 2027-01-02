@@ -14,6 +14,7 @@ import {
   type ConversationRecord,
   type DeckRecord,
   type EngineKind,
+  type ExtraUsageInput,
   type LocalizedText,
   type McpServerRecord,
   MEMORY_MAX_PER_SCOPE,
@@ -26,6 +27,7 @@ import {
   type ModelLimitSource,
   type ModelRecord,
   type PermissionRule,
+  type PriceLookup,
   type Protocol,
   type ProjectRecord,
   type ProviderConfig,
@@ -34,6 +36,9 @@ import {
   type ScheduledRunStatus,
   type ScheduledTask,
   taskScheduleSchema,
+  USAGE_KINDS,
+  usageCostUsd,
+  type UsageKind,
   type UsageQuery,
   type UsageReport,
   type UsageRequestRecord,
@@ -125,34 +130,96 @@ const USAGE_FIELDS = [
  */
 const USAGE_ROW = `m.role = 'assistant' AND CASE WHEN json_valid(m.meta) THEN json_extract(m.meta, '$.usage') END IS NOT NULL`;
 
-const USAGE_SUMS = [
-  ...USAGE_FIELDS.map(([col, path]) => `COALESCE(SUM(json_extract(m.meta, '$.usage.${path}')), 0) AS ${col}`),
-  'COUNT(*) AS requests',
-].join(', ');
+const USAGE_COLS = USAGE_FIELDS.map(([col]) => col);
 
-const USAGE_ORDER = '(input + output + cache_read + cache_write) DESC';
-
-const toTotals = (r: Row | undefined): UsageTotals => ({
-  inputTokens: num(r?.input),
-  outputTokens: num(r?.output),
-  cacheReadTokens: num(r?.cache_read),
-  cacheWriteTokens: num(r?.cache_write),
-  requests: num(r?.requests),
-});
-
-function usageWhere(q: UsageQuery): { where: string; params: number[] } {
-  const parts = [USAGE_ROW];
-  const params: number[] = [];
-  if (q.since !== undefined) {
-    parts.push('m.created_at >= ?');
-    params.push(q.since);
-  }
-  if (q.until !== undefined) {
-    parts.push('m.created_at < ?');
-    params.push(q.until);
-  }
-  return { where: parts.join(' AND '), params };
+interface UsageFilter {
+  since?: number;
+  until?: number;
+  conversationId?: string;
 }
+
+/**
+ * 所有计了用量的请求拼成一张表：带 usage 的助手消息（用途是 chat），加上流水表里不产生消息的请求。
+ * 列：cid, at, kind, provider, model, 四项 token, n（合计了几次请求）, id, seq。时间和会话的条件下推到两边，各自走自己的索引。
+ */
+function usageSource(f: UsageFilter): { sql: string; params: Array<number | string> } {
+  const cond = (time: string, conv: string): { where: string[]; params: Array<number | string> } => {
+    const where: string[] = [];
+    const params: Array<number | string> = [];
+    if (f.since !== undefined) {
+      where.push(`${time} >= ?`);
+      params.push(f.since);
+    }
+    if (f.until !== undefined) {
+      where.push(`${time} < ?`);
+      params.push(f.until);
+    }
+    if (f.conversationId !== undefined) {
+      where.push(`${conv} = ?`);
+      params.push(f.conversationId);
+    }
+    return { where, params };
+  };
+  const m = cond('m.created_at', 'm.conversation_id');
+  const e = cond('e.created_at', 'e.conversation_id');
+  const fromMessages = `SELECT m.conversation_id AS cid, m.created_at AS at, 'chat' AS kind,
+      json_extract(m.meta, '$.providerId') AS provider, COALESCE(json_extract(m.meta, '$.model'), 'unknown') AS model,
+      ${USAGE_FIELDS.map(([col, path]) => `COALESCE(json_extract(m.meta, '$.usage.${path}'), 0) AS ${col}`).join(', ')},
+      1 AS n, m.id AS id, m.seq AS seq
+    FROM messages m WHERE ${[USAGE_ROW, ...m.where].join(' AND ')}`;
+  const fromExtra = `SELECT e.conversation_id, e.created_at, e.kind, e.provider_id, e.model, ${USAGE_COLS.map((c) => `e.${c}`).join(', ')}, e.requests, e.id, 0
+    FROM usage_extra e${e.where.length ? ` WHERE ${e.where.join(' AND ')}` : ''}`;
+  return { sql: `${fromMessages} UNION ALL ${fromExtra}`, params: [...m.params, ...e.params] };
+}
+
+const USAGE_SUMS = [...USAGE_COLS.map((c) => `SUM(u.${c}) AS ${c}`), 'SUM(u.n) AS requests'].join(', ');
+
+const isUsageKind = (v: unknown): v is UsageKind => (USAGE_KINDS as readonly unknown[]).includes(v);
+
+const totalTokens = (t: UsageTotals): number => t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens;
+
+/** 一组请求的累计。费用按每个（服务商、模型）各自的价格算，所以要在折叠时一份一份加 */
+class UsageSum {
+  readonly totals: UsageTotals = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, requests: 0 };
+  private usd = 0;
+  private priced = false;
+  private unpriced = false;
+
+  add(r: Row, price: PriceLookup | undefined): void {
+    const part = { inputTokens: num(r.input), outputTokens: num(r.output), cacheReadTokens: num(r.cache_read), cacheWriteTokens: num(r.cache_write) };
+    this.totals.inputTokens += part.inputTokens;
+    this.totals.outputTokens += part.outputTokens;
+    this.totals.cacheReadTokens += part.cacheReadTokens;
+    this.totals.cacheWriteTokens += part.cacheWriteTokens;
+    this.totals.requests += num(r.requests ?? 1);
+    if (!price) return;
+    const pricing = price(typeof r.provider === 'string' ? r.provider : undefined, String(r.model));
+    if (pricing) {
+      this.priced = true;
+      this.usd += usageCostUsd(part, pricing);
+    } else this.unpriced = true;
+  }
+
+  /** 一个有价格的请求都没有时不给费用：那不是 0 元，是不知道 */
+  done(): UsageTotals {
+    return this.priced ? { ...this.totals, cost: { usd: this.usd, partial: this.unpriced } } : { ...this.totals };
+  }
+}
+
+/** 按 key 分组累计 */
+function groupUsage<K>(rows: Row[], keyOf: (r: Row) => K, price: PriceLookup | undefined): Map<K, UsageSum> {
+  const groups = new Map<K, UsageSum>();
+  for (const r of rows) {
+    const key = keyOf(r);
+    let sum = groups.get(key);
+    if (!sum) groups.set(key, (sum = new UsageSum()));
+    sum.add(r, price);
+  }
+  return groups;
+}
+
+/** 流水里的数字来自服务商，写进库之前收拾成非负整数 */
+const tokenCount = (n: number | undefined): number => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n) : 0);
 
 /** 包含 text 的 LIKE 模式：% 和 _ 按字面匹配，配合 ESCAPE '!' 使用（不用反斜杠，它在 JSON 里到处都是） */
 const likePattern = (text: string): string => `%${text.replace(/[!%_]/g, '!$&')}%`;
@@ -757,8 +824,8 @@ export class Store {
     this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
   }
 
-  /** 撤销删除：整体恢复会话与消息 */
-  restoreConversation(conv: ConversationRecord, messages: CanonicalMessage[]): void {
+  /** 撤销删除：整体恢复会话与消息，以及不产生消息的请求的用量（随会话一起被级联删掉了） */
+  restoreConversation(conv: ConversationRecord, messages: CanonicalMessage[], extraUsage: ExtraUsageInput[] = []): void {
     transaction(this.db, () => {
       this.db
         .prepare(
@@ -782,6 +849,7 @@ export class Store {
           conv.updatedAt,
         );
       for (const m of messages) this.appendMessage(conv.id, m, { touch: false });
+      for (const u of extraUsage) this.addUsage({ ...u, conversationId: conv.id });
     });
   }
 
@@ -850,68 +918,122 @@ export class Store {
   // ───────────── usage（M6-20） ─────────────
   // 聚合全部交给 SQLite 的 json_extract + GROUP BY：大库里逐行把 meta 读进 JS 再 JSON.parse 太慢，也不必读 content 列
 
-  /** 时间范围内的用量报表：合计、按天、按模型、按会话 */
-  usageReport(q: UsageQuery = {}): UsageReport {
+  /**
+   * 时间范围内的用量报表：合计、按天、按模型、按会话、按用途。
+   * price：给了就顺带估算费用。费用按每个（服务商、模型）各自的价格算，所以 SQL 只分组到最细一层，其余在这里折叠。
+   */
+  usageReport(q: UsageQuery = {}, price?: PriceLookup): UsageReport {
     const offsetSec = Math.round((q.tzOffsetMinutes ?? 0) * 60);
-    const { where, params } = usageWhere(q);
-    const totals = toTotals(this.db.prepare(`SELECT ${USAGE_SUMS} FROM messages m WHERE ${where}`).get(...params) as Row);
-    const byDay = (
-      this.db
-        .prepare(
-          `SELECT date(m.created_at / 1000 + ?, 'unixepoch') AS day, ${USAGE_SUMS}
-           FROM messages m WHERE ${where} GROUP BY day ORDER BY day`,
-        )
-        .all(offsetSec, ...params) as Row[]
-    ).map((r) => ({ day: String(r.day), ...toTotals(r) }));
-    const byModel = (
-      this.db
-        .prepare(
-          `SELECT COALESCE(json_extract(m.meta, '$.model'), 'unknown') AS model, ${USAGE_SUMS}
-           FROM messages m WHERE ${where} GROUP BY model ORDER BY ${USAGE_ORDER}`,
-        )
-        .all(...params) as Row[]
-    ).map((r) => ({ model: String(r.model), ...toTotals(r) }));
-    const byConversation = (
-      this.db
-        .prepare(
-          `SELECT m.conversation_id AS cid, c.title AS title, MAX(m.created_at) AS last_at, ${USAGE_SUMS}
-           FROM messages m JOIN conversations c ON c.id = m.conversation_id
-           WHERE ${where} GROUP BY m.conversation_id ORDER BY ${USAGE_ORDER} LIMIT ${USAGE_REPORT_CONVERSATION_LIMIT}`,
-        )
-        .all(...params) as Row[]
-    ).map((r) => ({ conversationId: String(r.cid), title: String(r.title ?? ''), lastAt: num(r.last_at), ...toTotals(r) }));
-    return { totals, byDay, byModel, byConversation };
+    const src = usageSource(q);
+    const rows = this.db
+      .prepare(
+        `SELECT date(u.at / 1000 + ?, 'unixepoch') AS day, u.cid AS cid, u.kind AS kind, u.provider AS provider, u.model AS model,
+           ${USAGE_SUMS}, MAX(u.at) AS last_at
+         FROM (${src.sql}) u GROUP BY day, u.cid, u.kind, u.provider, u.model`,
+      )
+      .all(offsetSec, ...src.params) as Row[];
+
+    const all = new UsageSum();
+    for (const r of rows) all.add(r, price);
+    const byTokens = <T extends UsageTotals>(list: T[]): T[] => list.sort((x, y) => totalTokens(y) - totalTokens(x));
+
+    const byDay = [...groupUsage(rows, (r) => String(r.day), price)].map(([day, s]) => ({ day, ...s.done() })).sort((x, y) => (x.day < y.day ? -1 : 1));
+    const byModel = byTokens([...groupUsage(rows, (r) => String(r.model), price)].map(([model, s]) => ({ model, ...s.done() })));
+    // 不认识的用途（以后的版本写进来的）归到对话里，合计才对得上
+    const kinds = groupUsage(rows, (r): UsageKind => (isUsageKind(r.kind) ? r.kind : 'chat'), price);
+    const byKind = USAGE_KINDS.flatMap((kind) => {
+      const s = kinds.get(kind);
+      return s ? [{ kind, ...s.done() }] : [];
+    });
+
+    const lastAt = new Map<string, number>();
+    for (const r of rows) lastAt.set(String(r.cid), Math.max(lastAt.get(String(r.cid)) ?? 0, num(r.last_at)));
+    const top = byTokens([...groupUsage(rows, (r) => String(r.cid), price)].map(([conversationId, s]) => ({ conversationId, ...s.done() }))).slice(
+      0,
+      USAGE_REPORT_CONVERSATION_LIMIT,
+    );
+    const titles = new Map<string, string>();
+    if (top.length) {
+      const found = this.db
+        .prepare(`SELECT id, title FROM conversations WHERE id IN (${top.map(() => '?').join(', ')})`)
+        .all(...top.map((c) => c.conversationId)) as Row[];
+      for (const r of found) titles.set(String(r.id), String(r.title ?? ''));
+    }
+    const byConversation = top.map((c) => ({ ...c, title: titles.get(c.conversationId) ?? '', lastAt: lastAt.get(c.conversationId) ?? 0 }));
+
+    return { totals: all.done(), byDay, byModel, byConversation, byKind };
   }
 
-  /** 单个会话的累计用量（含编辑重发前的旧分支：那些请求同样计费） */
-  conversationUsage(conversationId: string): UsageTotals {
-    return toTotals(
-      this.db
-        .prepare(`SELECT ${USAGE_SUMS} FROM messages m WHERE ${USAGE_ROW} AND m.conversation_id = ?`)
-        .get(conversationId) as Row,
-    );
+  /** 单个会话的累计用量，含不产生消息的请求（标题、子代理等） */
+  conversationUsage(conversationId: string, price?: PriceLookup): UsageTotals {
+    const src = usageSource({ conversationId });
+    const rows = this.db
+      .prepare(`SELECT u.provider AS provider, u.model AS model, ${USAGE_SUMS} FROM (${src.sql}) u GROUP BY u.provider, u.model`)
+      .all(...src.params) as Row[];
+    const sum = new UsageSum();
+    for (const r of rows) sum.add(r, price);
+    return sum.done();
   }
 
   /** 会话的逐次请求明细，新的在前 */
-  usageRequests(conversationId: string, limit = 500): UsageRequestRecord[] {
-    return (
-      this.db
-        .prepare(
-          `SELECT m.id, m.created_at, COALESCE(json_extract(m.meta, '$.model'), 'unknown') AS model,
-             ${USAGE_FIELDS.map(([col, path]) => `COALESCE(json_extract(m.meta, '$.usage.${path}'), 0) AS ${col}`).join(', ')}
-           FROM messages m WHERE ${USAGE_ROW} AND m.conversation_id = ?
-           ORDER BY m.created_at DESC, m.seq DESC LIMIT ?`,
-        )
-        .all(conversationId, limit) as Row[]
-    ).map((r) => ({
-      messageId: String(r.id),
-      createdAt: num(r.created_at),
-      model: String(r.model),
-      inputTokens: num(r.input),
-      outputTokens: num(r.output),
-      cacheReadTokens: num(r.cache_read),
-      cacheWriteTokens: num(r.cache_write),
-    }));
+  usageRequests(conversationId: string, limit = 500, price?: PriceLookup): UsageRequestRecord[] {
+    const src = usageSource({ conversationId });
+    return (this.db.prepare(`SELECT u.* FROM (${src.sql}) u ORDER BY u.at DESC, u.seq DESC LIMIT ?`).all(...src.params, limit) as Row[]).map((r) => {
+      const usage = { inputTokens: num(r.input), outputTokens: num(r.output), cacheReadTokens: num(r.cache_read), cacheWriteTokens: num(r.cache_write) };
+      const pricing = price?.(typeof r.provider === 'string' ? r.provider : undefined, String(r.model));
+      return {
+        id: String(r.id),
+        kind: isUsageKind(r.kind) ? r.kind : 'chat',
+        createdAt: num(r.at),
+        model: String(r.model),
+        ...(pricing ? { costUsd: usageCostUsd(usage, pricing) } : {}),
+        ...usage,
+      };
+    });
+  }
+
+  /**
+   * 记一条不产生助手消息的请求的用量（标题、子代理、审核、压缩、建议、旁聊）。
+   * 会话已经不在了就不记：这些请求是异步的，等它回来时会话可能刚被删掉。
+   */
+  addUsage(rec: ExtraUsageInput): void {
+    const counts = [rec.usage.inputTokens, rec.usage.outputTokens, rec.usage.cacheReadTokens, rec.usage.cacheWriteTokens].map(tokenCount);
+    if (counts.every((n) => n === 0)) return;
+    this.db
+      .prepare(
+        `INSERT INTO usage_extra(id, conversation_id, kind, provider_id, model, input, output, cache_read, cache_write, requests, created_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM conversations WHERE id = ?)`,
+      )
+      .run(
+        newId('use'),
+        rec.conversationId,
+        rec.kind,
+        rec.providerId ?? null,
+        rec.model || 'unknown',
+        ...counts,
+        Math.max(1, tokenCount(rec.requests ?? 1)),
+        rec.at ?? Date.now(),
+        rec.conversationId,
+      );
+  }
+
+  /** 会话的流水原样取出：删除会话前留一份，撤销时放回去 */
+  listExtraUsage(conversationId: string): ExtraUsageInput[] {
+    return (this.db.prepare('SELECT * FROM usage_extra WHERE conversation_id = ? ORDER BY created_at').all(conversationId) as Row[]).flatMap((r) =>
+      isUsageKind(r.kind)
+        ? [
+            {
+              conversationId,
+              kind: r.kind,
+              ...(typeof r.provider_id === 'string' ? { providerId: r.provider_id } : {}),
+              model: String(r.model),
+              usage: { inputTokens: num(r.input), outputTokens: num(r.output), cacheReadTokens: num(r.cache_read), cacheWriteTokens: num(r.cache_write) },
+              requests: num(r.requests),
+              at: num(r.created_at),
+            },
+          ]
+        : [],
+    );
   }
 
   // ───────────── assets ─────────────

@@ -8,6 +8,7 @@ export {
   mergeModelInfo,
   findModelSpec,
   pickRecommendedModel,
+  modelPricing,
   type BuiltinModel,
 } from './registry';
 export { cleanSchemaForGemini } from './gemini-schema';

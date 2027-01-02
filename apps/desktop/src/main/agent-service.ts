@@ -16,6 +16,7 @@ import {
   createToolSearchTool,
   generateTitle,
   lastUserMessage,
+  meterProvider,
   runAgent,
   externalName,
   selectProfile,
@@ -55,8 +56,10 @@ import {
   type ContentBlock,
   type ConversationRecord,
   type EngineRoute,
+  type ExtraUsageInput,
   type InboundMessage,
   type MessageSource,
+  type ModelProvider,
   type PermissionRule,
   type ProjectRecord,
   type ResearchAvailability,
@@ -221,6 +224,14 @@ export class AgentService {
   private readonly queue = new InputQueue<QueuedInput>(QUEUE_LIMIT);
 
   constructor(private readonly d: AgentServiceDeps) {}
+
+  /**
+   * 不产生助手消息的请求（标题、压缩、审核、子代理）的用量没有消息可以挂，经这一层记进流水。
+   * providerId 单独传：审核可以用另一个服务商。
+   */
+  private metered(provider: ModelProvider, conversationId: string, kind: ExtraUsageInput['kind'], providerId: string): ModelProvider {
+    return meterProvider(provider, (usage, model) => this.d.store.addUsage({ conversationId, kind, providerId, model, usage }));
+  }
 
   activeRuns(): RunState[] {
     return [...this.runs.values()].map((r) => {
@@ -397,7 +408,7 @@ export class AgentService {
     try {
       const project = conv.projectId ? store.getProject(conv.projectId) : undefined;
       const { providerId, model } = this.resolveModel(conv, project);
-      const provider = this.d.providers.get(providerId);
+      const provider = this.metered(this.d.providers.get(providerId), conv.id, 'compact', providerId);
       const info = this.d.providers.modelInfo(providerId, model);
       const key = `compaction:${conv.id}`;
       const base = {
@@ -902,7 +913,7 @@ export class AgentService {
       calls,
       settings: () => store.getSettings(),
       isEnabled: (id) => !!store.getProvider(id)?.enabled,
-      provider: (id) => this.d.providers.get(id),
+      provider: (id) => this.metered(this.d.providers.get(id), conv.id, 'review', id),
       current: { providerId, model },
       projectRoot,
       platform: remote ? remote.platform : process.platform,
@@ -1020,6 +1031,8 @@ export class AgentService {
             },
             sub,
           ),
+          // 子代理的回复不进主对话、不落库，用量在这里单独记。不转发 usage 事件：界面拿它画主对话的上下文占用
+          provider: this.metered(provider, conv.id, 'subagent', providerId),
           ...(hooks.tool ? { hooks: subagentHooks(hooks.tool) } : {}),
         },
         {
@@ -1092,6 +1105,8 @@ export class AgentService {
       const start = () => runCliTurn(makeDeps(readState, onEvent, tools), {
         runId,
         conversationId: conv.id,
+        // CLI 自带的子代理不经过宿主的服务商，用量从它的账单里取。没跑子代理时剩下的零头是主对话自己的
+        onExtraUsage: (u) => store.addUsage({ conversationId: conv.id, kind: u.subagent ? 'subagent' : 'chat', providerId, model: u.model, usage: u.usage, requests: u.requests }),
         command,
         provider: provider.config,
         model,
@@ -1162,7 +1177,7 @@ export class AgentService {
           );
           const r = await compactIfNeeded({
             messages: h,
-            provider,
+            provider: this.metered(provider, conv.id, 'compact', providerId),
             model,
             contextWindow: info.contextWindow,
             triggerTokens,
@@ -1186,7 +1201,7 @@ export class AgentService {
       const userText = messageText(history.find((m) => m.role === 'user' && !isHostCheckMessage(m))!);
       const assistantText = result.messages.filter((m) => m.role === 'assistant').map(messageText).join('\n');
       // 不 await：标题要再走一次模型请求（慢模型可达数秒），放在运行生命周期内会让会话一直处于"运行中"，用户无法立刻追问
-      void generateTitle({ provider, model: settings.titleModel || model, userText, assistantText }).then((title) => {
+      void generateTitle({ provider: this.metered(provider, conv.id, 'title', providerId), model: settings.titleModel || model, userText, assistantText }).then((title) => {
         // 生成期间用户可能已手动改名
         if (store.getConversation(conv.id)?.title !== '新对话') return;
         this.d.conversationUpdated(store.updateConversation(conv.id, { title }));

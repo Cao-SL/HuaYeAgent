@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { newId, type CanonicalMessage, type ConversationRecord, type ProjectRecord } from '@huaye/shared';
+import { newId, type CanonicalMessage, type ConversationRecord, type ExtraUsageInput, type ProjectRecord } from '@huaye/shared';
 import type { Store } from '@huaye/storage';
 import type { KeptWorktree } from '../shared/api';
 import { releaseWorktree } from './worktree';
@@ -13,6 +13,8 @@ const Ids = z.array(z.string()).catch([]);
 interface Deleted {
   conv: ConversationRecord;
   messages: CanonicalMessage[];
+  /** 不产生消息的请求的用量：随会话级联删除，撤销时一起放回去 */
+  extraUsage: ExtraUsageInput[];
   /** 显示着撤销提示的窗口 */
   windowId?: number;
 }
@@ -49,7 +51,8 @@ export class WorkspaceCleanup {
   deleteConversation(conv: ConversationRecord, windowId?: number): string {
     const { store } = this.d;
     const token = newId('undo');
-    this.deleted.set(token, { conv, messages: store.listMessages(conv.id), windowId });
+    // 流水里的用量会随会话一起被级联删掉，撤销时要放回去
+    this.deleted.set(token, { conv, messages: store.listMessages(conv.id), extraUsage: store.listExtraUsage(conv.id), windowId });
     store.deleteConversation(conv.id);
     if (this.deleted.size > UNDO_LIMIT) this.deleted.delete(this.deleted.keys().next().value!);
     this.savePending();
@@ -63,7 +66,7 @@ export class WorkspaceCleanup {
     this.deleted.delete(token);
     // 这期间项目可能被移除了，带着旧的项目 ID 会写不进库，整个会话就找不回来了
     const projectId = hit.conv.projectId && store.getProject(hit.conv.projectId) ? hit.conv.projectId : undefined;
-    store.restoreConversation({ ...hit.conv, projectId }, hit.messages);
+    store.restoreConversation({ ...hit.conv, projectId }, hit.messages, hit.extraUsage);
     this.savePending();
     return store.getConversation(hit.conv.id) ?? null;
   }
