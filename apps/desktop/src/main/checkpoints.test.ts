@@ -46,6 +46,17 @@ describe('CheckpointManager.snapshot', () => {
     expect(existsSync(abs('new.txt'))).toBe(false);
   });
 
+  it('同一轮里同时改几个文件（并行的子代理）：只有一份检查点，同一个文件只记最早的内容', async () => {
+    await writeFile(abs('a.txt'), 'old\n');
+    await Promise.all([...['a.txt', 'b.txt', 'c.txt'].map((p) => change('r1', p, 'x\n')), change('r1', 'a.txt', 'y\n')]);
+    const all = store.listCheckpoints(C);
+    expect(all).toHaveLength(1);
+    expect(all[0]!.files.map((f) => basename(f.path)).sort()).toEqual(['a.txt', 'b.txt', 'c.txt']);
+    await ck.revert(all[0]!.id);
+    expect(await readFile(abs('a.txt'), 'utf8')).toBe('old\n');
+    expect(existsSync(abs('b.txt'))).toBe(false);
+  });
+
   it('读不了时报错，不记成「原本不存在」；经包装的写入也不会执行', async () => {
     // 目录读不出内容（EISDIR），效果与文件被占用、没权限一样，但在各系统上都能稳定复现
     await expect(ck.snapshot(ctx, abs('src'))).rejects.toThrow(/EISDIR|EPERM|EACCES/);

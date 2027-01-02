@@ -224,10 +224,16 @@ function MessageList({
 
   // 小页面的高度要等它自己报告，打开会话或刚画完时会把后面的内容顶出屏幕
   const widgets = useMemo(() => [...results.values()].filter((r) => r.display?.some((d) => d.type === 'widget')).map((r) => r.callId), [results]);
+  // 编排的进度块出现和长高时也没有新消息。拼成字符串再比，进度变化时就不用重新订阅
+  const orchestrating = useChat((s) =>
+    Object.entries(s.orchestrations[conversationId] ?? {})
+      .flatMap(([id, o]) => (o.ended ? [] : [`orchestration:${id}`]))
+      .join(),
+  );
   const content = useFollowGrowth(
     scroll.ref,
     scroll.atBottom,
-    [...(run?.approvals.map((a) => a.id) ?? []), ...[...changes.values()].map((c) => c.runId), ...[...turnHooks.values()].map((h) => `hook:${h.runId}`), ...widgets].join(),
+    [...(run?.approvals.map((a) => a.id) ?? []), ...[...changes.values()].map((c) => c.runId), ...[...turnHooks.values()].map((h) => `hook:${h.runId}`), ...widgets, ...(orchestrating ? [orchestrating] : [])].join(),
   );
 
   return (

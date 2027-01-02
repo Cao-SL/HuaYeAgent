@@ -205,9 +205,10 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
       snapshots = next.catch(() => undefined);
       await next;
     }
-    if (host?.awaitsUser) {
-      // 在这里等而不是在 MCP 调用里等：HTTP 方式的 MCP 调用几分钟没有响应就会被 CLI 中断，闸门的上限是一天
-      const waiting = AbortSignal.any([p.signal, signal]);
+    if (host?.awaitsUser || host?.longRunning) {
+      // 在这里等而不是在 MCP 调用里等：HTTP 方式的 MCP 调用几分钟没有响应就会被 CLI 中断，闸门的上限是一天。
+      // 插话时 CLI 会断开闸门；也看 step，万一没断开，不能让工具在后台接着跑
+      const waiting = AbortSignal.any([p.signal, signal, step.signal]);
       const out = await runHostTool(deps, host, { id: call.id, input: call.input, runId: p.runId, signal: waiting });
       if (waiting.aborted) return deny(call.id, '操作已取消', 'cancelled');
       ready.set(call.id, out);

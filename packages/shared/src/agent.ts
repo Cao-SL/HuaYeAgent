@@ -1,5 +1,6 @@
 import type { CanonicalMessage, RunEndReason, ToolCallBlock, ToolResultBlock, Usage } from './messages';
 import type { HookNote } from './hooks';
+import type { OrchestrationState } from './orchestration';
 import type { ApprovalChoice, ApprovalRequest, PermissionMode } from './permissions';
 
 /** 消息是哪个会话送来的 */
@@ -35,6 +36,8 @@ export type AgentEvent =
   | { type: 'auto_review'; runId: string; callId: string; outcome?: { verdict: 'allow' | 'block' | 'unsure'; reason: string } }
   /** 钩子有了值得让用户知道的结果（拦下、有反馈、出错、达到上限）；顺利通过的不发。callId 只有工具类的钩子有 */
   | { type: 'hook'; runId: string; callId?: string; note: HookNote }
+  /** 编排工具运行中的进度；跑完后的最终状态在工具结果的 display 里 */
+  | { type: 'orchestration'; runId: string; callId: string; state: OrchestrationState }
   | { type: 'tool_progress'; runId: string; callId: string; text: string }
   | { type: 'tool_result'; runId: string; result: ToolResultBlock; durationMs: number }
   | { type: 'message_end'; runId: string; message: CanonicalMessage }

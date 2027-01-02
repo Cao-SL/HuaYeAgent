@@ -211,6 +211,33 @@ describe('自动模式的审核', () => {
   });
 });
 
+describe('编排的进度', () => {
+  it('按会话分开存；别的会话里同编号的耗时不让它显示成做完了；晚到的进度不算在执行', () => {
+    fetchMessages.mockResolvedValue([]);
+    fetchBranches.mockResolvedValue({});
+    const s = useChat.getState();
+    const state = { title: '计划', stages: [{ title: '一', agents: [{ label: '甲', type: 'explore', status: 'running', steps: 0 }] }] } as const;
+    const progress = { type: 'orchestration', runId: 'o', callId: 'call_1', state: { ...state, stages: state.stages.map((x) => ({ ...x, agents: [...x.agents] })) }, conversationId: 'o1' } as const;
+    s.handle({ type: 'tool_result', runId: 'x', result: { type: 'tool_result', callId: 'call_1', name: 'shell', content: [], isError: true }, durationMs: 9, conversationId: 'o2' });
+    s.handle({ type: 'run_start', runId: 'o', conversationId: 'o1' });
+    s.handle(progress);
+    const after = useChat.getState();
+    expect(after.orchestrations.o1?.call_1).toMatchObject({ ended: false });
+    expect(after.orchestrations.o2).toBeUndefined();
+    expect('call_1' in after.durations).toBe(false);
+    expect(after.failedCalls.call_1).toBeUndefined();
+    expect(after.runs.o1?.running).toHaveProperty('call_1');
+    s.handle({ type: 'text_delta', runId: 'o', messageId: 'm', text: '字', conversationId: 'o1' });
+    expect(useChat.getState().orchestrations).toBe(after.orchestrations);
+
+    s.handle({ type: 'tool_result', runId: 'o', result: { type: 'tool_result', callId: 'call_1', name: 'orchestrate', content: [], isError: true }, durationMs: 9, conversationId: 'o1' });
+    s.handle(progress);
+    expect(useChat.getState().orchestrations.o1?.call_1?.state?.stages[0]?.agents[0]?.status).toBe('cancelled');
+    expect(useChat.getState().runs.o1?.running).toEqual({});
+    expect(useChat.getState().durations.call_1).toBe(9);
+  });
+});
+
 describe('钩子的结果', () => {
   it('按会话分开存；流式输出时对象不变', () => {
     fetchMessages.mockResolvedValue([]);

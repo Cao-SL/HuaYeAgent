@@ -27,6 +27,8 @@ const TITLE_PROMPT_PREFIX = '为下面的对话生成一个简短标题';
 const REVIEW_PROMPT_PREFIX = '你是一个编程助手的操作审核员';
 /** 含 mock-slow 的操作审核这么久，好看清界面上「正在审核」的样子 */
 const REVIEW_SLOW_MS = 3000;
+/** 普通回复里含 mock-slow 时先等这么久，好看清几个子代理同时运行的样子 */
+const REPLY_SLOW_MS = 3000;
 
 const CJK_RE = /[぀-ヿ㐀-鿿가-힯豈-﫿]/;
 
@@ -221,6 +223,10 @@ export class MockProvider extends BaseProvider {
       yield { type: 'done', stopReason: 'tool_use' };
       return;
     }
+
+    // 先等再失败：两个词都写时，能看到「运行中」变成「失败」
+    if (question.includes('mock-slow')) await abortableSleep(REPLY_SLOW_MS, signal);
+    if (question.includes('mock-fail')) throw new Error('演示：请求失败');
 
     let outputText = '';
     if (req.thinking?.enabled) {

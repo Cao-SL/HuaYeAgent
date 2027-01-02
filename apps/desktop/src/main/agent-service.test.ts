@@ -444,6 +444,150 @@ describe('记忆', () => {
   });
 });
 
+describe('编排', () => {
+  vi.setConfig({ testTimeout: 30_000 });
+  const ag = (label: string, prompt: string, subagent_type?: 'general') => ({ label, prompt, ...(subagent_type ? { subagent_type } : {}) });
+  const plan = (...stages: object[][]) => ({ title: '审查', stages: stages.map((agents, i) => ({ title: `阶段${i + 1}`, agents })) });
+  const write = (path: string) => `/tool write_file ${JSON.stringify({ path, content: 'x' })}`;
+  type Orchestration = Extract<AgentEvent, { type: 'orchestration' }>;
+  const watch = (also: (e: AgentEvent) => void = () => undefined) => {
+    const events: AgentEvent[] = [];
+    onEvent = (e) => {
+      events.push(e);
+      also(e);
+    };
+    const states = () => events.filter((e): e is Orchestration => e.type === 'orchestration');
+    const statuses = (e: Orchestration | undefined) => e?.state.stages.map((s) => s.agents.map((a) => a.status).join());
+    return { events, states, statuses };
+  };
+  const display = (id: string) => store.listMessages(id).flatMap((m) => m.content).flatMap((b) => (b.type === 'tool_result' ? (b.display ?? []) : []));
+  const subagentRequests = (spy: { mock: { calls: Array<Parameters<MockProvider['stream']>> } }) => spy.mock.calls.map(([r]) => r).filter((r) => r.system?.includes('## 子代理'));
+
+  it('两个阶段：发进度事件，第二阶段看到前面的结果，最终状态和结论存进记录', async () => {
+    const w = watch();
+    await writeFile(join(dir, 'note.txt'), '登录页的说明');
+    const { project, open, callTool } = projectChat(dir);
+    const c = open(project.id);
+    const spy = vi.spyOn(MockProvider.prototype, 'stream');
+    const r = await callTool(c.id, 'orchestrate', plan([ag('甲', '/tool read_file {"path":"note.txt"}'), ag('乙', '演示 mock-fail')], [ag('丙', '核对 {{甲}}。另外 {{乙}}')]));
+
+    const requests = subagentRequests(spy);
+    const last = messageText(requests.at(-1)!.messages[0]!);
+    expect(last).toMatch(/核对 工具结果：.*登录页的说明.*。另外 （这个子代理失败了，没有结果。原因：.*演示：请求失败/s);
+    // 编排里的子代理不能再派子代理
+    for (const q of requests) expect(q.tools?.map((t) => t.name).filter((n) => /^(task|orchestrate)$/i.test(n))).toEqual([]);
+
+    const parent = w.events.find((e) => e.type === 'tool_result')!;
+    const states = w.states();
+    expect(new Set(states.map((e) => `${e.runId}/${e.callId}`))).toEqual(new Set([`${parent.runId}/${parent.type === 'tool_result' ? parent.result.callId : ''}`]));
+    expect(w.statuses(states[0])).toEqual(['running,pending', 'pending']);
+    expect(w.statuses(states.at(-1))).toEqual(['done,failed', 'done']);
+    expect(states.at(-1)!.state.stages[0]!.agents[0]).toMatchObject({ steps: 1 });
+    expect(JSON.stringify(states)).not.toContain('"result"');
+    expect(w.events.some((e) => e.type === 'tool_progress')).toBe(false);
+
+    expect(r).toMatchObject({ isError: false, text: expect.stringMatching(/^编排「审查」已结束：2 个阶段，3 个子代理，1 个失败。[\s\S]*### 乙（失败）[\s\S]*### 丙\n## 演示回复/) as string });
+    expect(display(c.id)).toMatchObject([
+      { type: 'orchestration', state: { title: '审查', stages: [{ agents: [{ label: '甲', status: 'done', result: expect.stringContaining('登录页的说明') as string }, { label: '乙', status: 'failed', error: expect.stringContaining('演示：请求失败') as string }] }, { agents: [{ label: '丙', status: 'done' }] }] } },
+    ]);
+    expect(store.listMessages(c.id).at(-1)?.meta?.runEnd?.reason).toBe('done');
+  });
+
+  it('子代理的改动照常经过审批，同时改几个文件也只有一份检查点', async () => {
+    const asked: string[] = [];
+    watch((e) => {
+      if (e.type !== 'approval_request') return;
+      asked.push(e.request.action.tool);
+      setTimeout(() => agent.respondApproval({ requestId: e.request.id, choice: 'allow_once' }));
+    });
+    const { project, open, callTool } = projectChat(dir, { mode: 'ask' });
+    const c = open(project.id);
+    await callTool(c.id, 'orchestrate', plan([ag('甲', write('a.txt'), 'general'), ag('乙', write('b.txt'), 'general'), ag('丙', write('c.txt'))]));
+    expect(asked).toEqual(['write_file', 'write_file']);
+    expect(store.listCheckpoints(c.id).map((k) => k.files.length)).toEqual([2]);
+    // 只读的子代理没有写文件的工具
+    await expect(readFile(join(dir, 'c.txt'))).rejects.toThrow();
+  });
+
+  it('等审批时插话：子代理停下，审批卡收起，这一轮接着处理新消息', async () => {
+    let cid = '';
+    let steered = false;
+    const w = watch((e) => {
+      if (e.type !== 'approval_request' || steered) return;
+      steered = true;
+      void agent.send({ conversationId: cid, text: '先别改' }).then(() => agent.steer(cid));
+    });
+    const { project, open } = projectChat(dir, { mode: 'ask' });
+    cid = open(project.id).id;
+    await agent.send({ conversationId: cid, text: `/tool orchestrate ${JSON.stringify(plan([ag('甲', write('a.txt'), 'general')], [ag('乙', '汇总 {{甲}}')]))}` });
+    await idle();
+    const requested = w.events.flatMap((e) => (e.type === 'approval_request' ? [e.request.id] : []));
+    expect(w.events.flatMap((e) => (e.type === 'approval_resolved' ? [[e.requestId, e.choice]] : []))).toEqual([[requested[0], 'deny']]);
+    expect(requested).toHaveLength(1);
+    expect(w.statuses(w.states().at(-1))).toEqual(['cancelled', 'cancelled']);
+    expect(store.listMessages(cid).map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'user', 'assistant']);
+    expect(store.listMessages(cid).at(-1)?.meta?.runEnd?.reason).toBe('done');
+  });
+
+  it('停止：全部停下，取消后的状态在这一轮结束之前发出', async () => {
+    let cid = '';
+    const w = watch((e) => {
+      if (e.type === 'orchestration' && e.state.stages[0]!.agents.every((a) => a.status === 'running')) agent.stop(cid);
+    });
+    const { project, open } = projectChat(dir);
+    cid = open(project.id).id;
+    await agent.send({ conversationId: cid, text: `/tool orchestrate ${JSON.stringify(plan([ag('甲', 'mock-slow'), ag('乙', 'mock-slow')], [ag('丙', '汇总')]))}` });
+    await idle();
+    expect(w.statuses(w.states().at(-1))).toEqual(['cancelled,cancelled', 'cancelled']);
+    expect(w.events.findLastIndex((e) => e.type === 'orchestration')).toBeLessThan(w.events.findIndex((e) => e.type === 'run_end'));
+    expect(store.listMessages(cid).findLast((m) => m.meta?.runEnd)?.meta?.runEnd?.reason).toBe('cancelled');
+  });
+
+  it('没有打开项目时不提供', async () => {
+    const spy = vi.spyOn(MockProvider.prototype, 'stream');
+    await agent.send({ conversationId: conversation('mock://fast').id, text: '你好' });
+    await idle();
+    expect(spy.mock.calls[0]![0].tools?.map((t) => t.name)).not.toContain('orchestrate');
+  });
+
+  it('CLI 引擎：子代理由自研循环跑，用同一个服务商和模型，能用项目里的工具', async () => {
+    await writeFile(join(dir, 'note.txt'), '登录页的说明');
+    const input = plan([ag('甲', '/tool read_file {"path":"note.txt"}')], [ag('乙', '核对 {{甲}}')]);
+    const name = 'mcp__huaye__orchestrate';
+    await writeFile(
+      join(dir, 'scenario.json'),
+      JSON.stringify([
+        { out: wire.start('a') },
+        { out: wire.block('a', wire.use('t1', name, input)) },
+        { out: wire.end('tool_use') },
+        { out: wire.stop() },
+        { gate: { tool_name: name, tool_input: input, tool_use_id: 't1' } },
+        { out: wire.start('b') },
+        { out: wire.block('b', { type: 'text', text: '好的' }) },
+        { out: wire.end('end_turn') },
+        { out: wire.stop() },
+        { out: wire.done() },
+      ]),
+    );
+    vi.stubEnv('FAKE_CLI_SCENARIO', join(dir, 'scenario.json'));
+    const p = store.upsertProvider({ name: 'gw', protocol: 'anthropic', baseURL: 'http://127.0.0.1:9', apiKey: 'sk-test' });
+    // 服务商的配置照旧（据此走 CLI），只把请求换成演示模型来答
+    vi.spyOn(ProviderService.prototype, 'get').mockImplementation(() => new MockProvider({ ...store.getProvider(p.id)!, apiKey: '' }));
+    const spy = vi.spyOn(MockProvider.prototype, 'stream');
+    const w = watch();
+    const c = store.createConversation({ title: 't', providerId: p.id, model: 'claude-test', projectId: store.addProject({ name: 'app', path: dir }).id, mode: 'auto' });
+    await agent.send({ conversationId: c.id, text: '开始' });
+    await idle();
+    const requests = subagentRequests(spy);
+    expect(new Set(requests.map((r) => r.model))).toEqual(new Set(['claude-test']));
+    expect(messageText(requests.at(-1)!.messages[0]!)).toContain('登录页的说明');
+    expect(w.states().at(-1)).toMatchObject({ callId: 't1' });
+    expect(w.statuses(w.states().at(-1))).toEqual(['done', 'done']);
+    expect(display(c.id)).toMatchObject([{ type: 'orchestration', state: { stages: [{ agents: [{ status: 'done' }] }, { agents: [{ status: 'done', result: expect.stringContaining('登录页的说明') as string }] }] } }]);
+    expect(store.listMessages(c.id).filter((m) => m.role === 'assistant').map((m) => m.meta?.engine)).toEqual(['cli', 'cli']);
+  });
+});
+
 describe('会话内循环', () => {
   let ended: Array<string | undefined>;
   /** 与 index.ts 的接法一致 */

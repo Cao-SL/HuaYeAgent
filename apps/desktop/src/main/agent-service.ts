@@ -8,6 +8,7 @@ import {
   compactIfNeeded,
   estimateMessagesTokens,
   extraDirsSection,
+  createOrchestrateTool,
   createSkillTool,
   createTaskTool,
   createTodoWriteTool,
@@ -22,11 +23,12 @@ import {
   toolSummary,
   type AgentDeps,
   type CompactionState,
-  type SubagentRunner,
   type SystemPromptInput,
+  type TaskInput,
   type Tool,
   type ToolContext,
   type ToolDescribeContext,
+  type ToolOutput,
 } from '@huaye/agent-core';
 import { createPermissionChecker, suggestPattern } from '@huaye/permissions';
 import { containerExtraPath, createExecutor, createGuardedFs, detectShell } from '@huaye/sandbox';
@@ -843,7 +845,7 @@ export class AgentService {
 
     const turnMemory = turnUser?.meta?.context?.memory;
     // 子代理：独立上下文、独立读取状态，只把最终结论交回主代理（ADR 0002 §7）
-    const runSubagent: SubagentRunner<ToolServices> = async (input, tctx) => {
+    const runSubagent = async (input: TaskInput, tctx: ToolContext<ToolServices>, onStep: (steps: number, action: string) => void): Promise<ToolOutput> => {
       const general = input.subagent_type === 'general';
       const sub = new ToolRegistry<ToolServices>();
       for (const t of tools.list()) {
@@ -862,20 +864,23 @@ export class AgentService {
         meta: { context: { date: localDate(), mode: conv.mode, ...(turnMemory ? { memory: turnMemory } : {}) } },
       };
       let steps = 0;
+      const waiting = new Set<string>();
       const r = await runAgent<ToolServices>(
         {
           ...makeDeps(
             new FileReadState(),
             (e) => {
-              if (e.type === 'approval_request') emit({ ...e, runId, request: { ...e.request, runId } });
-              else if (e.type === 'approval_resolved') emit({ ...e, runId });
-              else if (e.type === 'message_end' && e.message.role === 'assistant') {
+              if (e.type === 'approval_request') {
+                waiting.add(e.request.id);
+                emit({ ...e, runId, request: { ...e.request, runId } });
+              } else if (e.type === 'approval_resolved') {
+                waiting.delete(e.requestId);
+                emit({ ...e, runId });
+              } else if (e.type === 'message_end' && e.message.role === 'assistant') {
                 for (const b of e.message.content) {
                   if (b.type !== 'tool_call') continue;
                   steps++;
-                  tctx.progress(
-                    mt('subagent.progress', { description: input.description, step: steps, action: describeCall(sub, b.name, b.input, describeContext()) }),
-                  );
+                  onStep(steps, describeCall(sub, b.name, b.input, describeContext()));
                 }
               }
             },
@@ -896,13 +901,28 @@ export class AgentService {
           signal: tctx.signal,
         },
       );
+      // 插话或超时只停掉子代理，这一轮还在继续：没等到回答的审批卡要在这里收起，子代理把它当成整轮取消，不会自己收
+      if (!ctrl.signal.aborted) for (const requestId of waiting) emit({ type: 'approval_resolved', runId, requestId, choice: 'deny' });
       const last = [...r.messages].reverse().find((m) => m.role === 'assistant' && messageText(m).trim());
       const text = last ? messageText(last).trim() : '';
       if (r.reason === 'cancelled') throw Object.assign(new Error('cancelled'), { name: 'AbortError' });
       if (!text) return textResult(`子代理没有给出结论（${r.error ?? r.reason}）。`, true);
       return textResult(r.reason === 'done' ? text : `${text}\n\n（子代理未正常结束：${r.error ?? r.reason}）`);
     };
-    if (projectRoot && info.capabilities.tools) tools.register(createTaskTool(runSubagent));
+    if (projectRoot && info.capabilities.tools) {
+      tools.register(
+        createTaskTool<ToolServices>((input, tctx) =>
+          runSubagent(input, tctx, (step, action) => tctx.progress(mt('subagent.progress', { description: input.description, step, action }))),
+        ),
+      );
+      // 不另外报 progress：几个子代理会互相覆盖同一行文字，进度都在 orchestration 事件里
+      tools.register(
+        createOrchestrateTool<ToolServices>({
+          runAgent: runSubagent,
+          onState: (tctx, state) => emit({ type: 'orchestration', runId, callId: tctx.callId, state }),
+        }),
+      );
+    }
     if (project && this.d.autoVerify) {
       const state = this.d.autoVerify;
       const wrap = createAutoVerify<ToolServices>(() => state(project.id), (id) => externalName(profile, id));
