@@ -50,6 +50,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { CommandPalette, type CommandActionGroup } from '@huaye/ui';
+import type { KeyCommand } from '@huaye/shared';
 import { MODES } from '../../lib/modes';
 import { THINKING_LEVELS, thinkingLevelPatch } from '../../lib/thinking';
 import { displayTitle } from '../../lib/format';
@@ -63,6 +64,7 @@ import { useActiveConversation, useApp } from '../../stores/app';
 import { openInNewWindow } from '../../lib/open-window';
 import { useChat } from '../../stores/chat';
 import { runCommand, focusComposer } from './use-shortcuts';
+import { keysOf } from '../../lib/keybindings';
 import { RESEARCH_PREFIX } from '../chat/composer/research-command';
 import { OPEN_CHAPTERS_EVENT } from '../chat/ChapterMenu';
 import { chaptersOf } from '../chat/chapters';
@@ -86,6 +88,7 @@ export function CommandMenu(): ReactElement {
   const goal = useSession((s) => s.goals[conv?.id ?? DRAFT_GOAL]);
   const looping = useLoops((s) => !!conv && !!s.loops[conv.id]);
   const sendOnEnter = useApp((s) => s.settings.sendOnEnter);
+  const keybindings = useApp((s) => s.settings.keybindings);
   // 只在当前会话运行中且有排队消息时出现：其余时候这条命令没有意义
   const canSteer = useChat((s) => !!conv && !!s.runs[conv.id] && (s.queued[conv.id]?.length ?? 0) > 0);
   // 目录在对话区的顶栏里，看着别的页面时没有东西可打开
@@ -95,18 +98,20 @@ export function CommandMenu(): ReactElement {
 
   const groups = useMemo<CommandActionGroup[]>(() => {
     const app = useApp.getState;
+    // 取用户改过的键位；被关掉的不显示
+    const keys = (command: KeyCommand) => keysOf(command, keybindings);
     const result: CommandActionGroup[] = [
       {
         heading: t('command.group.common'),
         items: [
-          { id: 'new', label: t('common.newChat'), icon: <MessageSquarePlus {...ICON} />, shortcut: 'Mod+N', keywords: ['new', 'xinduihua'], onSelect: () => runCommand('new') },
+          { id: 'new', label: t('common.newChat'), icon: <MessageSquarePlus {...ICON} />, shortcut: keys('new'), keywords: ['new', 'xinduihua'], onSelect: () => runCommand('new') },
           ...(conv && !conv.archivedAt
             ? [{ id: 'archive', label: t('command.archiveCurrent'), icon: <Archive {...ICON} />, keywords: ['archive', 'guidang', '归档'], onSelect: () => void archiveConversation(conv) }]
             : []),
           ...(conv
             ? [{ id: 'open-window', label: t('split.openCurrentInWindow'), icon: <AppWindow {...ICON} />, keywords: ['window', 'xinchuangkou', '窗口'], onSelect: () => openInNewWindow(conv.id) }]
             : []),
-          { id: 'open', label: t('command.openFolder'), icon: <FolderOpen {...ICON} />, shortcut: 'Mod+Shift+O', keywords: ['project', 'folder', 'xiangmu'], onSelect: () => runCommand('open-folder') },
+          { id: 'open', label: t('command.openFolder'), icon: <FolderOpen {...ICON} />, shortcut: keys('open-folder'), keywords: ['project', 'folder', 'xiangmu'], onSelect: () => runCommand('open-folder') },
           {
             id: 'connect-remote',
             label: t('remote.connect.command'),
@@ -142,7 +147,7 @@ export function CommandMenu(): ReactElement {
                   label: t('speech.command'),
                   description: t('speech.command.desc'),
                   icon: <Mic {...ICON} />,
-                  shortcut: 'Mod+Shift+S',
+                  shortcut: keys('voice-input'),
                   keywords: ['voice', 'speech', 'dictation', 'microphone', 'yuyin', 'luyin', '语音', '录音', '听写', '麦克风'],
                   onSelect: () => setTimeout(() => runCommand('voice-input'), 50),
                 },
@@ -153,17 +158,17 @@ export function CommandMenu(): ReactElement {
       {
         heading: t('command.group.view'),
         items: [
-          { id: 'sidebar', label: t('command.toggleSidebar'), icon: <PanelLeft {...ICON} />, shortcut: 'Mod+B', onSelect: () => runCommand('toggle-sidebar') },
-          { id: 'panel', label: t('command.togglePanel'), icon: <PanelRight {...ICON} />, shortcut: 'Mod+J', onSelect: () => runCommand('toggle-panel') },
+          { id: 'sidebar', label: t('command.toggleSidebar'), icon: <PanelLeft {...ICON} />, shortcut: keys('toggle-sidebar'), onSelect: () => runCommand('toggle-sidebar') },
+          { id: 'panel', label: t('command.togglePanel'), icon: <PanelRight {...ICON} />, shortcut: keys('toggle-panel'), onSelect: () => runCommand('toggle-panel') },
           { id: 'works', label: t('nav.works'), icon: <Images {...ICON} />, keywords: ['works', 'creations', 'media', 'zuopin', 'image', 'video', 'ppt'], onSelect: () => app().setView('works') },
           { id: 'scheduled', label: t('scheduled.title'), icon: <CalendarClock {...ICON} />, keywords: ['schedule', 'cron', 'timer', 'dingshi', '定时'], onSelect: () => app().setView('scheduled') },
           { id: 'archived', label: t('nav.archived'), icon: <Archive {...ICON} />, keywords: ['archived', 'guidang'], onSelect: () => app().setView('archived') },
-          { id: 'next-session', label: t('shortcuts.nextSession'), icon: <ArrowDown {...ICON} />, shortcut: 'Control+Tab', keywords: ['next', 'session'], onSelect: () => runCommand('next-session') },
-          { id: 'prev-session', label: t('shortcuts.prevSession'), icon: <ArrowUp {...ICON} />, shortcut: 'Control+Shift+Tab', keywords: ['previous', 'session'], onSelect: () => runCommand('prev-session') },
+          { id: 'next-session', label: t('shortcuts.nextSession'), icon: <ArrowDown {...ICON} />, shortcut: keys('next-session'), keywords: ['next', 'session'], onSelect: () => runCommand('next-session') },
+          { id: 'prev-session', label: t('shortcuts.prevSession'), icon: <ArrowUp {...ICON} />, shortcut: keys('prev-session'), keywords: ['previous', 'session'], onSelect: () => runCommand('prev-session') },
           ...(inSplit
-            ? [{ id: 'close-split', label: t('split.close'), icon: <Columns2 {...ICON} />, shortcut: 'Mod+Alt+W', keywords: ['split', 'fenping', '分屏'], onSelect: () => runCommand('close-split') }]
+            ? [{ id: 'close-split', label: t('split.close'), icon: <Columns2 {...ICON} />, shortcut: keys('close-split'), keywords: ['split', 'fenping', '分屏'], onSelect: () => runCommand('close-split') }]
             : []),
-          { id: 'transcript', label: t('shortcuts.transcript'), icon: <Rows3 {...ICON} />, shortcut: 'Control+O', keywords: ['transcript', 'view', 'thinking', 'verbose', 'xianshi'], onSelect: () => runCommand('transcript') },
+          { id: 'transcript', label: t('shortcuts.transcript'), icon: <Rows3 {...ICON} />, shortcut: keys('transcript'), keywords: ['transcript', 'view', 'thinking', 'verbose', 'xianshi'], onSelect: () => runCommand('transcript') },
           ...(hasChapters
             ? [
                 {
@@ -178,9 +183,9 @@ export function CommandMenu(): ReactElement {
               ]
             : []),
           { id: 'files', label: t('panel.files'), icon: <FolderTree {...ICON} />, keywords: ['files', 'explorer'], onSelect: () => app().openPanel('files') },
-          { id: 'changes', label: t('pane.changes'), icon: <GitBranch {...ICON} />, shortcut: 'Mod+Shift+D', keywords: ['diff', 'changes', 'checkpoint', 'git', 'gaidong'], onSelect: () => app().openPanel('changes') },
-          { id: 'terminal', label: t('panel.terminal'), icon: <TerminalSquare {...ICON} />, shortcut: 'Control+`', keywords: ['terminal', 'shell'], onSelect: () => app().openPanel('terminal') },
-          { id: 'browser', label: t('pane.browser'), icon: <Globe {...ICON} />, shortcut: 'Mod+Shift+B', keywords: ['browser', 'preview', 'web', 'liulanqi', 'dev server'], onSelect: () => app().openPanel('browser') },
+          { id: 'changes', label: t('pane.changes'), icon: <GitBranch {...ICON} />, shortcut: keys('changes'), keywords: ['diff', 'changes', 'checkpoint', 'git', 'gaidong'], onSelect: () => app().openPanel('changes') },
+          { id: 'terminal', label: t('panel.terminal'), icon: <TerminalSquare {...ICON} />, shortcut: keys('terminal'), keywords: ['terminal', 'shell'], onSelect: () => app().openPanel('terminal') },
+          { id: 'browser', label: t('pane.browser'), icon: <Globe {...ICON} />, shortcut: keys('browser'), keywords: ['browser', 'preview', 'web', 'liulanqi', 'dev server'], onSelect: () => app().openPanel('browser') },
           { id: 'theme-light', label: t('command.themeLight'), icon: <Sun {...ICON} />, keywords: ['theme', 'light'], onSelect: () => void app().updateSettings({ theme: 'light' }) },
           { id: 'theme-dark', label: t('command.themeDark'), icon: <Moon {...ICON} />, keywords: ['theme', 'dark'], onSelect: () => void app().updateSettings({ theme: 'dark' }) },
           { id: 'theme-system', label: t('command.themeSystem'), icon: <SunMoon {...ICON} />, keywords: ['theme', 'system'], onSelect: () => void app().updateSettings({ theme: 'system' }) },
@@ -227,7 +232,7 @@ export function CommandMenu(): ReactElement {
           ? [{ id: 'loop-stop', label: t('loop.stop'), icon: <CircleStop {...ICON} />, keywords: ['/loop', 'loop', 'stop', 'xunhuan', '循环', '停止'], onSelect: () => void useLoops.getState().stop(conv.id) }]
           : []),
         // 等命令面板关闭、焦点归还后再聚焦旁聊输入框
-        { id: 'side-chat', label: t('side.cmd'), icon: <MessageCircleQuestion {...ICON} />, shortcut: 'Mod+;', keywords: ['/btw', 'side', 'ask', 'panliao', '旁聊', '提问'], onSelect: () => setTimeout(() => runCommand('side-chat'), 50) },
+        { id: 'side-chat', label: t('side.cmd'), icon: <MessageCircleQuestion {...ICON} />, shortcut: keys('side-chat'), keywords: ['/btw', 'side', 'ask', 'panliao', '旁聊', '提问'], onSelect: () => setTimeout(() => runCommand('side-chat'), 50) },
         { id: 'slash-code-review', label: t('review.command'), icon: <ScanSearch {...ICON} />, keywords: ['/code-review', 'review', 'shencha', '审查', '代码审查'], onSelect: () => void startCodeReview(conv?.id ?? null, app().currentProjectId()) },
         { id: 'slash-init', label: t('init.command'), icon: <FileCog {...ICON} />, keywords: ['/init', 'init', 'agents', 'claude.md', 'shuoming', '项目说明', '生成'], onSelect: () => void startInitInstructions(conv?.id ?? null, app().currentProjectId()) },
         { id: 'slash-skills', label: t('composer.cmd.skills'), icon: <Sparkles {...ICON} />, keywords: ['/skills', 'skill', 'jineng', '技能'], onSelect: () => compose('/skills ') },
@@ -267,7 +272,7 @@ export function CommandMenu(): ReactElement {
     result.push({
       heading: t('common.settings'),
       items: [
-        { id: 'settings', label: t('common.settings'), icon: <Settings {...ICON} />, shortcut: 'Mod+,', onSelect: () => app().openSettings('general') },
+        { id: 'settings', label: t('common.settings'), icon: <Settings {...ICON} />, shortcut: keys('settings'), onSelect: () => app().openSettings('general') },
         { id: 'models', label: t('settings.tab.models'), icon: <Cpu {...ICON} />, keywords: ['model', 'api key', 'provider'], onSelect: () => app().openSettings('models') },
         {
           id: 'cli-update',
@@ -285,7 +290,7 @@ export function CommandMenu(): ReactElement {
         { id: 'plugins', label: t('plugins.command'), description: t('plugins.command.desc'), icon: <Puzzle {...ICON} />, keywords: ['plugin', 'plugins', 'install', 'chajian', '插件', '安装'], onSelect: () => app().openSettings('plugins') },
         { id: 'mcp', label: t('command.mcp'), icon: <Plug {...ICON} />, keywords: ['mcp', 'plugin'], onSelect: () => app().openSettings('mcp') },
         { id: 'usage', label: t('settings.tab.usage'), icon: <BarChart3 {...ICON} />, keywords: ['usage', 'token', 'cache', '用量', '缓存', '统计'], onSelect: () => app().openSettings('usage') },
-        { id: 'shortcuts', label: t('shortcuts.title'), icon: <Keyboard {...ICON} />, shortcut: 'Mod+/', onSelect: () => runCommand('shortcuts') },
+        { id: 'shortcuts', label: t('shortcuts.title'), icon: <Keyboard {...ICON} />, shortcut: keys('shortcuts'), onSelect: () => runCommand('shortcuts') },
       ],
     });
 
@@ -321,7 +326,7 @@ export function CommandMenu(): ReactElement {
       });
     }
     return result;
-  }, [conv, inSplit, inChat, hasChapters, conversations, projects, language, goal, looping, canSteer, sendOnEnter, t]);
+  }, [conv, inSplit, inChat, hasChapters, conversations, projects, language, goal, looping, canSteer, sendOnEnter, keybindings, t]);
 
   return (
     <CommandPalette

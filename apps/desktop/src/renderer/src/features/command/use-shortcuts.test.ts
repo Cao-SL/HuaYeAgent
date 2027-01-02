@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { formatShortcut } from '@huaye/ui';
+import { checkCombo, KEY_COMMANDS } from '@huaye/shared';
 // 只读源码文本：主进程入口依赖 electron，测试里不能真的加载它
 import mainSource from '../../../../main/app-menu.ts?raw';
 
@@ -14,7 +15,11 @@ async function load(mac: boolean) {
     isWin: !mac,
     modKey: mac ? '⌘' : 'Ctrl',
   }));
-  return import('./use-shortcuts');
+  const mod = await import('./use-shortcuts');
+  // 每次加载各有一份 store：改键位的用例要写进和这份模块配套的那一份
+  const { useApp } = await import('../../stores/app');
+  const { eventCombos } = await import('../../lib/keybindings');
+  return { ...mod, useApp, eventCombos };
 }
 const onMac = await load(true);
 const onWin = await load(false);
@@ -273,15 +278,23 @@ describe('macOS 系统键与原生菜单', () => {
     expect(onMac.shortcutCommand(press(code, mods, true))).toBeUndefined();
   });
 
-  const menuItems = [...mainSource.matchAll(/accelerator: 'Cmd\+([^']+)', click: cmd\('([^']+)'\)/g)].map((m) => ({ keys: `Mod+${m[1]!}`, command: m[2]! }));
+  // 菜单项的加速键取自和页面同一份键位（key('命令')），不再各写各的
+  const menuItems = [...mainSource.matchAll(/\.\.\.key\('([^']+)'\), click: cmd\('([^']+)'\)/g)].map((m) => ({ keyOf: m[1]!, command: m[2]! }));
 
-  it('读到了菜单里写明加速键的项', () => {
+  it('读到了菜单里带加速键的项', () => {
     expect(menuItems.length).toBeGreaterThan(0);
+    expect(mainSource).not.toMatch(/accelerator: '[^']+', click: cmd\(/);
   });
 
-  it.each(menuItems)('菜单加速键 $keys 与页面里的命令同为 $command', ({ keys, command }) => {
-    const { code, mods } = chord(keys, true);
-    expect(onMac.shortcutCommand(press(code, mods, true))).toBe(command);
+  it.each(menuItems)('菜单项 $command 的加速键取的是它自己的键位', ({ keyOf, command }) => {
+    expect(keyOf).toBe(command);
+    expect(KEY_COMMANDS.some((c) => c.id === command)).toBe(true);
+  });
+
+  it.each(MAC_RESERVED)('不能把命令改到 %s 上', (_name, code, mods) => {
+    const combos = onMac.eventCombos(press(code, mods, true), true);
+    expect(combos.length).toBeGreaterThan(0);
+    for (const combo of combos) expect(checkCombo(combo, 'new', { new: '' }, true), combo).toMatchObject({ ok: false });
   });
 
   // Electron 的 close 角色自带 ⌘W（关闭窗口），与表里的 ⌘W（关闭会话）是同一个键
@@ -369,6 +382,75 @@ describe('显示', () => {
         const { code, mods } = chordFromDisplay(formatShortcut(keys, mac), mac);
         expect(mod.shortcutCommand(press(code, mods, mac))).toBe(command);
       });
+    }
+  });
+});
+
+// ---------- 用户改过键位（M7-16） ----------
+
+describe('用户改过键位', () => {
+  it('能改的命令和默认键位表对得上：每个默认组合在表里正好一行，行的命令能执行', () => {
+    const rows = onWin.shortcutRows(undefined);
+    for (const c of KEY_COMMANDS) {
+      for (const combo of c.defaults) expect(rows.filter((r) => r.keys === combo && r.command === c.id), `${c.id} ${combo}`).toHaveLength(1);
+    }
+    expect(rows).toHaveLength(onWin.SHORTCUTS.length);
+    expect(rows.every((r) => r.current === r.keys && !r.custom)).toBe(true);
+    // 只在特定位置有效的键不能改
+    for (const keys of ['Enter', 'Esc', 'Y', 'Alt+C', 'Mod+Enter']) expect(rows.filter((r) => r.keys === keys).every((r) => !r.command), keys).toBe(true);
+  });
+
+  it('改过的行显示新的组合；关掉的没有组合；两个默认组合的命令改后只剩一行', () => {
+    const rows = onWin.shortcutRows({ new: 'Mod+Shift+G', palette: '', 'next-session': 'Alt+J' });
+    expect(rows.find((r) => r.command === 'new')).toMatchObject({ current: 'Mod+Shift+G', custom: true, keys: 'Mod+N' });
+    expect(rows.find((r) => r.command === 'palette')).toMatchObject({ current: null, custom: true });
+    expect(rows.filter((r) => r.command === 'next-session')).toMatchObject([{ current: 'Alt+J', custom: true }]);
+    expect(rows.filter((r) => r.command === 'prev-session')).toHaveLength(2);
+    expect(rows).toHaveLength(onWin.SHORTCUTS.length - 1);
+    // 存的东西读不懂：当作没改
+    expect(onWin.shortcutRows({ new: '乱写' }).find((r) => r.command === 'new')).toMatchObject({ current: 'Mod+N', custom: false });
+  });
+
+  it.each(PLATFORMS)('$name：新键位触发命令，旧键位不再触发；恢复后回到原样', ({ mac, mod }) => {
+    const before = mod.useApp.getState().settings;
+    const plain = mac ? { meta: true } : { ctrl: true };
+    try {
+      mod.useApp.setState({ settings: { ...before, keybindings: { new: 'Mod+Shift+G', palette: '' } } });
+      expect(mod.shortcutCommand(press('KeyG', { ...plain, shift: true }, mac))).toBe('new');
+      expect(mod.shortcutCommand(press('KeyN', plain, mac))).toBeUndefined();
+      expect(mod.shortcutCommand(press('KeyK', plain, mac))).toBeUndefined();
+      expect(mod.shortcutCommand(press('KeyB', plain, mac))).toBe('toggle-sidebar');
+    } finally {
+      mod.useApp.setState({ settings: before });
+    }
+    expect(mod.shortcutCommand(press('KeyN', plain, mac))).toBe('new');
+  });
+
+  it('终端有焦点时（Windows）：改到 Ctrl+字母 上的留给 shell，改到别的组合上的交给应用；没改过的照旧', () => {
+    const before = onWin.useApp.getState().settings;
+    try {
+      onWin.useApp.setState({ settings: { ...before, keybindings: { 'toggle-panel': 'Mod+G', changes: 'Mod+.', search: 'Mod+Shift+G' } } });
+      expect(onWin.isTerminalPassthrough(press('KeyG', { ctrl: true }, false))).toBe(false);
+      expect(onWin.isTerminalPassthrough(press('Period', { ctrl: true }, false))).toBe(true);
+      expect(onWin.isTerminalPassthrough(press('KeyG', { ctrl: true, shift: true }, false))).toBe(true);
+      // 原来的 Ctrl+J 不再是应用的键，终端自己收着
+      expect(onWin.isTerminalPassthrough(press('KeyJ', { ctrl: true }, false))).toBe(false);
+      expect(onWin.isTerminalPassthrough(press('KeyK', { ctrl: true }, false))).toBe(false);
+      expect(onWin.isTerminalPassthrough(press('Backquote', { ctrl: true }, false))).toBe(true);
+    } finally {
+      onWin.useApp.setState({ settings: before });
+    }
+  });
+
+  it('终端有焦点时（macOS）：⌘ 的自定义组合放行', () => {
+    const before = onMac.useApp.getState().settings;
+    try {
+      onMac.useApp.setState({ settings: { ...before, keybindings: { 'toggle-panel': 'Mod+G', changes: 'Control+G' } } });
+      expect(onMac.isTerminalPassthrough(press('KeyG', { meta: true }, true))).toBe(true);
+      // ⌃ 加字母在 macOS 的终端里同样是 shell 的键
+      expect(onMac.isTerminalPassthrough(press('KeyG', { ctrl: true }, true))).toBe(false);
+    } finally {
+      onMac.useApp.setState({ settings: before });
     }
   });
 });

@@ -62,6 +62,25 @@ describe('appMenuTemplate', () => {
     ]);
   });
 
+  it('follows the user’s key bindings: moved, turned off, and untouched commands', () => {
+    initMainI18n(() => 'zh-CN');
+    const items = appMenuTemplate({
+      mt,
+      appName: APP_NAME,
+      isPackaged: false,
+      cmd: () => () => undefined,
+      keybindings: { new: 'Mod+Shift+G', palette: '', 'toggle-panel': 'Control+Alt+P', settings: 'not a combo' },
+    });
+    const accelerators = Object.fromEntries(
+      visible(items)
+        .filter((i) => i.click || i.accelerator)
+        .map((i) => [i.label, i.accelerator]),
+    );
+    expect(accelerators).toMatchObject({ '新会话': 'Cmd+Shift+G', '工作区': 'Ctrl+Alt+P', '侧栏': 'Cmd+B', '设置…': 'Cmd+,' });
+    // 关掉的命令不能留着加速键：菜单会抢在页面前面收到按键，那个组合就没法给别的命令用
+    expect(accelerators['命令面板']).toBeUndefined();
+  });
+
   it('keeps the roles', () => {
     const items = build('zh-CN');
     expect(items.map((i) => i.role)).toEqual([undefined, undefined, undefined, undefined, 'window', 'help']);

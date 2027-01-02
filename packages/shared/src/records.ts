@@ -180,6 +180,8 @@ export interface AppSettings {
   memoryEnabled: boolean;
   /** 电脑操作：AI 可以申请查看本机上别的程序的窗口（ADR 0005）。默认关；关着时这组工具不提供给模型 */
   computerUse: boolean;
+  /** 用户改过的快捷键：命令 → 组合，空串表示不要快捷键；没写的用默认（见 keybindings.ts） */
+  keybindings?: Record<string, string>;
 }
 
 /** 单轮最大步数：默认值与设置里可选的档位。编程任务一次只调一个工具很常见，50 步不够用 */

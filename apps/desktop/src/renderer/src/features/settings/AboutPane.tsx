@@ -1,12 +1,13 @@
 import { BarChart3, CircleCheck, FolderOpen, RefreshCw, RotateCw } from 'lucide-react';
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
-import { Badge, Button, formatShortcut, Kbd, Progress, Skeleton, toast } from '@huaye/ui';
+import { Badge, Button, formatShortcut, Kbd, parseShortcut, Progress, Skeleton, toast } from '@huaye/ui';
 import type { UpdateStatus } from '../../../../shared/api';
 import { api } from '../../lib/api';
 import { formatTime } from '../../lib/format';
+import { keysOf } from '../../lib/keybindings';
 import { errorMessage, SettingsGroup, SettingsPage, SettingsRow } from './parts';
 import { useApp } from '../../stores/app';
-import { canUseCli } from '@huaye/shared';
+import { canUseCli, type KeyCommand } from '@huaye/shared';
 import { cliFound, updateAvailable, useCli } from '../../stores/cli';
 import { CLI_STATE } from './CliStatusRow';
 import { AppMark } from './AppMark';
@@ -16,17 +17,19 @@ import { useT, type MessageKey } from '../../i18n';
 
 type SystemInfo = Awaited<ReturnType<typeof api.system.info>>;
 
-const SHORTCUTS: Array<{ keys: string[]; label: MessageKey }> = [
-  { keys: ['Ctrl', 'K'], label: 'shortcuts.palette' },
-  { keys: ['Ctrl', 'N'], label: 'common.newChat' },
-  { keys: ['Ctrl', 'B'], label: 'command.toggleSidebar' },
-  { keys: ['Ctrl', 'J'], label: 'command.togglePanel' },
-  { keys: ['Ctrl', ','], label: 'common.settings' },
-  { keys: ['Ctrl', '/'], label: 'shortcuts.list' },
+const SHORTCUTS: Array<{ command: KeyCommand; label: MessageKey }> = [
+  { command: 'palette', label: 'shortcuts.palette' },
+  { command: 'new', label: 'common.newChat' },
+  { command: 'toggle-sidebar', label: 'command.toggleSidebar' },
+  { command: 'toggle-panel', label: 'command.togglePanel' },
+  { command: 'settings', label: 'common.settings' },
+  { command: 'shortcuts', label: 'shortcuts.list' },
 ];
 
 export function AboutPane(): ReactElement {
   const [info, setInfo] = useState<SystemInfo | null>(null);
+  const keybindings = useApp((s) => s.settings.keybindings);
+  const listKeys = keysOf('shortcuts', keybindings);
   const t = useT();
 
   useEffect(() => {
@@ -93,14 +96,26 @@ export function AboutPane(): ReactElement {
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title={t('about.shortcuts')} footer={t('about.shortcuts.footer', { keys: formatShortcut('Mod+/') })}>
+      <SettingsGroup
+        title={t('about.shortcuts')}
+        footer={listKeys && t('about.shortcuts.footer', { keys: formatShortcut(listKeys) })}
+        // 快捷键表和命令面板的键位都能被关掉，Windows 上又没有菜单栏：这里留一个总能点到的入口，才改得回来
+        actions={
+          <Button size="sm" onClick={() => useApp.getState().setShortcutsOpen(true)}>
+            {t('keybindings.manage')}
+          </Button>
+        }
+      >
         <div className="grid grid-cols-2 divide-border">
-          {SHORTCUTS.map((s) => (
-            <div key={s.label} className="flex min-h-10 items-center justify-between gap-3 border-b border-border px-3.5 py-2 odd:border-r [&:nth-last-child(-n+2)]:border-b-0">
-              <span className="text-sm text-primary">{t(s.label)}</span>
-              <Kbd keys={s.keys} />
-            </div>
-          ))}
+          {SHORTCUTS.map((s) => {
+            const keys = keysOf(s.command, keybindings);
+            return (
+              <div key={s.label} className="flex min-h-10 items-center justify-between gap-3 border-b border-border px-3.5 py-2 odd:border-r [&:nth-last-child(-n+2)]:border-b-0">
+                <span className="text-sm text-primary">{t(s.label)}</span>
+                {keys ? <Kbd keys={parseShortcut(keys)} /> : <span className="text-xs text-tertiary">{t('keybindings.unset')}</span>}
+              </div>
+            );
+          })}
         </div>
       </SettingsGroup>
     </SettingsPage>

@@ -10,7 +10,8 @@ import {
   SegmentedControl,
   cn,
 } from '@huaye/ui';
-import { isMac, isWin, modKey } from '../../lib/api';
+import { isMac, isWin } from '../../lib/api';
+import { useKeys } from '../../lib/keybindings';
 import { PANE_ORDER, useApp, useCurrentProject, type PaneId } from '../../stores/app';
 import { ResizeHandle } from '../../components/ResizeHandle';
 import { ChangesTab } from './ChangesTab';
@@ -97,6 +98,7 @@ function PaneHeader({
   const def = PANES[id];
   const name = t(def.label);
   const movable = count > 1;
+  const closeKeys = useKeys('close-pane');
   const move = (delta: number): void => {
     const to = index + delta;
     if (to >= 0 && to < count) useApp.getState().movePane(id, to);
@@ -156,7 +158,7 @@ function PaneHeader({
             />
             <IconButton
               label={t('pane.close', { name })}
-              shortcut={focused ? `${modKey}+\\` : undefined}
+              shortcut={focused ? closeKeys : undefined}
               tooltipSide="bottom"
               size="sm"
               icon={<X />}

@@ -99,9 +99,12 @@ function sendToFocused<E extends EventName>(event: E, payload: HuayeEvents[E]): 
   if (target && !target.isDestroyed()) target.webContents.send(event, payload);
 }
 
+/** 菜单要用的快捷键设置。数据库打开之后才读得到，在那之前用默认 */
+let menuKeybindings: () => Record<string, string> | undefined = () => undefined;
+
 /**
  * macOS 原生菜单：菜单项加速键会先于页面捕获按键，因此通过 app:command 转发给渲染进程。
- * 切换界面语言时重新调用以刷新菜单文案。
+ * 切换界面语言、用户改了快捷键时重新调用。
  */
 function buildAppMenu(): void {
   if (process.platform !== 'darwin') {
@@ -109,7 +112,7 @@ function buildAppMenu(): void {
     return;
   }
   const cmd = (command: string) => () => sendToFocused('app:command', { command });
-  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ mt, appName: app.name, isPackaged: app.isPackaged, cmd })));
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ mt, appName: app.name, isPackaged: app.isPackaged, cmd, keybindings: menuKeybindings() })));
 }
 
 /** always：界面上没有别的地方会显示这件事，窗口在前台时也要通知 */
@@ -150,6 +153,7 @@ async function bootstrap(): Promise<void> {
   mkdirSync(join(dataDir, 'workspace'), { recursive: true });
 
   const store = new Store(join(dataDir, 'huaye.db'), codec);
+  menuKeybindings = () => store.getSettings().keybindings;
   initMainI18n(() => store.getSettings().language);
   const assets = new AssetStore(dataDir, store);
   // HUAYE_REMOTE_TEST_SHELL 只给端到端测试用：把本机的 sh 当远程，不需要真实的 SSH 主机
@@ -349,6 +353,7 @@ async function bootstrap(): Promise<void> {
     },
     language,
     isMac: process.platform === 'darwin',
+    keybindings: () => store.getSettings().keybindings,
   });
   registerHostTools(
     browserTools({
@@ -554,6 +559,7 @@ async function bootstrap(): Promise<void> {
     settingsChanged: (s, from) => send('settings:changed', s, from),
     notifyOthers: send,
     onLanguageChanged: () => buildAppMenu(),
+    onKeybindingsChanged: () => buildAppMenu(),
   });
 
   buildAppMenu();

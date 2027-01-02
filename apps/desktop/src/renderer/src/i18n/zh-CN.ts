@@ -30,6 +30,7 @@ import { visualsZh } from './parts/visuals';
 import { remoteZh } from './parts/remote';
 import { computerZh } from './parts/computer';
 import { pluginsZh } from './parts/plugins';
+import { keybindingsZh } from './parts/keybindings';
 
 /**
  * 简体中文文案，是所有界面文案的唯一来源：新增 key 先加在这里，en-US 缺 key 会直接编译失败。
@@ -905,4 +906,5 @@ export const zhCN = {
   ...remoteZh,
   ...computerZh,
   ...pluginsZh,
+  ...keybindingsZh,
 } as const;
