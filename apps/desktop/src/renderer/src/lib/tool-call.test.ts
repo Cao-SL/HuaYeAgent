@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { callLineChange, diffLines, editSegments, patchFiles, toolCategory } from './tool-call';
+import { callLineChange, diffLines, documentSource, editSegments, patchFiles, toolCategory } from './tool-call';
 
 const call = (name: string, input: unknown) => ({ name, input });
+
+describe('读写文档', () => {
+  it('和读写文件归到同一类；生成的是二进制文件，不算行数', () => {
+    expect(['read_document', 'mcp__huaye__read_document', 'write_document', 'mcp__huaye__write_document'].map(toolCategory)).toEqual(['read', 'read', 'edit', 'edit']);
+    expect(callLineChange(call('write_document', { path: 'a.docx', content: 'x' }))).toBeNull();
+  });
+
+  it('要写的内容：正文原样，表格按行列；太长的表格只列前面的', () => {
+    expect(documentSource({ path: 'a.docx', content: '# x' })).toEqual({ code: '# x', lang: 'markdown' });
+    expect(documentSource({ sheets: [{ name: '甲', rows: [['a', 1, null, true]] }, { name: '乙', rows: [] }] })).toEqual({ code: '[甲]\na\t1\t\ttrue\n\n[乙]', lang: 'text' });
+    expect(documentSource({ sheets: [{ name: 'S', rows: Array.from({ length: 250 }, () => [1]) }] })?.code).toMatch(/\n… \+50$/);
+    expect(documentSource({ path: 'a.docx' })).toBeNull();
+  });
+});
 
 describe('toolCategory', () => {
   it('内置工具、CLI 工具名、经 CLI 转述的内置工具归到同一类', () => {

@@ -93,6 +93,7 @@ import { afterContextStart, cliSessionKey, contextStartKey, goalKey, normalizeGo
 import { InputQueue, type Queued, type RunReason } from './input-queue';
 import { placeRunEnd, type RunEndEvent } from './run-end';
 import { createResearchRun } from './research';
+import { documentAttachmentText, fileBlock } from './attachment-text';
 import { mt, mtText } from './i18n';
 import { anchorAt, fork, startOf, summarize, switchTo, type BranchBook } from './branches';
 import type { BranchInfo } from '../shared/api';
@@ -149,6 +150,8 @@ export interface AgentServiceDeps {
   checkpoints: CheckpointManager;
   media: MediaService;
   web: WebService;
+  /** PDF 的文字提取和打印；测试里可以不给，这时读写 PDF 的功能不可用 */
+  documents?: NonNullable<ToolServices['documents']>;
   skills: SkillsService;
   cli: ClaudeCliService;
   dataDir: string;
@@ -554,9 +557,16 @@ export class AgentService {
         blocks.push({ type: 'image', mimeType: att.mimeType, source: { kind: 'asset', assetId: asset.id } });
       } else if (TEXT_MIME.test(att.mimeType) || /\.(md|txt|csv|ts|tsx|js|jsx|py|java|go|rs|c|cpp|h|cs|json|ya?ml|toml|html|css|sql|sh|ps1)$/i.test(att.name)) {
         const content = data.toString('utf8').slice(0, TEXT_ATTACHMENT_MAX_CHARS);
-        blocks.push({ type: 'text', text: `<file name="${att.name}">\n${content}\n</file>` });
+        blocks.push({ type: 'text', text: fileBlock(att.name, content) });
       } else {
+        const doc = await documentAttachmentText(att.name, data, TEXT_ATTACHMENT_MAX_CHARS);
+        if (doc?.ok) {
+          blocks.push({ type: 'text', text: fileBlock(att.name, doc.text) });
+          continue;
+        }
         blocks.push({ type: 'file', mimeType: att.mimeType, name: att.name, source: { kind: 'asset', assetId: asset.id } });
+        // 读不出来时把原因告诉模型：否则它只会看到一个打不开的文件，没法向用户解释
+        if (doc) blocks.push({ type: 'text', text: fileBlock(att.name, `（这个文件的内容没能读出来：${doc.reason}。）`) });
       }
     }
     if (text.trim()) blocks.push({ type: 'text', text });
@@ -724,6 +734,7 @@ export class AgentService {
         latest: () => store.listDecks(conv.id)[0],
       },
       web: research ? research.track(web) : web,
+      ...(this.d.documents ? { documents: this.d.documents } : {}),
     };
 
     let readState = this.readStates.get(conv.id);

@@ -104,7 +104,9 @@ export async function planLocalLink(href: string, roots: { projectRoot?: string;
   if (st.isDirectory() || (!inProject && !inWorkspace)) return { kind: 'reveal', abs: real };
   const ext = extname(real).toLowerCase();
   // 文件面板只读写文本、从不执行，所以项目里的脚本也可以放心在面板里打开
-  if (project !== undefined && inProject && !DOCUMENT.has(ext) && (await looksText(real, st.size))) {
+  // Word 和 Excel 是二进制的，但文件面板能显示提取出的内容
+  const previewable = ext === '.docx' || ext === '.xlsx';
+  if (project !== undefined && inProject && !DOCUMENT.has(ext) && (previewable || (await looksText(real, st.size)))) {
     return { kind: 'panel', abs: real, rel: relative(project, real).split(sep).join('/') };
   }
   if (EXECUTABLE.has(ext)) return { kind: 'reveal', abs: real };

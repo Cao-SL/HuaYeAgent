@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dirOf, fileUrl, hasSourceView, previewKind, resolveProjectPath } from './preview-kind';
+import { dirOf, fileUrl, hasSourceView, isOfficeKind, previewKind, resolveProjectPath, samePath } from './preview-kind';
 
 describe('previewKind', () => {
   it('按扩展名识别，大小写不敏感', () => {
@@ -10,7 +10,12 @@ describe('previewKind', () => {
     expect(previewKind('报告.pdf')).toBe('pdf');
     expect(previewKind('main.ts')).toBeNull();
     expect(previewKind('Makefile')).toBeNull();
-    expect(previewKind('a.docx')).toBeNull();
+    expect(previewKind('a.pptx')).toBeNull();
+  });
+
+  it('Word、Excel 和老格式的 Office 文件', () => {
+    expect(['a.docx', '表/b.XLSX', 'c.doc', 'd.xls', 'e.ppt'].map(previewKind)).toEqual(['docx', 'xlsx', 'legacy', 'legacy', 'legacy']);
+    expect(['a.docx', 'b.xlsx', 'c.doc', 'd.pdf', 'e.ts'].map((p) => isOfficeKind(previewKind(p)))).toEqual([true, true, true, false, false]);
   });
 
   it('只有文本类有源码视图', () => {
@@ -20,6 +25,13 @@ describe('previewKind', () => {
     expect(hasSourceView('pdf')).toBe(false);
     expect(hasSourceView(null)).toBe(false);
   });
+});
+
+it('samePath：相对路径和绝对路径都认得出，名字只是结尾相同的不算', () => {
+  expect(samePath('docs\\a.docx', 'docs/a.docx')).toBe(true);
+  expect(samePath('docs/a.docx', 'D:\\p\\docs\\a.docx')).toBe(true);
+  expect(samePath('docs/ba.docx', 'a.docx')).toBe(false);
+  expect(samePath('docs/b.docx', 'docs/a.docx')).toBe(false);
 });
 
 describe('fileUrl', () => {

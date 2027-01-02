@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { summaryOf } from '@huaye/shared';
+import { DOCUMENT_READ_TOOL, documentKindOf, isLegacyOffice, summaryOf } from '@huaye/shared';
 import { defineTool, textResult, type ToolContext, type ToolOutput } from '@huaye/agent-core';
 import type { ToolServices } from './services';
 
@@ -97,6 +97,11 @@ export const readFileTool = defineTool<{ path: string; offset?: number; limit?: 
           { type: 'image', mimeType: IMAGE_EXT[ext]!, source: { kind: 'base64', data: base64(data) } },
         ],
       };
+    }
+    const doc = documentKindOf(i.path);
+    if (doc) return textResult(`${i.path} 是 ${doc === 'pdf' ? 'PDF' : doc === 'docx' ? 'Word' : 'Excel'} 文件，不能按文本读取。请用 ${DOCUMENT_READ_TOOL} 读取它的内容。`, true);
+    if (isLegacyOffice(i.path)) {
+      return textResult(`${i.path} 是老格式的 Office 文件，读不了。请用 Office 或 WPS 另存为 .docx / .xlsx 之后再试。`, true);
     }
     if (st.size > 20 * 1024 * 1024) {
       return textResult(`文件过大（${st.size} 字节），无法整体读取。请用 grep 定位需要的部分，再用 offset/limit 读取附近的行。`, true);

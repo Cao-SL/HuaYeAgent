@@ -24,6 +24,13 @@ export interface ToolServices {
     /** 本会话最近的演示文稿 */
     latest?(): DeckRecord | undefined;
   };
+  /** PDF 的文字提取和生成：要 pdf.js 和浏览器的打印，所以由宿主提供。没有时相应的功能不可用 */
+  documents?: {
+    /** 取第 from 到 to 页的文字（从 1 开始，含两端）；pageCount 是文件的总页数。扫描件没有文字层时各页是空串 */
+    pdfText(bytes: Uint8Array, range: { from: number; to: number }, signal: AbortSignal): Promise<{ pages: string[]; pageCount: number }>;
+    /** 把一份完整的 HTML 文档打印成 PDF（A4）。页面里的脚本不执行、不联网 */
+    htmlToPdf(html: string, signal: AbortSignal): Promise<Uint8Array>;
+  };
   web?: {
     fetch(url: string, signal: AbortSignal): Promise<{ status: number; contentType: string; body: string; finalUrl: string }>;
     search?(query: string, signal: AbortSignal): Promise<Array<{ title: string; url: string; snippet: string }>>;

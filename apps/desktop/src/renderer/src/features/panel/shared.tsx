@@ -8,6 +8,7 @@ import {
   FileCog,
   FileImage,
   FileMusic,
+  FileSpreadsheet,
   FileText,
   FileType,
   FileVideoCamera,
@@ -76,7 +77,8 @@ const EXT_ICONS: Array<[RegExp, (p: LucideProps) => ReactElement]> = [
   [/\.(mp3|wav|flac|ogg|m4a)$/i, (p) => <FileMusic {...p} />],
   [/\.(zip|tar|gz|tgz|rar|7z)$/i, (p) => <FileArchive {...p} />],
   [/\.(json|jsonc|ya?ml|toml)$/i, (p) => <Braces {...p} />],
-  [/\.(md|mdx|txt|rst|log)$/i, (p) => <FileText {...p} />],
+  [/\.(md|mdx|txt|rst|log|docx?|pdf)$/i, (p) => <FileText {...p} />],
+  [/\.xlsx?$/i, (p) => <FileSpreadsheet {...p} />],
   [/\.(ttf|otf|woff2?)$/i, (p) => <FileType {...p} />],
   [/(^\.|\.(env|ini|conf|config|lock)$)/i, (p) => <FileCog {...p} />],
   [

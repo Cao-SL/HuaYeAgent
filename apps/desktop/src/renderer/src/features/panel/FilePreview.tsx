@@ -9,6 +9,19 @@ import { FileIcon, attempt, baseName, formatSize } from './shared';
 
 const EXTERNAL = /^(?:https?:|mailto:)/i;
 
+/** 文档里的链接：网页交给系统浏览器，相对链接在面板内打开，其余不理会 */
+export function useFileLink(path: string): (href: string) => void {
+  const dir = dirOf(path);
+  return useCallback(
+    (href: string): void => {
+      if (EXTERNAL.test(href)) return void api.system.openExternal(href);
+      const p = resolveProjectPath(dir, href);
+      if (p) useApp.getState().openPanel('files', { filePath: p });
+    },
+    [dir],
+  );
+}
+
 /** 文件面板里的 Markdown：与对话同一套渲染；相对路径图片走 huaye-file:，相对链接在面板内打开 */
 export function MarkdownPreview({
   projectId,
@@ -30,14 +43,7 @@ export function MarkdownPreview({
     },
     [projectId, dir, version],
   );
-  const onLinkClick = useCallback(
-    (href: string): void => {
-      if (EXTERNAL.test(href)) return void api.system.openExternal(href);
-      const p = resolveProjectPath(dir, href);
-      if (p) useApp.getState().openPanel('files', { filePath: p });
-    },
-    [dir],
-  );
+  const onLinkClick = useFileLink(path);
   return (
     <ScrollArea className="selectable flex-1">
       <div className="mx-auto max-w-3xl px-5 py-4">

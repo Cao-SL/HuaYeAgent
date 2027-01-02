@@ -33,6 +33,7 @@ import type {
   ModelLimitOverrides,
   ModelInfo,
   ModelRecord,
+  DocumentPreview,
   PermissionMode,
   ResearchAvailability,
   PermissionRule,
@@ -535,6 +536,8 @@ export interface HuayeApi {
     readForApproval(conversationId: string, requestId: string): Promise<{ content: string; binary: boolean; size: number } | null>;
     /** PDF 原始字节，交给渲染进程的 pdf.js；只接受项目内 .pdf */
     readPdf(projectId: string, path: string): Promise<Uint8Array>;
+    /** Word / Excel 文件的只读预览；只接受项目内的 .docx / .xlsx。文件损坏、加密或太大时抛出带说明的错误 */
+    previewDocument(projectId: string, path: string): Promise<DocumentPreview>;
     write(projectId: string, path: string, content: string): Promise<void>;
     create(projectId: string, path: string, type: 'file' | 'dir'): Promise<void>;
     rename(projectId: string, from: string, to: string): Promise<void>;
@@ -822,7 +825,7 @@ export const API_SHAPE: { [K in keyof HuayeApi]: Array<keyof HuayeApi[K]> } = {
   chat: ['send', 'unqueue', 'steer', 'stop', 'regenerate', 'editAndResend', 'switchBranch', 'respondApproval', 'answerQuestion', 'activeRuns', 'suggestNext'],
   side: ['ask', 'cancel'],
   projects: ['list', 'add', 'update', 'remove', 'pickDir'],
-  files: ['list', 'read', 'readForApproval', 'readPdf', 'write', 'create', 'rename', 'delete', 'reveal', 'open', 'search', 'openLink'],
+  files: ['list', 'read', 'readForApproval', 'readPdf', 'previewDocument', 'write', 'create', 'rename', 'delete', 'reveal', 'open', 'search', 'openLink'],
   assets: ['import', 'get', 'list', 'saveAs', 'delete'],
   decks: ['get', 'list', 'save', 'exportPptx'],
   permissions: ['rules', 'addRule', 'deleteRule', 'audit'],

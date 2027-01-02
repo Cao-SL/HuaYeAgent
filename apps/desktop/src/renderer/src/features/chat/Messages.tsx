@@ -123,7 +123,8 @@ export const UserMessage = memo(function UserMessage({
   const files = message.content.filter(
     (b): b is Extract<ContentBlock, { type: 'file' }> => b.type === 'file',
   );
-  // 粘贴的文本文件以 <file> 标签内联，展示时折叠为文件卡片
+  // 粘贴的文本文件以 <file> 标签内联，展示时折叠为文件卡片。
+  // 读不出内容的 Word / Excel 既有原文件、又有一段同名的说明，下面只显示一张卡片
   const inlineFiles = [...text.matchAll(/<file name="([^"]+)">/g)].map((m) => m[1]!);
   const visibleText = text.replace(/<file name="[^"]+">[\s\S]*?<\/file>\n?/g, '').trim();
 
@@ -179,9 +180,9 @@ export const UserMessage = memo(function UserMessage({
               className="h-28 max-w-56 rounded-xl border border-border object-cover"
             />
           ))}
-          {[...files.map((f) => f.name), ...inlineFiles].map((name) => (
+          {[...files.map((f) => f.name), ...inlineFiles.filter((n) => !files.some((f) => f.name === n))].map((name, i) => (
             <div
-              key={name}
+              key={i}
               className="flex h-10 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-sm text-secondary"
             >
               <FileText className="size-4 text-accent" strokeWidth={1.75} />

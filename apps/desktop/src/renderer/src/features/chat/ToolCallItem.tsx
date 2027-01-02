@@ -5,7 +5,7 @@ import type { HookNote, ToolCallBlock, ToolResultBlock } from '@huaye/shared';
 import { formatDuration } from '../../lib/format';
 import { useApp } from '../../stores/app';
 import type { CallReview } from '../../stores/call-reviews';
-import { asInput, editSegments, str, toolId, toolPath } from '../../lib/tool-call';
+import { asInput, documentSource, editSegments, str, toolId, toolPath } from '../../lib/tool-call';
 import type { ToolStatus } from '../../lib/tool-summary';
 import { toolMeta } from './tool-meta';
 import { DisplayBlocks } from './DisplayBlocks';
@@ -69,6 +69,11 @@ function Detail({ call, result, progress, hooks, blocked }: Pick<Props, 'call' |
     case 'write_file':
       body = <CodeBlock code={str(input.content)} lang={path.split('.').pop()} collapseAfter={16} />;
       break;
+    case 'write_document': {
+      const source = documentSource(input);
+      body = source ? <CodeBlock {...source} collapseAfter={16} /> : <CodeBlock code={JSON.stringify(call.input, null, 2)} lang="json" collapseAfter={12} />;
+      break;
+    }
     case 'shell':
     case 'shell_background':
       body = <CodeBlock code={`$ ${str(input.command)}\n${text || progress || ''}`} lang="shell" collapseAfter={20} />;
@@ -109,7 +114,7 @@ function Detail({ call, result, progress, hooks, blocked }: Pick<Props, 'call' |
   return (
     <div className="selectable mt-1.5 mb-1 space-y-2 pl-6">
       {body}
-      {id !== 'shell' && id !== 'read_file' && result?.isError && text && !hookBlocked && (
+      {id !== 'shell' && id !== 'read_file' && id !== 'read_document' && result?.isError && text && !hookBlocked && (
         <div className={cn('rounded-md px-3 py-2 text-sm break-words', blocked ? 'bg-warning-soft text-warning' : 'bg-danger-soft text-danger')}>{text}</div>
       )}
       {hooks.length > 0 && <HookOutputs notes={hooks} />}
