@@ -462,6 +462,9 @@ export const enUS: Messages = {
   'general.notifications': 'System notifications',
   'general.notifications.desc':
     'Notify you when a task finishes or needs approval while the window is in the background',
+  'general.keepAwake': 'Keep awake while tasks run',
+  'general.keepAwake.desc':
+    'Stops the computer from going to sleep on its own while a task is running. The screen can still turn off. Not held while a task waits for your approval or answer; closing the lid still sleeps',
   'general.search': 'Web Search',
   'general.search.footer':
     'Lets the agent search the web for up-to-date information. The API key is encrypted and stored only on this device.',

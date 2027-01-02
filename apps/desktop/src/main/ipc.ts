@@ -218,6 +218,7 @@ const settingsPatch = z
     searchProvider: z.enum(['none', 'tavily', 'brave', 'bing']),
     searchApiKeySet: z.boolean(),
     notifications: z.boolean(),
+    keepAwake: z.boolean(),
     globalInstructions: z.string().max(20000).optional(),
     compactRatio: compactRatioSchema,
     // null = 不设上限；转成 undefined 让 updateSettings 删除该键

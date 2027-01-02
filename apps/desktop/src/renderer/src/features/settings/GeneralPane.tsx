@@ -209,6 +209,9 @@ export function GeneralPane(): ReactElement {
             onCheckedChange={(notifications) => void update({ notifications })}
           />
         </SettingsRow>
+        <SettingsRow label={t('general.keepAwake')} description={t('general.keepAwake.desc')}>
+          <Switch aria-label={t('general.keepAwake')} checked={settings.keepAwake} onCheckedChange={(keepAwake) => void update({ keepAwake })} />
+        </SettingsRow>
       </SettingsGroup>
 
       <WebSearchGroup />

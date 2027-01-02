@@ -164,6 +164,8 @@ export interface AppSettings {
   searchProvider?: 'none' | 'tavily' | 'brave' | 'bing';
   searchApiKeySet?: boolean;
   notifications: boolean;
+  /** 有任务在运行时不让电脑自动睡眠（M7-17） */
+  keepAwake: boolean;
   /** 对所有会话生效的自定义指示（放在静态 system 中） */
   globalInstructions?: string;
   /** 自动压缩触发比例（占上下文窗口），见 resolveCompactionTrigger */
@@ -199,6 +201,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   thinkingEffort: 'medium',
   searchProvider: 'none',
   notifications: true,
+  keepAwake: true,
   compactRatio: COMPACT_RATIO_DEFAULT,
   worktreeBranchPrefix: 'huaye/',
   inputSuggestions: true,

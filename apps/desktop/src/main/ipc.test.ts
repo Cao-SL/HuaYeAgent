@@ -95,6 +95,14 @@ afterEach(() => {
   rmSync(pluginBase, { recursive: true, force: true });
 });
 
+describe('保持唤醒的设置', () => {
+  it('默认开着；可以关掉；只收布尔值', async () => {
+    expect(await call('settings.get')).toMatchObject({ keepAwake: true });
+    expect(await call('settings.update', { keepAwake: false })).toMatchObject({ keepAwake: false });
+    await expect(call('settings.update', { keepAwake: 'no' })).rejects.toThrow('参数无效');
+  });
+});
+
 describe('快捷键设置', () => {
   it('存下用户改的键位并通知重建菜单；别的设置变了不通知；清空后回到默认', async () => {
     expect(await call('settings.update', { keybindings: { new: 'Mod+Shift+G', palette: '' } })).toMatchObject({ keybindings: { new: 'Mod+Shift+G', palette: '' } });

@@ -461,6 +461,8 @@ export const zhCN = {
   'general.sendOnEnter.desc': '关闭后用 {keys} 发送，Enter 换行',
   'general.notifications': '系统通知',
   'general.notifications.desc': '窗口不在前台时，任务完成或需要审批会发通知',
+  'general.keepAwake': '任务运行时保持唤醒',
+  'general.keepAwake.desc': '有任务在运行时不让电脑自动睡眠，屏幕照常可以关闭。停下来等你批准或回答时不拦；合上盖子仍会睡眠',
   'general.search': '网页搜索',
   'general.search.footer': '开启后 Agent 可以联网搜索最新信息。API Key 加密保存在本机。',
   'general.search.provider': '搜索服务',
