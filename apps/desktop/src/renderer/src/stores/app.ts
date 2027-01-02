@@ -50,7 +50,7 @@ export interface SidebarPrefs {
 
 /** 全部面板；隐藏着保持挂载的面板按这个顺序渲染 */
 export const PANE_ORDER: readonly PaneId[] = ['changes', 'files', 'deck', 'browser', 'details', 'tasks', 'side', 'terminal'];
-export type SettingsTab = 'general' | 'models' | 'media' | 'permissions' | 'hooks' | 'memory' | 'skills' | 'mcp' | 'usage' | 'about';
+export type SettingsTab = 'general' | 'models' | 'media' | 'permissions' | 'hooks' | 'memory' | 'skills' | 'plugins' | 'mcp' | 'usage' | 'about';
 
 export interface PanelState {
   /** 至少有一个面板打开（等于 panes.length > 0，单独存一份省得到处算） */

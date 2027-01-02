@@ -1,4 +1,4 @@
-import { BarChart3, BookOpen, Cpu, Image as ImageIcon, Info, NotebookPen, Plug, Settings2, ShieldCheck, Webhook, X } from 'lucide-react';
+import { BarChart3, BookOpen, Cpu, Image as ImageIcon, Info, NotebookPen, Plug, Puzzle, Settings2, ShieldCheck, Webhook, X } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 import { cn, Dialog, DialogContent, formatShortcut, IconButton } from '@huaye/ui';
 import { useApp, type SettingsTab } from '../../stores/app';
@@ -10,6 +10,7 @@ import { MediaPane } from './MediaPane';
 import { MemoryPane } from './MemoryPane';
 import { ModelsPane } from './ModelsPane';
 import { PermissionsPane } from './PermissionsPane';
+import { PluginsPane } from './PluginsPane';
 import { SkillsPane } from './SkillsPane';
 import { UsagePane } from './UsagePane';
 import { useT, type MessageKey } from '../../i18n';
@@ -22,6 +23,7 @@ const TABS: Array<{ id: SettingsTab; label: MessageKey; icon: ReactNode }> = [
   { id: 'hooks', label: 'settings.tab.hooks', icon: <Webhook /> },
   { id: 'memory', label: 'settings.tab.memory', icon: <NotebookPen /> },
   { id: 'skills', label: 'settings.tab.skills', icon: <BookOpen /> },
+  { id: 'plugins', label: 'settings.tab.plugins', icon: <Puzzle /> },
   { id: 'mcp', label: 'settings.tab.mcp', icon: <Plug /> },
   { id: 'usage', label: 'settings.tab.usage', icon: <BarChart3 /> },
   { id: 'about', label: 'settings.tab.about', icon: <Info /> },
@@ -43,6 +45,8 @@ function Pane({ tab }: { tab: SettingsTab }): ReactElement {
       return <MemoryPane />;
     case 'skills':
       return <SkillsPane />;
+    case 'plugins':
+      return <PluginsPane />;
     case 'mcp':
       return <McpPane />;
     case 'usage':

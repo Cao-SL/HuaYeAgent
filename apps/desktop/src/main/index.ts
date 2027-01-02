@@ -8,6 +8,7 @@ import { detectDocker, detectShell } from '@huaye/sandbox';
 import type { EventName, HuayeEvents } from '../shared/api';
 import { conversationHash, parseConversationHash } from '../shared/window-hash';
 import { SkillsService } from './skills-service';
+import { PluginService } from './plugin-service';
 import { AgentService } from './agent-service';
 import { hostToolsFor, registerHostTools } from './tools';
 import { sessionTools } from './tools/session-tools';
@@ -182,7 +183,20 @@ async function bootstrap(): Promise<void> {
   const media = new MediaService(store);
   const speech = new SpeechService(store);
   const web = new WebService(store);
-  const skills = new SkillsService(dataDir);
+  const plugins: PluginService = new PluginService(
+    dataDir,
+    { get: () => store.getKv<unknown>('plugins.state', {}), set: (state) => store.setKv('plugins.state', state) },
+    () => {
+      send('plugins:changed', null);
+      void mcp.sync();
+    },
+    async (ids) => {
+      await Promise.all(ids.map((id) => mcp.disconnect(id)));
+    },
+  );
+  // 上次卸载后没撤销的，到这里才真正删掉
+  plugins.emptyTrash();
+  const skills = new SkillsService(dataDir, () => plugins.skills());
   const cli = new ClaudeCliService(undefined, {
     // 走 Electron 的网络栈，自动用系统代理
     fetch: (url, init) => {
@@ -195,7 +209,7 @@ async function bootstrap(): Promise<void> {
   });
   // 提前检测，第一次对话就不用等
   void cli.detect();
-  const mcp = new McpService(store, (s) => send('mcp:status', s));
+  const mcp: McpService = new McpService(store, (s) => send('mcp:status', s), () => plugins.mcpServers());
   const terminal = new TerminalService(
     (id, data) => send('terminal:data', { id, data }),
     (id, code) => send('terminal:exit', { id, code }),
@@ -505,6 +519,7 @@ async function bootstrap(): Promise<void> {
     mcp,
     terminal,
     skills,
+    plugins,
     cli,
     updates,
     scheduler,

@@ -22,6 +22,24 @@ export function matchCommands<T extends { cmd: string }>(list: readonly T[], inp
   return list.filter((c) => c.cmd.startsWith(`/${input.name}`));
 }
 
+/**
+ * 补全插件命令。名字是「<插件>:<命令>」：用户多半只记得命令本身，所以从冒号后面开始写也能匹配到。
+ */
+export function matchPluginCommands<T extends { name: string }>(list: readonly T[], input: SlashInput): T[] {
+  if (input.spaced) return [];
+  return list.filter((c) => {
+    const name = c.name.toLowerCase();
+    return name.startsWith(input.name) || name.slice(name.indexOf(':') + 1).startsWith(input.name);
+  });
+}
+
+/** 输入的是不是一条现有的插件命令。返回列表里的原名（命令名分大小写，输入时不分）和参数 */
+export function pluginCommandCall(text: string, list: readonly { name: string }[]): { name: string; args: string } | null {
+  const typed = parseSlash(text.trim());
+  const hit = typed && list.find((c) => c.name.toLowerCase() === typed.name);
+  return hit ? { name: hit.name, args: typed.arg } : null;
+}
+
 /** 参数列表（模型、技能）的过滤：空格分开的每个词都要出现，不分大小写 */
 export function filterByQuery<T>(items: readonly T[], query: string, text: (item: T) => string): T[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);

@@ -13,6 +13,7 @@ import { WorksView } from './features/works/WorksView';
 import { ScheduledView } from './features/scheduled/ScheduledView';
 import { ArchivedView } from './features/sidebar/ArchivedView';
 import { useChanges } from './stores/changes';
+import { usePlugins } from './stores/plugins';
 import { usePr } from './stores/pr';
 import { useLoops } from './stores/loops';
 import { useSession } from './stores/session';
@@ -136,11 +137,13 @@ function useEventBridge(): void {
       onEvent('side:event', (e) => useSideChat.getState().handle(e)),
       onEvent('agent:event', handleSuggestionEvent),
       onEvent('loops:changed', (change) => useLoops.getState().handle(change)),
+      onEvent('plugins:changed', () => usePlugins.getState().refresh()),
       onEvent('pr:autofix-stopped', ({ conversationIds }) => usePr.getState().autoFixStopped(conversationIds)),
       onEvent('pr:autofix-changed', ({ conversationId, enabled }) => usePr.getState().autoFixChanged(conversationId, enabled)),
     );
     void useChat.getState().syncActiveRuns().then(restoreApprovals);
     void useLoops.getState().load();
+    void usePlugins.getState().loadCommands();
     return () => offs.forEach((off) => off());
   }, []);
 }

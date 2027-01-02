@@ -1,25 +1,19 @@
 import { ChevronRight, Plug, Plus, RotateCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import type { McpServerRecord } from '@huaye/shared';
-import { Badge, Button, cn, EmptyState, Input, SegmentedControl, Spinner, Switch, Textarea, toast, Tooltip, type BadgeTone } from '@huaye/ui';
+import { Badge, Button, cn, EmptyState, Input, SegmentedControl, Spinner, Switch, Textarea, toast, Tooltip } from '@huaye/ui';
 import type { McpStatus } from '../../../../shared/api';
 import { api, onEvent } from '../../lib/api';
+import { MCP_STATE } from './mcp-state';
 import { deleteWithUndo, errorMessage, Field, InlineStatus, SettingsPage, usePendingDeletes } from './parts';
 import { t as translate } from '../../i18n/core';
-import { useT, type MessageKey } from '../../i18n';
+import { useT } from '../../i18n';
 
 type Transport = McpServerRecord['transport'];
 type McpInput = Omit<McpServerRecord, 'id' | 'createdAt'> & { id?: string };
 
 const NEW = '__new__';
 const NAME_RE = /^[\w-]+$/;
-
-const STATE: Record<McpStatus['state'], { label: MessageKey; tone: BadgeTone }> = {
-  connected: { label: 'mcp.state.connected', tone: 'success' },
-  connecting: { label: 'mcp.state.connecting', tone: 'accent' },
-  disconnected: { label: 'mcp.state.disconnected', tone: 'neutral' },
-  error: { label: 'mcp.state.error', tone: 'danger' },
-};
 
 /** 按空格切分参数，支持用引号包住含空格的参数 */
 function parseArgs(text: string): string[] {
@@ -164,7 +158,7 @@ function ServerCard({
   onChanged: () => Promise<void>;
 }): ReactElement {
   const [reconnecting, setReconnecting] = useState(false);
-  const state = status ? STATE[status.state] : server?.enabled ? STATE.connecting : STATE.disconnected;
+  const state = status ? MCP_STATE[status.state] : server?.enabled ? MCP_STATE.connecting : MCP_STATE.disconnected;
   const t = useT();
   const stateLabel = t(state.label);
 

@@ -3,15 +3,21 @@ import { join } from 'node:path';
 import { parseSkillFile, type SkillInfo, type SkillSource } from '@huaye/agent-core';
 
 export interface SkillEntry extends SkillInfo {
-  scope: 'user' | 'project';
+  scope: 'user' | 'project' | 'plugin';
+  /** scope 为 plugin 时：来自哪个插件 */
+  plugin?: string;
 }
 
 /**
  * 技能目录：用户级 <dataDir>/skills，项目级 <project>/.huaye/skills；
  * 同时兼容 .claude/skills，方便直接复用已有的技能文件夹。项目级同名技能覆盖用户级。
+ * 启用的插件带的技能也在这里合进来：名字带插件前缀（<插件>:<技能>），不会和前两种撞名。
  */
 export class SkillsService {
-  constructor(private readonly dataDir: string) {}
+  constructor(
+    private readonly dataDir: string,
+    private readonly pluginSkills: () => SkillEntry[] = () => [],
+  ) {}
 
   userDir(): string {
     return join(this.dataDir, 'skills');
@@ -38,6 +44,7 @@ export class SkillsService {
         }
       }
     };
+    for (const skill of this.pluginSkills()) byName.set(skill.name, skill);
     scan(this.userDir(), 'user');
     if (projectRoot) {
       scan(join(projectRoot, '.claude', 'skills'), 'project');

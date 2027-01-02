@@ -11,6 +11,7 @@ import {
   MessagesSquare,
   Mic,
   Paperclip,
+  Puzzle,
   Repeat,
   Sparkles,
   Square,
@@ -25,9 +26,10 @@ import { RESEARCH_COMMAND, type PermissionMode } from '@huaye/shared';
 import { QUEUE_LIMIT, TEXT_ATTACHMENT_MAX_CHARS, type Attachment, type SkillSummary } from '../../../../shared/api';
 import { startCodeReview } from '../../lib/code-review';
 import { startInitInstructions } from '../../lib/init-instructions';
-import { filterByQuery, isGoalClear, matchCommands, parseSlash } from '../../lib/slash';
+import { filterByQuery, isGoalClear, matchCommands, matchPluginCommands, parseSlash, pluginCommandCall } from '../../lib/slash';
 import { DRAFT_GOAL, useSession } from '../../stores/session';
 import { useLoops } from '../../stores/loops';
+import { usePlugins } from '../../stores/plugins';
 import type { QueuedItem } from '../../stores/chat';
 import { api, modKey } from '../../lib/api';
 import { isRemoteProject } from '../../lib/project-place';
@@ -128,6 +130,8 @@ interface SlashRow {
   title: string;
   /** 命令名用等宽字体 */
   mono?: boolean;
+  /** 命令要写什么参数，比说明淡一档 */
+  hint?: string;
   detail?: string;
   /** 当前选中的值（如当前模型） */
   current?: boolean;
@@ -137,6 +141,8 @@ interface SlashRow {
 }
 
 const MAX_ARG_ROWS = 40;
+
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** 模板里待填写主题的位置：中文模板用「」，英文模板用 "" 标出，光标落在两者之间 */
 function caretSlot(s: string): number {
@@ -330,6 +336,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     setMenu((cur) => ((cur === 'mode') === (target === 'mode') ? null : cur));
   };
   const goal = useSession((s) => s.goals[props.conversationId ?? DRAFT_GOAL]) ?? null;
+  const pluginCommands = usePlugins((s) => s.commands);
   const looping = useLoops((s) => !!props.conversationId && !!s.loops[props.conversationId]);
   const [skills, setSkills] = useState<SkillSummary[] | null>(null);
   const wantSkills = !!slash?.spaced && slash.name === 'skills';
@@ -468,14 +475,26 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     ? []
     : slash.spaced
       ? argRows(slash.name, slash.arg)
-      : matchCommands(COMMANDS, slash).map((c) => ({
-          key: c.cmd,
-          icon: c.icon,
-          title: c.cmd,
-          mono: true,
-          detail: translate(c.label),
-          run: () => applyCommand(c),
-        }));
+      : [
+          ...matchCommands(COMMANDS, slash).map((c) => ({
+            key: c.cmd,
+            icon: c.icon,
+            title: c.cmd,
+            mono: true,
+            detail: translate(c.label),
+            run: () => applyCommand(c),
+          })),
+          // 插件自带的说明是用户数据，原样显示，不走翻译
+          ...matchPluginCommands(pluginCommands, slash).map((c) => ({
+            key: `plugin:${c.name}`,
+            icon: Puzzle,
+            title: `/${c.name}`,
+            mono: true,
+            hint: c.argumentHint,
+            detail: c.description,
+            run: () => applyPluginCommand(c.name),
+          })),
+        ];
   const clampedRow = Math.min(cmdIndex, rows.length - 1);
   // 提示行不能选：落在它上面时改为第一条可选项，回车才有事可做
   const activeRow = rows[clampedRow]?.disabled ? rows.findIndex((r) => !r.disabled) : clampedRow;
@@ -646,6 +665,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     if (text.trim()) toastUndo(translate('composer.draftReplaced'), () => setText(text));
   };
 
+  /** 只填进输入框，不发送：用户还要写参数 */
+  const applyPluginCommand = (name: string) => {
+    setCmdIndex(0);
+    replaceText(`/${name} `);
+  };
+
   const applySkill = (name: string) => replaceText(translate('composer.cmd.skills.template', { name }));
 
   const startLoop = async ({ intervalMs, prompt }: LoopRequest) => {
@@ -680,10 +705,22 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
       toast.error(translate('composer.queue.full', { count: QUEUE_LIMIT }));
       return;
     }
+    const call = pluginCommandCall(trimmed, pluginCommands);
     setSending(true);
     try {
+      let body = question ?? trimmed;
+      if (call) {
+        try {
+          // 列表还没来得及更新、命令其实已经没了时返回 null，按原文发
+          body = (await api.plugins.expand(call.name, call.args)) ?? trimmed;
+        } catch (e) {
+          // 不能退回去发原文：模型只会收到一行看不懂的命令名
+          toast.error(translate('plugins.slash.failed'), { description: errorText(e) });
+          return;
+        }
+      }
       const ok = await props.onSend({
-        text: question ?? trimmed,
+        text: body,
         attachments: files.map(({ name, mimeType, data }) => ({ name, mimeType, data })),
         ...(steer && running ? { steer: true } : {}),
         ...(question !== null ? { research: true } : {}),
@@ -760,9 +797,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
                       )}
                     >
                       <r.icon className="size-4 shrink-0" strokeWidth={1.75} />
-                      <span className={cn('shrink-0', r.mono ? 'font-mono text-xs' : 'max-w-[60%] truncate')} title={r.title}>
+                      <span className={cn('max-w-[60%] shrink-0 truncate', r.mono && 'font-mono text-xs')} title={r.title}>
                         {r.title}
                       </span>
+                      {r.hint && (
+                        <span className={cn('max-w-[30%] shrink-0 truncate text-xs', active ? 'text-on-accent/90' : 'text-tertiary')} title={r.hint}>
+                          {r.hint}
+                        </span>
+                      )}
                       {r.detail && (
                         <span className={cn('min-w-0 flex-1 truncate', active ? 'text-on-accent' : 'text-secondary')} title={r.detail}>
                           {r.detail}
@@ -1041,6 +1083,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
               onSkill={(s) => {
                 offerDraftUndo();
                 applySkill(s.name);
+              }}
+              onPluginCommand={(name) => {
+                offerDraftUndo();
+                applyPluginCommand(name);
               }}
               mode={mode}
               onModeChange={props.onModeChange}
