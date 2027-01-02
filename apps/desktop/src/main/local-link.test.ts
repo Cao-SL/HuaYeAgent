@@ -42,7 +42,7 @@ describe('planLocalLink', () => {
   let outside: string;
 
   beforeAll(() => {
-    dir = realpathSync(mkdtempSync(join(tmpdir(), 'huaye-link-')));
+    dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'huaye-link-')));
     project = join(dir, 'proj');
     workspace = join(dir, 'ws');
     outside = join(dir, 'elsewhere');
