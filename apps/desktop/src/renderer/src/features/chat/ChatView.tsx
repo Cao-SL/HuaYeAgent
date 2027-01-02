@@ -76,6 +76,9 @@ function placeBranches(
   return out;
 }
 
+/** 离底部不到这么远就算贴着底部，跟随新内容 */
+const NEAR_BOTTOM = 80;
+
 function useAutoScroll(dep: unknown) {
   const ref = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -84,7 +87,7 @@ function useAutoScroll(dep: unknown) {
   const onScroll = useCallback(() => {
     const el = ref.current;
     if (!el) return;
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM;
     pinned.current = near;
     setAtBottom(near);
   }, []);
@@ -104,7 +107,24 @@ function useAutoScroll(dep: unknown) {
     el.scrollTo({ top: el.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
   }, []);
 
-  return { ref, onScroll, atBottom, toBottom, pin: () => (pinned.current = true) };
+  /** 从目录跳到列表里的一处 */
+  const jumpTo = useCallback((target: HTMLElement) => {
+    const el = ref.current;
+    if (!el) return;
+    const bottom = el.scrollHeight - el.clientHeight;
+    const to = el.scrollTop + target.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    if (to < bottom - NEAR_BOTTOM) {
+      // 平滑滚动刚起步时还在底部附近，会被当成贴底，流式输出的下一个字就把列表拉回去了，所以先离开这一段
+      pinned.current = false;
+      el.scrollTop = Math.min(el.scrollTop, bottom - NEAR_BOTTOM - 1);
+      // useFollowGrowth 只在用户操作列表时停下，而目录在列表外面，要替它发一个
+      el.dispatchEvent(new WheelEvent('wheel'));
+    }
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' });
+  }, []);
+
+  return { ref, onScroll, atBottom, toBottom, jumpTo, pin: () => (pinned.current = true) };
 }
 
 function MessageList({
@@ -439,7 +459,7 @@ export function ChatView(): ReactElement {
 
   return (
     <>
-      <Header conv={conv} />
+      <Header conv={conv} transcript={{ list: scroll.ref, jumpTo: scroll.jumpTo }} />
       <GoalBar conversationId={conv.id} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <MessageList conversationId={conv.id} messages={messages} editingId={editingId} setEditingId={setEditingId} scroll={scroll}

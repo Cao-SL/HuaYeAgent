@@ -23,6 +23,7 @@ import {
   Search,
   Server,
   SquareTerminal,
+  TableOfContents,
   Video,
   Wrench,
 } from 'lucide-react';
@@ -127,6 +128,7 @@ const META: Record<string, ToolDef> = {
     target: (i) => str(i.title) || (Array.isArray(i.series) ? str(asInput(i.series[0]).name) : ''),
   },
   show_widget: { icon: <AppWindow {...I} />, verb: ['tool.show_widget.active', 'tool.show_widget'], target: (i) => str(i.title) },
+  mark_chapter: { icon: <TableOfContents {...I} />, verb: ['tool.mark_chapter.active', 'tool.mark_chapter'], target: (i) => str(i.title) },
   tool_search: { icon: <PackagePlus {...I} />, verb: ['tool.tool_search.active', 'tool.tool_search'], target: (i) => str(i.query).replace(/^select:/, '') },
   skill: { icon: <BookOpen {...I} />, verb: ['tool.skill.active', 'tool.skill'], target: (i) => str(i.skill) },
   update_slide: {

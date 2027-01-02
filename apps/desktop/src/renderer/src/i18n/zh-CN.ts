@@ -18,6 +18,7 @@ import { cliZh } from './parts/cli';
 import { questionsZh } from './parts/questions';
 import { memoryZh } from './parts/memory';
 import { chartZh } from './parts/chart';
+import { chaptersZh } from './parts/chapters';
 import { visualsZh } from './parts/visuals';
 
 /**
@@ -882,4 +883,5 @@ export const zhCN = {
   ...memoryZh,
   ...chartZh,
   ...visualsZh,
+  ...chaptersZh,
 } as const;

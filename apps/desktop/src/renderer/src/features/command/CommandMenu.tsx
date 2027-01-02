@@ -31,6 +31,7 @@ import {
   ShieldCheck,
   Sun,
   SunMoon,
+  TableOfContents,
   TerminalSquare,
   ImagePlus,
   Languages,
@@ -53,6 +54,8 @@ import { useActiveConversation, useApp } from '../../stores/app';
 import { openInNewWindow } from '../../lib/open-window';
 import { useChat } from '../../stores/chat';
 import { runCommand, focusComposer } from './use-shortcuts';
+import { OPEN_CHAPTERS_EVENT } from '../chat/ChapterMenu';
+import { chaptersOf } from '../chat/chapters';
 import { OPEN_CONTEXT_METER_EVENT } from '../chat/ContextMeter';
 import { LANGUAGES, useT } from '../../i18n';
 import { checkCliUpdates } from '../../stores/cli';
@@ -67,11 +70,15 @@ export function CommandMenu(): ReactElement {
   const projects = useApp((s) => s.projects);
   const conv = useActiveConversation();
   const inSplit = useApp((s) => s.splitId !== null);
+  const inChat = useApp((s) => s.view === 'chat');
   const language = useApp((s) => s.settings.language);
   const goal = useSession((s) => s.goals[conv?.id ?? DRAFT_GOAL]);
   const sendOnEnter = useApp((s) => s.settings.sendOnEnter);
   // 只在当前会话运行中且有排队消息时出现：其余时候这条命令没有意义
   const canSteer = useChat((s) => !!conv && !!s.runs[conv.id] && (s.queued[conv.id]?.length ?? 0) > 0);
+  // 目录在对话区的顶栏里，看着别的页面时没有东西可打开
+  const messages = useChat((s) => (inChat && conv ? s.messages[conv.id] : undefined));
+  const hasChapters = useMemo(() => !!messages && chaptersOf(messages).length > 0, [messages]);
   const t = useT();
 
   const groups = useMemo<CommandActionGroup[]>(() => {
@@ -124,6 +131,19 @@ export function CommandMenu(): ReactElement {
             ? [{ id: 'close-split', label: t('split.close'), icon: <Columns2 {...ICON} />, shortcut: 'Mod+Alt+W', keywords: ['split', 'fenping', '分屏'], onSelect: () => runCommand('close-split') }]
             : []),
           { id: 'transcript', label: t('shortcuts.transcript'), icon: <Rows3 {...ICON} />, shortcut: 'Control+O', keywords: ['transcript', 'view', 'thinking', 'verbose', 'xianshi'], onSelect: () => runCommand('transcript') },
+          ...(hasChapters
+            ? [
+                {
+                  id: 'chapters',
+                  label: t('chapters.menu'),
+                  description: t('chapters.command'),
+                  icon: <TableOfContents {...ICON} />,
+                  keywords: ['chapters', 'contents', 'outline', 'toc', 'mulu', 'zhangjie', '目录', '章节'],
+                  // 等命令面板关闭、焦点归还后再开菜单
+                  onSelect: () => setTimeout(() => window.dispatchEvent(new Event(OPEN_CHAPTERS_EVENT)), 50),
+                },
+              ]
+            : []),
           { id: 'files', label: t('panel.files'), icon: <FolderTree {...ICON} />, keywords: ['files', 'explorer'], onSelect: () => app().openPanel('files') },
           { id: 'changes', label: t('pane.changes'), icon: <GitBranch {...ICON} />, shortcut: 'Mod+Shift+D', keywords: ['diff', 'changes', 'checkpoint', 'git', 'gaidong'], onSelect: () => app().openPanel('changes') },
           { id: 'terminal', label: t('panel.terminal'), icon: <TerminalSquare {...ICON} />, shortcut: 'Control+`', keywords: ['terminal', 'shell'], onSelect: () => app().openPanel('terminal') },
@@ -258,7 +278,7 @@ export function CommandMenu(): ReactElement {
       });
     }
     return result;
-  }, [conv, inSplit, conversations, projects, language, goal, canSteer, sendOnEnter, t]);
+  }, [conv, inSplit, hasChapters, conversations, projects, language, goal, canSteer, sendOnEnter, t]);
 
   return (
     <CommandPalette

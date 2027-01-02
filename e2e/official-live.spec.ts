@@ -369,3 +369,20 @@ test('官方端点，回复内可视化（自研引擎）：做一个带滑块�
   // 框里真的有可以拖的滑块
   await expect(win.frameLocator('main iframe[sandbox="allow-scripts"]').first().locator('input[type="range"]').first()).toBeVisible();
 });
+
+for (const engine of ['cli', 'builtin'] as const) {
+  test(`官方端点，章节（${engine === 'cli' ? 'Claude CLI 引擎' : '自研引擎'}）：分两步的工作各标一章，对话里出现分隔线`, async () => {
+    test.setTimeout(TEST_TIMEOUT);
+    const conversationId = await open();
+    await expectOpened();
+    if (engine === 'builtin') {
+      const conv = await call('conversations', 'get', conversationId);
+      expectedEngine = 'builtin';
+      await call('providers', 'setModelEngine', conv!.providerId!, model, 'builtin');
+    }
+    const turn = await askTurn(conversationId, '这次分两步做，每一步开始前先标记章节：第一步的章节叫「列出质数」，写出 10 以内的质数；第二步的章节叫「求和」，把它们加起来。');
+    const chapters = displayed(turn, 'chapter') as { title: string }[];
+    expect(chapters.map((c) => c.title)).toEqual(['列出质数', '求和']);
+    await expect(win.locator('main [data-chapter-id]')).toHaveCount(2);
+  });
+}
