@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./auto-review-eval": "./src/auto-review-eval.ts"
   },
   "dependencies": {
     "@huaye/shared": "workspace:*",

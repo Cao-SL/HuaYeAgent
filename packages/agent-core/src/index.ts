@@ -9,3 +9,4 @@ export * from './reminders';
 export * from './progress-reminders';
 export * from './tool-search';
 export * from './harness-tools';
+export * from './auto-review';
