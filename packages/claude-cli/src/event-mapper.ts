@@ -129,7 +129,12 @@ export class CliEventMapper {
         this.waiters.delete(callId);
         resolve();
       };
-      const timer = setTimeout(done, timeoutMs);
+      const timer = setTimeout(() => {
+        // 端点不支持流式时没有「回复结束」事件，要等下一个事件才落库；可下一个事件正等着这次调用。
+        // 提问卡是按落库的调用画的，不在这里落库的话，用户看不到卡片，双方会一直等下去
+        if (this.open && !this.open.streaming && this.open.content.some((b) => b.type === 'tool_call' && b.id === callId)) this.flush();
+        done();
+      }, timeoutMs);
       this.waiters.set(callId, done);
     });
   }

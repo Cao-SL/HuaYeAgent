@@ -32,6 +32,7 @@ const caller = {
 let store: Store;
 let sent: Array<{ event: EventName; payload: unknown; from: unknown }>;
 let agent: { stop(): void; activeRuns(): never[]; setGoal: ReturnType<typeof vi.fn>; setContextStart: ReturnType<typeof vi.fn>; switchBranch: ReturnType<typeof vi.fn> };
+let answerQuestion: ReturnType<typeof vi.fn>;
 let cli: { info: ReturnType<typeof vi.fn>; checkLatest: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
 let providers: { invalidate(): void; test: ReturnType<typeof vi.fn>; addModels(): string[] };
 const call = (channel: string, ...args: unknown[]): Promise<unknown> => (electron.invoke as Invoke)({ sender }, channel, ...args);
@@ -41,6 +42,7 @@ beforeEach(() => {
   sent = [];
   closed = [];
   agent = { stop: () => undefined, activeRuns: () => [], setGoal: vi.fn(() => '目标'), setContextStart: vi.fn(() => true), switchBranch: vi.fn(() => []) };
+  answerQuestion = vi.fn(() => true);
   providers = { invalidate: () => undefined, test: vi.fn(async () => ({ ok: true, models: 1 })), addModels: () => ['m'] };
   cli = { info: vi.fn(async () => 'info'), checkLatest: vi.fn(async () => 'latest'), update: vi.fn(async () => 'updated') };
   // 只给这些处理函数用得到的依赖；别的处理函数在这里不会被调用
@@ -54,6 +56,7 @@ beforeEach(() => {
     conversationUpdated: () => undefined,
     prWatch: { setEnabled: (_id: string, on: boolean) => on },
     getWindow: () => null,
+    answerQuestion,
     windowOf: (s: WebContents) => (s === sender ? caller : null),
     notifyOthers: (event: EventName, payload: unknown, from: unknown) => sent.push({ event, payload, from }),
   } as unknown as IpcDeps);
@@ -148,6 +151,18 @@ describe('Claude CLI 的版本与更新', () => {
     await call('cli.update', '--force');
     expect(cli.update).toHaveBeenCalledWith();
   });
+});
+
+it('回答提问：校验后交给等待中的提问，结果原样返回', async () => {
+  const resp = { conversationId: 'c', callId: 't1', answers: [{ selected: ['A'] }] };
+  expect(await call('chat.answerQuestion', resp)).toBe(true);
+  answerQuestion.mockReturnValueOnce(false);
+  expect(await call('chat.answerQuestion', resp)).toBe(false);
+  expect(answerQuestion.mock.calls).toEqual([[resp], [resp]]);
+  for (const bad of [{}, { ...resp, answers: [] }, { ...resp, callId: '' }, { ...resp, answers: [{ selected: 'A' }] }]) {
+    await expect(call('chat.answerQuestion', bad)).rejects.toThrow('参数无效');
+  }
+  expect(answerQuestion).toHaveBeenCalledTimes(2);
 });
 
 it('要导出的内容已经不在时报错，不能和用户取消一样悄悄结束', async () => {

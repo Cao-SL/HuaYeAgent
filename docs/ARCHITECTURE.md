@@ -155,6 +155,7 @@ interface ToolContext {
 
 - 支持并发只读工具调用；写/执行类串行。
 - 循环上限（默认 50 步）、单次工具超时、用户随时中断（AbortSignal 贯穿）。
+- 等用户操作的工具（如提问 `ask_user`）标记 `awaitsUser`、`timeoutMs: 0`（不限时）：自研循环直接等；CLI 引擎改在权限闸门里执行并存下结果，随后的 MCP 调用直接取走，因为挂着不动的 MCP 调用几分钟后会被 CLI 中断。子代理拿不到这类工具。
 - 上下文压缩：接近窗口 80% 时，把早期轮次摘要为一条 system 消息，保留最近 N 轮原文。
 - 工具对外名称与描述按模型 profile 区分（`anthropic-style` / `codex-style`），工具护栏规格、上下文组装与缓存策略、按需加载、评测集见 [ADR 0002](adr/0002-self-built-harness.md)。
 

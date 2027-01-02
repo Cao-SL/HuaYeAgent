@@ -154,7 +154,13 @@
 - 摘要不能掩盖状态：运行中显示当前这一步，有失败时标出数量；等待批准的调用永远单独显示。
 - **审批卡**出现在对话流里（`--warning` 左边条），批准前直接显示要改的内容（差异或新文件），按钮【允许】【本会话都允许】【拒绝】，快捷键 `Y` / `A` / `N`。
 - **每轮改动汇总**：一轮结束后显示「N 个文件 +增 −删」，可【查看改动】【撤销本轮】。
-- 长任务在侧栏会话项上显示状态圆点；窗口失焦时完成或需要审批会发系统通知。
+- **提问卡**：AI 用 `ask_user` 提问时，在对话流里显示一张卡片，不合进工具调用的摘要。
+  - 每个问题：小标签、问题、选项（文字加一行说明），最后一项是「其他」加输入框。单选用圆点，多选用方框加勾，不只靠颜色区分。
+  - 全部问题都答了才能提交；单选时选项和「其他」二选一，选了「其他」但没写不能提交。
+  - 键盘：上下键移动，空格或数字键选中，`Enter` 先选中眼前这一项、已选中再按才提交，`Esc` 回到输入框。
+  - 焦点：卡片出现时，只有焦点在页面空白处或空的输入框里才接过来；输入框里有字时不抢。
+  - 已回答的卡片收起成每个问题一行「问题 · 答案」；停止或失效的显示「没有回答」。
+- 长任务在侧栏会话项上显示状态圆点；等批准或等回答提问时显示「等你回应」；窗口失焦时完成、需要审批或有提问会发系统通知。
 
 ### 4.4 全局快捷键
 
@@ -214,7 +220,7 @@ macOS 下 `Ctrl` 对应 `⌘`，但 `Ctrl+Tab`、`Ctrl+\``、`Ctrl+O` 两个平�
 ## 5. 组件规范
 
 基于 shadcn/ui（Radix）二次封装到 `packages/ui`，业务代码只用封装后的组件：
-Button（primary / secondary / ghost / danger，尺寸 sm/md）、IconButton、Input、Textarea、Select、Switch、Tooltip（延迟 400ms）、Dialog、Popover、DropdownMenu、Toast、Kbd、Tabs、ScrollArea、Skeleton。
+Button（primary / secondary / ghost / danger，尺寸 sm/md）、IconButton、Input、Textarea、Select、Switch、Tooltip（延迟 400ms）、Dialog、Popover、DropdownMenu、Toast、Kbd、Tabs、ScrollArea、Skeleton、ChoiceItem（整行可点的单选 / 多选项，带说明和快捷键标记）。
 
 开发环境提供组件预览页（`/dev/components`），展示全部组件在亮/暗主题下的所有状态。
 

@@ -15,6 +15,7 @@ import { crossEn } from './parts/cross';
 import { splitEn } from './parts/split';
 import { sideEn } from './parts/side';
 import { cliEn } from './parts/cli';
+import { questionsEn } from './parts/questions';
 import type { Messages } from './types';
 
 /** 英文文案：类型为 Messages，缺少或多出 key 都会编译报错。菜单项用 Title Case，其余用 sentence case。 */
@@ -45,7 +46,7 @@ export const enUS: Messages = {
   'mode.full': 'Bypass permissions',
   'mode.full.desc': 'Stops asking; dangerous commands are still blocked',
   'sidebar.deleted': 'Deleted “{title}”',
-  'sidebar.waitingApproval': 'Waiting for your approval',
+  'sidebar.waitingApproval': 'Waiting for your input',
   'sidebar.running': 'Running',
   'sidebar.pin': 'Pin',
   'sidebar.unpin': 'Unpin',
@@ -887,4 +888,5 @@ export const enUS: Messages = {
   ...splitEn,
   ...sideEn,
   ...cliEn,
+  ...questionsEn,
 };

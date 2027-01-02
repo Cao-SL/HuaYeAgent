@@ -35,9 +35,10 @@ export function toggleKey(keys: string[], key: string): string[] {
   return keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key];
 }
 
-export function runStatus(run: { approvals: readonly unknown[] } | undefined): RunStatus | undefined {
+/** waiting：停下来等用户，不管是等批准还是等回答提问 */
+export function runStatus(run: { approvals: readonly unknown[]; asking?: readonly unknown[] } | undefined): RunStatus | undefined {
   if (!run) return undefined;
-  return run.approvals.length > 0 ? 'waiting' : 'running';
+  return run.approvals.length > 0 || (run.asking?.length ?? 0) > 0 ? 'waiting' : 'running';
 }
 
 /** viewing：用户正看着这个会话。它的未读标记马上会被清掉，不该闪一下 */

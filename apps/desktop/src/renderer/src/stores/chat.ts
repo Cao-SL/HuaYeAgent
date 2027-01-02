@@ -9,6 +9,7 @@ import type {
   ToolResultBlock,
   Usage,
 } from '@huaye/shared';
+import { isAskUserTool } from '@huaye/shared';
 import { api } from '../lib/api';
 import type { Attachment, BranchInfo } from '../../../shared/api';
 
@@ -49,6 +50,8 @@ export interface LiveRun {
   /** callId → 最新进度文本 */
   progress: Record<string, string>;
   approvals: ApprovalRequest[];
+  /** 正等用户回答的提问（调用 id）。侧栏靠它把会话标成「等你回应」 */
+  asking: string[];
   /** 已开始执行但尚未返回结果的工具 */
   running: Record<string, number>;
   usage?: Usage;
@@ -171,7 +174,8 @@ export const useChat = create<ChatState>((set, get) => ({
     const next = { ...get().runs };
     const queued = { ...get().queued };
     for (const r of runs) {
-      next[r.conversationId] ??= { runId: r.runId, startedAt: Date.now(), live: null, progress: {}, approvals: [], running: {} };
+      next[r.conversationId] ??= { runId: r.runId, startedAt: Date.now(), live: null, progress: {}, approvals: [], asking: [], running: {} };
+      if (r.asking && !next[r.conversationId]!.asking.includes(r.asking)) next[r.conversationId] = { ...next[r.conversationId]!, asking: [...next[r.conversationId]!.asking, r.asking] };
       if (r.inbound) queued[r.conversationId] = withInbound(queued[r.conversationId] ?? [], r.inbound);
     }
     set({ runs: next, queued });
@@ -190,7 +194,7 @@ export const useChat = create<ChatState>((set, get) => ({
     switch (e.type) {
       case 'run_start':
         set({
-          runs: { ...s.runs, [cid]: { runId: e.runId, startedAt: Date.now(), live: null, progress: {}, approvals: [], running: {} } },
+          runs: { ...s.runs, [cid]: { runId: e.runId, startedAt: Date.now(), live: null, progress: {}, approvals: [], asking: [], running: {} } },
           lastEnd: { ...s.lastEnd, [cid]: undefined },
         });
         {
@@ -211,7 +215,7 @@ export const useChat = create<ChatState>((set, get) => ({
           set({
             runs: {
               ...s.runs,
-              [cid]: { runId: e.runId, startedAt: Date.now(), live: null, progress: {}, approvals: [], running: {} },
+              [cid]: { runId: e.runId, startedAt: Date.now(), live: null, progress: {}, approvals: [], asking: [], running: {} },
             },
           });
         }
@@ -224,7 +228,8 @@ export const useChat = create<ChatState>((set, get) => ({
         if (run?.live) patchRun({ live: { ...run.live, thinking: run.live.thinking + e.text } });
         break;
       case 'tool_call':
-        if (run?.live) patchRun({ live: { ...run.live, toolCalls: [...run.live.toolCalls, e.call] } });
+        if (run?.live) patchRun({ live: { ...run.live, toolCalls: [...run.live.toolCalls, e.call] }, ...(isAskUserTool(e.call.name) ? { asking: [...run.asking, e.call.id] } : {}) });
+        else if (run && isAskUserTool(e.call.name)) patchRun({ asking: [...run.asking, e.call.id] });
         break;
       case 'approval_request':
         if (run) patchRun({ approvals: [...run.approvals, e.request] });
@@ -254,7 +259,7 @@ export const useChat = create<ChatState>((set, get) => ({
         if (run) {
           const running = { ...run.running };
           delete running[e.result.callId];
-          patchRun({ running });
+          patchRun({ running, ...(run.asking.includes(e.result.callId) ? { asking: run.asking.filter((id) => id !== e.result.callId) } : {}) });
         }
         break;
       }
@@ -267,6 +272,11 @@ export const useChat = create<ChatState>((set, get) => ({
           const running = { ...run.running };
           for (const c of run.live.toolCalls) running[c.id] ??= Date.now();
           patchRun({ live: null, running });
+        }
+        if (run && e.message.role === 'assistant') {
+          // 自研引擎不单独发 tool_call 事件，提问只随整条消息到达
+          const asked = e.message.content.flatMap((b) => (b.type === 'tool_call' && isAskUserTool(b.name) && !run.asking.includes(b.id) ? [b.id] : []));
+          if (asked.length) patchRun({ asking: [...(get().runs[cid]?.asking ?? []), ...asked] });
         }
         break;
       }

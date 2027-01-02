@@ -4,6 +4,7 @@
 
 import type { EngineFallback, EngineKind } from './engine';
 import type { PermissionMode } from './permissions';
+import type { QuestionResultBlock } from './questions';
 
 /** 媒体来源。发给 provider 前，agent-core 会把 asset 解析成 base64。 */
 export type MediaSource =
@@ -91,7 +92,7 @@ export interface TaskSuggestionBlock {
   reason?: string;
 }
 /** 只给界面展示的工具产物 */
-export type DisplayBlock = MediaOutputBlock | DeckBlock | ReviewBlock | TaskSuggestionBlock;
+export type DisplayBlock = MediaOutputBlock | DeckBlock | ReviewBlock | TaskSuggestionBlock | QuestionResultBlock;
 
 export type ContentBlock =
   | TextBlock

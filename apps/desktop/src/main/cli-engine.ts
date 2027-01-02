@@ -94,6 +94,8 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
   const tools = hostTools(deps.tools);
   /** 闸门已放行、等待 MCP 服务来取的调用 */
   const approved = new Map<string, { cliName: string; input: unknown }>();
+  /** 已在闸门里执行完、等 MCP 调用来取的结果 */
+  const ready = new Map<string, ToolOutput>();
   const outputs = new Map<string, ToolOutput>();
   const audits = new Map<string, number>();
   let snapshots = Promise.resolve();
@@ -118,6 +120,9 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
     const described = describeCliCall(call, deps.tools, tools, deps.describeContext());
     if (!described.ok) return { allow: false, reason: described.error };
     const { action } = described;
+    const host = tools.get(call.cliName);
+    // 子代理的调用不在界面上显示，用户看不到，会一直等下去
+    if (host?.awaitsUser && call.subagent) return { allow: false, reason: '子代理不能使用这个工具。把疑问写进汇报，由主代理决定要不要问用户。' };
 
     let real: string[] = [];
     let violation: string | undefined;
@@ -170,7 +175,14 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
       snapshots = next.catch(() => undefined);
       await next;
     }
-    if (tools.has(call.cliName)) approved.set(call.id, { cliName: call.cliName, input: call.input });
+    if (host?.awaitsUser) {
+      // 在这里等而不是在 MCP 调用里等：HTTP 方式的 MCP 调用几分钟没有响应就会被 CLI 中断，闸门的上限是一天
+      const waiting = AbortSignal.any([p.signal, signal]);
+      const out = await runHostTool(deps, host, { id: call.id, input: call.input, runId: p.runId, signal: waiting });
+      if (waiting.aborted) return deny(call.id, '操作已取消', 'cancelled');
+      ready.set(call.id, out);
+    }
+    if (host) approved.set(call.id, { cliName: call.cliName, input: call.input });
     return { allow: true };
   };
 
@@ -179,7 +191,8 @@ export async function runCliTurn(deps: AgentDeps<ToolServices>, p: CliTurnParams
     approved.delete(callId);
     const tool = tools.get(fullName);
     if (!ok || !tool || ok.cliName !== fullName) return { content: [{ type: 'text', text: '调用未经批准，已拒绝。' }], isError: true };
-    const out = await runHostTool(deps, tool, { id: callId, input: ok.input, runId: p.runId, signal: AbortSignal.any([p.signal, step.signal]) });
+    const out = ready.get(callId) ?? (await runHostTool(deps, tool, { id: callId, input: ok.input, runId: p.runId, signal: AbortSignal.any([p.signal, step.signal]) }));
+    ready.delete(callId);
     outputs.set(callId, out);
     return out;
   };
@@ -249,8 +262,8 @@ async function runHostTool(
   const parsed = tool.inputSchema.safeParse(c.input ?? {});
   if (!parsed.success) return fail('参数校验失败');
   const ms = tool.timeoutMs ?? DEFAULT_TOOL_TIMEOUT;
-  const timeout = AbortSignal.timeout(ms);
-  const signal = AbortSignal.any([c.signal, timeout]);
+  const timeout = ms > 0 ? AbortSignal.timeout(ms) : null;
+  const signal = timeout ? AbortSignal.any([c.signal, timeout]) : c.signal;
   try {
     const ctx = deps.toolContext({ type: 'tool_call', id: c.id, name: tool.name, input: parsed.data }, signal, (text) =>
       deps.emit({ type: 'tool_progress', runId: c.runId, callId: c.id, text }),
@@ -258,7 +271,7 @@ async function runHostTool(
     return await Promise.race([
       tool.execute(parsed.data, ctx),
       // 工具可能不理会取消信号，不能因此一直占着
-      new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error(timeout.aborted ? `超过 ${ms / 1000} 秒未完成` : '已取消')), { once: true })),
+      new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error(timeout?.aborted ? `超过 ${ms / 1000} 秒未完成` : '已取消')), { once: true })),
     ]);
   } catch (e) {
     return fail(`工具执行出错：${e instanceof Error ? e.message : String(e)}`);

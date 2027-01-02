@@ -234,4 +234,23 @@ describe('CliEventMapper', () => {
     await t.m.whenSeen('t1', 60_000);
     await t.m.whenSeen('never', 5);
   });
+
+  it('端点不支持流式：没有结束事件，等不到时先把这条回复发出去，之后的结果仍对得上', async () => {
+    const t = setup();
+    t.feed(wire.block('a', { type: 'text', text: '问一下' }), wire.block('a', wire.use('t1', 'mcp__huaye__ask_user', { questions: [] })));
+    expect(t.types()).not.toContain('end:assistant');
+    await t.m.whenSeen('t1', 5);
+    expect(t.m.messages[0]).toMatchObject({ role: 'assistant', content: [{ type: 'text' }, { type: 'tool_call', id: 't1', name: 'ask_user' }] });
+    t.feed(wire.result('t1', '答'), wire.done());
+    t.m.finish(false);
+    expect(t.m.messages.map((m) => m.role)).toEqual(['assistant', 'tool']);
+    expect(t.m.messages[1]?.content[0]).toMatchObject({ callId: 't1', content: [{ text: '答' }] });
+  });
+
+  it('还在逐字接收时不提前落库', async () => {
+    const t = setup();
+    t.feed(wire.start('a'), wire.block('a', wire.use('t1', 'Read', { file_path: 'a' })));
+    await t.m.whenSeen('t1', 5);
+    expect(t.m.messages).toEqual([]);
+  });
 });

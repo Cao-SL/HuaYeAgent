@@ -51,8 +51,13 @@ export interface Tool<I = unknown, S = unknown> {
   kind: ToolKind;
   /** 只读工具可与其他只读工具并发执行 */
   readOnly?: boolean;
-  /** 单次执行超时（毫秒），默认 120s */
+  /** 单次执行超时（毫秒），默认 120s；0 表示不限时 */
   timeoutMs?: number;
+  /**
+   * 执行过程就是在等用户操作（如提问），可能等很久。CLI 引擎据此改在权限闸门里执行：
+   * MCP 调用挂几分钟就会被 CLI 中断，闸门不会。子代理不提供这类工具。
+   */
+  awaitsUser?: boolean;
   /**
    * deferred：不常驻 tools 列表，只在提醒里列出名字，模型用 tool_search 加载后才可调用（ADR 0002 §5）。
    * 用于不常用、schema 又大的工具（媒体、PPT、MCP），避免挤占上下文和干扰工具选择。

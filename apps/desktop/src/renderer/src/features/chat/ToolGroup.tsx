@@ -8,6 +8,9 @@ import { useT, type MessageKey } from '../../i18n';
 import { DisplayBlocks } from './DisplayBlocks';
 import { useExpanded } from './expanded';
 import { LineCount } from './LineCount';
+import { AnsweredQuestions, QuestionCard, UnansweredQuestions } from './QuestionCard';
+import { questionPhase, splitQuestions, type CallSegment } from './question-card';
+import { useQuestionDrafts } from './question-drafts';
 import { ToolCallItem } from './ToolCallItem';
 import { toolMeta } from './tool-meta';
 import { toolStatus, type ToolContextInfo } from './tool-status';
@@ -95,9 +98,42 @@ function StepSummary({ steps, groupKey, tools }: { steps: ToolStep[]; groupKey: 
   );
 }
 
-/** 相邻的工具调用：多于一个就合成摘要；在等批准的始终单独一行 */
+const toStep = (call: ToolCallBlock, tools: ToolContextInfo): ToolStep => ({ call, status: toolStatus(call.id, tools), result: tools.results.get(call.id) });
+
+function QuestionStep({ call, input, tools }: Omit<Extract<CallSegment, { kind: 'question' }>, 'kind'> & { tools: ToolContextInfo }): ReactElement {
+  const submitted = useQuestionDrafts((s) => s.submitted[call.id]);
+  const step = toStep(call, tools);
+  const phase = questionPhase(step.status, step.result, submitted);
+  switch (phase.kind) {
+    case 'waiting':
+      return <QuestionCard callId={call.id} input={input} />;
+    case 'answered':
+      return <AnsweredQuestions input={input} answers={phase.answers} />;
+    case 'unanswered':
+      return <UnansweredQuestions input={input} />;
+    case 'plain':
+      return <Step step={step} tools={tools} />;
+  }
+}
+
+/** 相邻的工具调用。提问始终单独显示，它前后的调用各自成组 */
 export function ToolGroup({ calls, tools }: { calls: ToolCallBlock[]; tools: ToolContextInfo }): ReactElement {
-  const steps = calls.map((call): ToolStep => ({ call, status: toolStatus(call.id, tools), result: tools.results.get(call.id) }));
+  return (
+    <>
+      {splitQuestions(calls).map((s) =>
+        s.kind === 'question' ? (
+          <QuestionStep key={s.call.id} call={s.call} input={s.input} tools={tools} />
+        ) : (
+          <CallGroup key={s.calls[0]!.id} calls={s.calls} tools={tools} />
+        ),
+      )}
+    </>
+  );
+}
+
+/** 多于一个调用就合成摘要；在等批准的始终单独一行 */
+function CallGroup({ calls, tools }: { calls: ToolCallBlock[]; tools: ToolContextInfo }): ReactElement {
+  const steps = calls.map((call) => toStep(call, tools));
   const { merged, waiting } = splitSteps(steps);
   return (
     <>

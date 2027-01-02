@@ -68,6 +68,7 @@ import { Spinner } from '../components/spinner';
 import { Progress, ProgressRing } from '../components/progress';
 import { Switch } from '../components/switch';
 import { Checkbox } from '../components/checkbox';
+import { ChoiceItem } from '../components/choice-item';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/tabs';
 import { Textarea } from '../components/textarea';
 import { Toaster, toast, toastUndo } from '../components/toast';
@@ -306,6 +307,40 @@ function StreamingDemo() {
       </div>
       <div className="mx-auto w-full max-w-[760px]">
         <Markdown content={text} streaming={streaming} onLinkClick={(href) => toast(`打开外部链接：${href}`)} />
+      </div>
+    </div>
+  );
+}
+
+function ChoiceItemDemo() {
+  const [one, setOne] = useState(0);
+  const [many, setMany] = useState([true, false]);
+  return (
+    <div className="grid w-full max-w-[560px] gap-4 sm:grid-cols-2">
+      <div role="radiogroup" aria-label="单选" className="flex flex-col gap-0.5">
+        {['SQLite', 'PostgreSQL'].map((label, i) => (
+          <ChoiceItem
+            key={label}
+            type="radio"
+            checked={one === i}
+            label={label}
+            description={i ? '需要单独部署，适合多人同时写入' : '不用部署，数据就在一个文件里'}
+            trailing={<Kbd size="sm">{String(i + 1)}</Kbd>}
+            onClick={() => setOne(i)}
+          />
+        ))}
+        <ChoiceItem type="radio" checked={false} disabled label="禁用" />
+      </div>
+      <div role="group" aria-label="多选" className="flex flex-col gap-0.5">
+        {many.map((on, i) => (
+          <ChoiceItem
+            key={i}
+            type="checkbox"
+            checked={on}
+            label={i ? '一个很长很长的选项文字，用来检查换行之后勾选框是否仍然对齐第一行' : '单元测试'}
+            onClick={() => setMany(many.map((x, j) => (j === i ? !x : x)))}
+          />
+        ))}
       </div>
     </div>
   );
@@ -837,6 +872,7 @@ export function ComponentGallery() {
                 </div>
                 <ToggleChipDemo />
                 <CheckboxDemo />
+                <ChoiceItemDemo />
                 <div className="flex items-center gap-4 text-secondary">
                   <Spinner size="xs" />
                   <Spinner size="sm" />

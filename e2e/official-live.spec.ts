@@ -278,3 +278,31 @@ test('官方端点，命令执行中立即插话：Claude 经 CLI 停下命令�
   expect(replyText(turn.slice(turn.findIndex(isSteer) + 1))).toContain('KIWI');
   await expectShown('KIWI');
 });
+
+// 提问在权限闸门里等，不在 MCP 调用里等：挂着不动的 MCP 调用几分钟后会被 CLI 中断。
+// 默认等 20 秒；把 HUAYE_LIVE_ASK_WAIT_MS 设到 6 分钟以上，可以验证久等之后回答仍然有效
+test('官方端点，提问卡：Claude 经 CLI 向用户提问，等一段时间再回答，按回答继续', async () => {
+  const waitMs = Number(process.env.HUAYE_LIVE_ASK_WAIT_MS) || 20_000;
+  test.setTimeout(LONG_TEST_TIMEOUT + waitMs);
+  const conversationId = await open();
+  await expectOpened();
+  const before = new Set((await call('conversations', 'messages', conversationId)).map((m) => m.id));
+  await composer().fill('用 ask_user 工具问我一个问题：「喜欢哪种颜色？」，选项是「红色」和「蓝色」。等我回答之后，只回复一句「你选了：」加上我选的那个词，不要加别的话。');
+  await composer().press('Enter');
+
+  const blue = win.locator('main').getByRole('radio', { name: /蓝色/ });
+  await expect(blue, '提问卡没有出现').toBeVisible({ timeout: SHORT_REPLY_TIMEOUT });
+  await win.waitForTimeout(waitMs);
+  // 等的这段时间里这一轮不能自己结束或报错
+  expect(await finishedTurn(conversationId, before), '还没回答，这一轮就结束了').toBeUndefined();
+  await blue.click();
+  await win.locator('main').getByRole('button', { name: /^提交/ }).first().click();
+
+  const turn = await waitTurn(conversationId, before, REPLY_TIMEOUT);
+  expect(replyText(turn)).toContain('蓝色');
+  const asked = turn.flatMap((m) => m.content).filter((b) => b.type === 'tool_call' && b.name.endsWith('ask_user'));
+  expect(asked, '应当只提问一次').toHaveLength(1);
+  // 已回答的卡片收起后仍显示选了什么
+  await expect(win.locator('main').getByText('喜欢哪种颜色？').first()).toBeVisible();
+  await expect(win.locator('main').getByRole('radio')).toHaveCount(0);
+});

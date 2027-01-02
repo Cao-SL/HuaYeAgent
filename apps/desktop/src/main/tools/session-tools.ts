@@ -23,6 +23,8 @@ export interface SessionToolsDeps {
   isRunning(conversationId: string): boolean;
   /** 会话是否停在等用户批准；没有提供时这种会话显示为「运行中」 */
   isAwaitingApproval?(conversationId: string): boolean;
+  /** 会话是否停在等用户回答提问 */
+  isAwaitingAnswer?(conversationId: string): boolean;
   /** 等价于用户在那个会话里发一条消息；对方正在运行时排队，from 用来在对方的排队条里显示来源 */
   send(conversationId: string, text: string, from: MessageSource): Promise<{ queued: boolean }>;
   setArchived(conversationId: string, archived: boolean): ConversationRecord;
@@ -175,7 +177,7 @@ export function sessionTools(d: SessionToolsDeps): HostToolFactory {
     const shown = hits.slice(0, i.limit ?? LIST_DEFAULT);
     const rows = shown.map((c) => {
       const project = c.projectId ? d.store.getProject(homeId(c.projectId)!) : undefined;
-      const status = d.isAwaitingApproval?.(c.id) ? '等待批准' : d.isRunning(c.id) ? '运行中' : '空闲';
+      const status = d.isAwaitingApproval?.(c.id) ? '等待批准' : d.isAwaitingAnswer?.(c.id) ? '等待用户回答' : d.isRunning(c.id) ? '运行中' : '空闲';
       return [
         `- ${c.id}｜${oneLine(c.title, 80)}`,
         project ? `项目：${project.name}` : '无项目',

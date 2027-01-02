@@ -135,3 +135,47 @@ describe('回复分支在窗口之间同步', () => {
     await vi.waitFor(() => expect(useChat.getState().branches.c).toEqual({ a: { count: 2, active: 1 } }));
   });
 });
+
+describe('等待回答提问的会话', () => {
+  const ask = (id: string, name = 'ask_user') => ({ type: 'tool_call' as const, id, name, input: { questions: [] } });
+  const asking = (): string[] => useChat.getState().runs.q?.asking ?? [];
+
+  beforeEach(() => {
+    useChat.setState({ runs: {}, messages: {} });
+    fetchMessages.mockReset().mockResolvedValue([]);
+    fetchBranches.mockReset().mockResolvedValue({});
+    activeRuns.mockReset().mockResolvedValue([]);
+  });
+
+  it('自研引擎：提问随整条消息到达，记为等待；结果回来后清掉', () => {
+    const s = useChat.getState();
+    s.handle({ type: 'run_start', runId: 'r', conversationId: 'q' });
+    s.handle({ type: 'message_start', runId: 'r', messageId: 'm1', model: 'x', conversationId: 'q' });
+    s.handle({ type: 'message_end', runId: 'r', message: { id: 'm1', role: 'assistant', content: [ask('c1')], createdAt: 1 }, conversationId: 'q' });
+    expect(asking()).toEqual(['c1']);
+    s.handle({ type: 'tool_result', runId: 'r', result: { type: 'tool_result', callId: 'c1', name: 'ask_user', content: [] }, durationMs: 5, conversationId: 'q' });
+    expect(asking()).toEqual([]);
+  });
+
+  it('CLI 引擎：工具名带 MCP 前缀，单独的 tool_call 事件和随后的整条消息只记一次', () => {
+    const s = useChat.getState();
+    s.handle({ type: 'run_start', runId: 'r', conversationId: 'q' });
+    s.handle({ type: 'message_start', runId: 'r', messageId: 'm1', model: 'x', conversationId: 'q' });
+    s.handle({ type: 'tool_call', runId: 'r', messageId: 'm1', call: ask('c2', 'mcp__huaye__ask_user'), conversationId: 'q' });
+    s.handle({ type: 'message_end', runId: 'r', message: { id: 'm1', role: 'assistant', content: [ask('c2', 'mcp__huaye__ask_user')], createdAt: 1 }, conversationId: 'q' });
+    expect(asking()).toEqual(['c2']);
+  });
+
+  it('别的工具调用不算', () => {
+    const s = useChat.getState();
+    s.handle({ type: 'run_start', runId: 'r', conversationId: 'q' });
+    s.handle({ type: 'message_end', runId: 'r', message: { id: 'm1', role: 'assistant', content: [ask('c3', 'read_file')], createdAt: 1 }, conversationId: 'q' });
+    expect(asking()).toEqual([]);
+  });
+
+  it('后打开的窗口从 activeRuns 得知会话停在提问上', async () => {
+    activeRuns.mockResolvedValue([{ conversationId: 'q', runId: 'r', asking: 'c4' }]);
+    await useChat.getState().syncActiveRuns();
+    expect(asking()).toEqual(['c4']);
+  });
+});

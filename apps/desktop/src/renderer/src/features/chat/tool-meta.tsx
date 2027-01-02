@@ -13,6 +13,7 @@ import {
   Globe,
   ImagePlus,
   Lightbulb,
+  MessageCircleQuestionMark,
   MessagesSquare,
   Plug,
   Presentation,
@@ -23,7 +24,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { basename } from '../../lib/format';
-import { patchFiles, str, toolId, toolPath, type ToolInput as Input } from '../../lib/tool-call';
+import { asInput, patchFiles, str, toolId, toolPath, type ToolInput as Input } from '../../lib/tool-call';
 import { t, type MessageKey } from '../../i18n/core';
 
 interface ToolMeta {
@@ -108,6 +109,11 @@ const META: Record<string, ToolDef> = {
   session_rename: { icon: <MessagesSquare {...I} />, verb: ['tool.session_rename.active', 'tool.session_rename'], target: (i) => str(i.title) },
   session_archive: { icon: <MessagesSquare {...I} />, verb: ['tool.session_archive.active', 'tool.session_archive'], target: () => '' },
   suggest_task: { icon: <Lightbulb {...I} />, verb: ['tool.suggest_task.active', 'tool.suggest_task'], target: (i) => str(i.title) },
+  ask_user: {
+    icon: <MessageCircleQuestionMark {...I} />,
+    verb: ['tool.ask_user.active', 'tool.ask_user'],
+    target: (i) => (Array.isArray(i.questions) ? str(asInput(i.questions[0]).question) : ''),
+  },
   tool_search: { icon: <PackagePlus {...I} />, verb: ['tool.tool_search.active', 'tool.tool_search'], target: (i) => str(i.query).replace(/^select:/, '') },
   skill: { icon: <BookOpen {...I} />, verb: ['tool.skill.active', 'tool.skill'], target: (i) => str(i.skill) },
   update_slide: {
