@@ -1,7 +1,9 @@
 import type { ReactElement } from 'react';
 import {
+  AppWindow,
   BookOpen,
   Bot,
+  ChartColumn,
   FileDiff,
   FilePen,
   ListTodo,
@@ -118,6 +120,13 @@ const META: Record<string, ToolDef> = {
   memory_save: { icon: <NotebookPen {...I} />, verb: ['tool.memory_save.active', 'tool.memory_save'], target: (i) => str(i.title) },
   memory_delete: { icon: <NotebookPen {...I} />, verb: ['tool.memory_delete.active', 'tool.memory_delete'], target: () => '' },
   memory_read: { icon: <NotebookPen {...I} />, verb: ['tool.memory_read.active', 'tool.memory_read'], target: () => '' },
+  show_chart: {
+    icon: <ChartColumn {...I} />,
+    verb: ['tool.show_chart.active', 'tool.show_chart'],
+    // 标题可以不写，这时用第一个系列的名字
+    target: (i) => str(i.title) || (Array.isArray(i.series) ? str(asInput(i.series[0]).name) : ''),
+  },
+  show_widget: { icon: <AppWindow {...I} />, verb: ['tool.show_widget.active', 'tool.show_widget'], target: (i) => str(i.title) },
   tool_search: { icon: <PackagePlus {...I} />, verb: ['tool.tool_search.active', 'tool.tool_search'], target: (i) => str(i.query).replace(/^select:/, '') },
   skill: { icon: <BookOpen {...I} />, verb: ['tool.skill.active', 'tool.skill'], target: (i) => str(i.skill) },
   update_slide: {

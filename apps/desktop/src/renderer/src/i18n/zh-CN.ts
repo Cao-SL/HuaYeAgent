@@ -17,6 +17,8 @@ import { sideZh } from './parts/side';
 import { cliZh } from './parts/cli';
 import { questionsZh } from './parts/questions';
 import { memoryZh } from './parts/memory';
+import { chartZh } from './parts/chart';
+import { visualsZh } from './parts/visuals';
 
 /**
  * 简体中文文案，是所有界面文案的唯一来源：新增 key 先加在这里，en-US 缺 key 会直接编译失败。
@@ -878,4 +880,6 @@ export const zhCN = {
   ...cliZh,
   ...questionsZh,
   ...memoryZh,
+  ...chartZh,
+  ...visualsZh,
 } as const;

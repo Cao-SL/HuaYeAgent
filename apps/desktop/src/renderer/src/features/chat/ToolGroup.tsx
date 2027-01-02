@@ -16,6 +16,8 @@ import { useQuestionDrafts } from './question-drafts';
 import { ToolCallItem } from './ToolCallItem';
 import { toolMeta } from './tool-meta';
 import { toolStatus, type ToolContextInfo } from './tool-status';
+import { splitVisuals, visualPhase, type VisualSegment } from './visual-call';
+import { VisualBlock, VisualWorking } from './VisualBlock';
 
 const COUNT_LABELS: Record<ToolCategory, MessageKey> = {
   read: 'transcript.count.read',
@@ -131,18 +133,34 @@ function MemoryStep({ call, tools }: { call: ToolCallBlock; tools: ToolContextIn
   }
 }
 
-/** 相邻的工具调用。提问和存、删记忆始终单独显示，它们前后的调用各自成组 */
+function VisualStep({ call, tools }: { call: ToolCallBlock; tools: ToolContextInfo }): ReactElement {
+  const step = toStep(call, tools);
+  const phase = visualPhase(step.status, step.result);
+  switch (phase.kind) {
+    case 'working':
+      return <VisualWorking name={call.name} />;
+    case 'visual':
+      return <VisualBlock callId={call.id} block={phase.block} />;
+    case 'plain':
+      return <Step step={step} tools={tools} />;
+  }
+}
+
+/** 相邻的工具调用。提问、存删记忆和画图始终单独显示，它们前后的调用各自成组 */
 export function ToolGroup({ calls, tools }: { calls: ToolCallBlock[]; tools: ToolContextInfo }): ReactElement {
   return (
     <>
       {splitQuestions(calls)
         .flatMap<CallSegment | MemorySegment>((s) => (s.kind === 'calls' ? splitMemoryNotes(s.calls) : [s]))
+        .flatMap<CallSegment | MemorySegment | VisualSegment>((s) => (s.kind === 'calls' ? splitVisuals(s.calls) : [s]))
         .map((s) => {
           switch (s.kind) {
             case 'question':
               return <QuestionStep key={s.call.id} call={s.call} input={s.input} tools={tools} />;
             case 'memory':
               return <MemoryStep key={s.call.id} call={s.call} tools={tools} />;
+            case 'visual':
+              return <VisualStep key={s.call.id} call={s.call} tools={tools} />;
             case 'calls':
               return <CallGroup key={s.calls[0]!.id} calls={s.calls} tools={tools} />;
           }

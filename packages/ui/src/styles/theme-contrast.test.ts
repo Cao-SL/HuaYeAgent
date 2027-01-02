@@ -66,6 +66,10 @@ describe.each([
     for (const bg of ['--bg-app', '--bg-surface']) expect(contrast(get(status), get(bg)), `${status} on ${bg}`).toBeGreaterThanOrEqual(AA);
   });
 
+  it.each([1, 2, 3, 4, 5, 6])('图表色 %i 作为线条和图形时，与 app / surface 的对比度不低于 3:1', (n) => {
+    for (const bg of ['--bg-app', '--bg-surface']) expect(contrast(get(`--chart-${n}`), get(bg)), `chart-${n} on ${bg}`).toBeGreaterThanOrEqual(3);
+  });
+
   it('危险按钮上的字可读', () => {
     for (const fill of ['--danger', '--danger-hover']) expect(contrast(get('--on-accent'), get(fill)), fill).toBeGreaterThanOrEqual(AA);
   });

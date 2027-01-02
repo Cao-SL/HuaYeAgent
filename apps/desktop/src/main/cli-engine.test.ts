@@ -17,6 +17,7 @@ import { hostTools, startHostTools } from './cli-host-tools';
 import { PendingQuestions } from './pending-questions';
 import { askTools } from './tools/ask-tools';
 import { memoryTools } from './tools/memory-tools';
+import { visualTools } from './tools/visual-tools';
 
 const FAKE = fileURLToPath(new URL('../../../../packages/claude-cli/src/testing/fake-cli.mjs', import.meta.url));
 const user = (id: string, text: string): CanonicalMessage => ({ id, role: 'user', content: [{ type: 'text', text }], createdAt: 0 });
@@ -100,6 +101,7 @@ async function turn(steps: object[], o: { mode?: PermissionMode; answer?: Approv
   tools.register(slowPicture);
   tools.register(report);
   if (o.questions) for (const t of askTools(o.questions)({ conversationId: 'c1', projectRoot: project })) tools.register(t);
+  for (const t of visualTools()({ conversationId: 'c1', projectRoot: project })) tools.register(t);
   if (o.memory) for (const t of memoryTools({ store: o.memory, enabled: () => true, changed: () => undefined })({ conversationId: 'c1', projectRoot: project })) tools.register(t);
   const interrupter = o.interrupter ?? new StepInterrupter();
   const events: AgentEvent[] = [];
@@ -298,6 +300,27 @@ describe('提问', () => {
     const r = await turn([...steps, ...done], { questions: new PendingQuestions(onWaiting) });
     expect(onWaiting).not.toHaveBeenCalled();
     expect(r.toolResults[0]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('子代理') as string }] });
+  });
+});
+
+describe('回复内可视化', () => {
+  const chart = { type: 'bar', title: '季度收入', labels: ['一季度', '二季度'], series: [{ name: '收入', values: [10, null] }] };
+
+  it.each<PermissionMode>(['ask', 'plan'])('%s 模式：图表和小页面都不出审批，展示块交给界面', async (mode) => {
+    const r = await turn([...call('t1', 'mcp__huaye__show_chart', chart), ...call('t2', 'mcp__huaye__show_widget', { title: '示意图', code: '<svg></svg>' }), ...done], { mode });
+    expect(r.events.some((e) => e.type === 'approval_request')).toBe(false);
+    expect(r.verdicts).toEqual(['allow', 'allow']);
+    expect(r.toolResults).toMatchObject([
+      { name: 'show_chart', display: [{ type: 'chart', spec: chart }] },
+      { name: 'show_widget', display: [{ type: 'widget', kind: 'svg', title: '示意图' }] },
+    ]);
+  });
+
+  it('数据对不上时模型收到报错，不显示图', async () => {
+    const r = await turn([...call('t1', 'mcp__huaye__show_chart', { ...chart, series: [{ name: '收入', values: [10] }] }), ...done]);
+    expect(r.toolResults[0]).toMatchObject({ name: 'show_chart', isError: true });
+    expect(r.toolResults[0]?.display).toBeUndefined();
+    expect(JSON.stringify(r.toolResults[0]?.content)).toContain('values 个数必须与 labels 相同');
   });
 });
 

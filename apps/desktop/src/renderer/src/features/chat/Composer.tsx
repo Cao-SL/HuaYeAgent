@@ -30,6 +30,7 @@ import { useApp, useCurrentProject, useIsFocusedSide, useScopedConversationId } 
 import { openSideChat, useSideChat } from '../../stores/side-chat';
 import { useSuggestions } from '../../stores/suggestions';
 import { OPEN_COMPOSER_MENU_EVENT, type ComposerMenu } from '../command/use-shortcuts';
+import { joinDraft } from './composer/append-text';
 import { COMMANDS, type ComposerCommand } from './composer/commands';
 import { EnvironmentRow } from './composer/EnvironmentRow';
 import { PlusMenu } from './composer/PlusMenu';
@@ -48,6 +49,8 @@ export interface ComposerValue {
 export interface ComposerHandle {
   focus(): void;
   setText(text: string): void;
+  /** 接在已有内容后面，不发送 */
+  appendText(text: string): void;
 }
 
 interface Props {
@@ -165,6 +168,15 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
         el.focus();
         const caret = caretSlot(value);
         el.setSelectionRange(caret, caret);
+      });
+    },
+    appendText: (value) => {
+      setText((cur) => joinDraft(cur, value));
+      requestAnimationFrame(() => {
+        const el = taRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
       });
     },
   }));

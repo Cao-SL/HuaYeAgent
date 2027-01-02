@@ -13,3 +13,4 @@ export * from './engine';
 export * from './schedule';
 export * from './questions';
 export * from './memory';
+export * from './visuals';

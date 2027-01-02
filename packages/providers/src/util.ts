@@ -89,6 +89,8 @@ export function placeholderText(block: DisplayBlock): string {
   // 回答的内容已经在工具结果的文字里，这里只留个记号
   if (block.type === 'question_result') return '[用户已回答提问]';
   if (block.type === 'memory_note') return `[记忆：${block.title}]`;
+  if (block.type === 'chart') return `[已显示图表${block.spec.title ? `：${block.spec.title}` : ''}]`;
+  if (block.type === 'widget') return `[已显示可视化内容：${block.title}]`;
   const what = block.kind === 'image' ? '图片' : '视频';
   return block.prompt ? `[已生成${what}：${block.prompt}]` : `[已生成${what}]`;
 }
