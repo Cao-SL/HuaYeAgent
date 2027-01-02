@@ -5,6 +5,8 @@ import { DEFAULT_SETTINGS, KEY_COMMANDS } from '@huaye/shared';
 
 // vitest 没有接 React 插件，JSX 编译成 React.createElement，要有全局的 React
 vi.stubGlobal('React', React);
+// 组件库按 navigator.platform 决定显示 Ctrl 还是 ⌘：不固定的话，在 Mac 上跑结果就不一样
+vi.stubGlobal('navigator', { platform: 'Win32', language: 'zh-CN' });
 vi.mock('../../lib/api', () => ({ api: {}, onEvent: () => () => undefined, isMac: false, isWin: true, modKey: 'Ctrl' }));
 
 const { useApp } = await import('../../stores/app');

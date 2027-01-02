@@ -90,7 +90,8 @@ describe.skipIf(!sh)('RemoteProjects（本机 sh 当远程）', { timeout: 60_00
     const c = await remote.runtime({ kind: 'ssh', host: 'box', port: 2200, root: `${root}/other` });
     expect(b.session).toBe(a.session);
     expect(c.session).not.toBe(a.session);
-    expect(a.platform).toBe('linux');
+    // 本机当远程：在 Mac 上跑，「远程」就是 Mac
+    expect(a.platform).toBe(process.platform === 'darwin' ? 'darwin' : 'linux');
     expect(a.label).toBe('box');
 
     const fs = remote.fsOf(a);
