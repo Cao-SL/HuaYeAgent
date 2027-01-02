@@ -111,8 +111,96 @@ describe('Anthropic 适配器', () => {
       { type: 'text_delta', text: '结论' },
     ]);
     const body = requests[0]!.body as Record<string, unknown>;
-    expect(body.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+    expect(body.thinking).toEqual({ type: 'adaptive', display: 'summarized', block_binding: { prefix_mismatch_behavior: 'drop_block' } });
     expect(body).not.toHaveProperty('temperature');
+  });
+
+  describe('回传的思考块和当前对话对不上', () => {
+    const ok = sse([
+      start(),
+      ev('content_block_start', { index: 0, content_block: { type: 'text', text: '' } }),
+      ev('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'ok' } }),
+      ev('content_block_stop', { index: 0 }),
+      ...end('end_turn'),
+    ]);
+    const rejected = json(
+      {
+        type: 'error',
+        error: {
+          type: 'invalid_request_error',
+          message:
+            'messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. The `system` prompt differs from the one this block was created with.',
+        },
+      },
+      400,
+    );
+    const history = [
+      msg('user', '第一问'),
+      msg('assistant', [{ type: 'thinking', text: '推理', signature: 'S1' }, { type: 'text', text: '第一答' }], { model: 'claude-opus-5-5' }),
+      msg('user', '第二问'),
+    ];
+    const thinkingBlocks = (body: unknown): number =>
+      (body as { messages: Array<{ content: Array<{ type: string }> }> }).messages.flatMap((m) => m.content).filter((b) => b.type.includes('thinking')).length;
+
+    it('官方端点：让接口丢掉失效的思考块，beta 头追加在用户自己配的后面', async () => {
+      const ff = fakeFetch(ok);
+      const provider = createProvider(config('anthropic', { extraHeaders: { 'Anthropic-Beta': 'context-1m-2025-08-07' } }), { fetch: ff.fetch, retry: FAST_RETRY });
+      await collect(provider.stream({ ...basic, messages: history, thinking: { enabled: true } }, signal()));
+      const req = ff.requests[0]!;
+      expect((req.body as { thinking: unknown }).thinking).toMatchObject({ block_binding: { prefix_mismatch_behavior: 'drop_block' } });
+      expect(req.headers.get('anthropic-beta')).toBe('context-1m-2025-08-07,thinking-binding-controls-2026-08-01');
+      expect(thinkingBlocks(req.body)).toBe(1);
+    });
+
+    it('没开思考、或不是 Claude 模型：不带 block_binding，也不带 beta 头', async () => {
+      const a = setup(ok);
+      await collect(a.provider.stream({ ...basic, messages: history }, signal()));
+      expect(a.requests[0]!.body).not.toHaveProperty('thinking');
+      expect(a.requests[0]!.headers.get('anthropic-beta')).toBeNull();
+
+      const b = setup(ok);
+      await collect(b.provider.stream({ ...basic, model: 'glm-4.6', messages: history, thinking: { enabled: true } }, signal()));
+      expect((b.requests[0]!.body as { thinking: unknown }).thinking).not.toHaveProperty('block_binding');
+      expect(b.requests[0]!.headers.get('anthropic-beta')).toBeNull();
+    });
+
+    it('中转端点：不带 block_binding；被拒后去掉思考块重发一次', async () => {
+      const ff = fakeFetch(rejected, ok);
+      const provider = createProvider(config('anthropic', { baseURL: 'https://relay.example.com' }), { fetch: ff.fetch, retry: FAST_RETRY });
+      const events = await collect(provider.stream({ ...basic, messages: history, thinking: { enabled: true } }, signal()));
+      expect(textOf(events)).toBe('ok');
+      expect(events.some((e) => e.type === 'error')).toBe(false);
+      expect(ff.requests).toHaveLength(2);
+      expect((ff.requests[0]!.body as { thinking: unknown }).thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+      expect(ff.requests[0]!.headers.get('anthropic-beta')).toBeNull();
+      expect(thinkingBlocks(ff.requests[0]!.body)).toBe(1);
+      expect(thinkingBlocks(ff.requests[1]!.body)).toBe(0);
+      // 去掉的只是思考块，正文还在
+      expect(JSON.stringify(ff.requests[1]!.body)).toContain('第一答');
+    });
+
+    it('重发还是被拒：报错，不再重发', async () => {
+      const ff = fakeFetch(rejected);
+      const provider = createProvider(config('anthropic', { baseURL: 'https://relay.example.com' }), { fetch: ff.fetch, retry: FAST_RETRY });
+      const events = await collect(provider.stream({ ...basic, messages: history, thinking: { enabled: true } }, signal()));
+      expect(events[0]).toMatchObject({ type: 'error', error: { status: 400, retryable: false } });
+      expect(ff.requests).toHaveLength(2);
+    });
+
+    it('历史里没有思考块：同样的报错不重发', async () => {
+      const { provider, requests } = setup(rejected);
+      const events = await collect(provider.stream(basic, signal()));
+      expect(events[0]).toMatchObject({ type: 'error', error: { status: 400 } });
+      expect(requests).toHaveLength(1);
+    });
+
+    it('别的 400 不重发', async () => {
+      const ff = fakeFetch(json({ type: 'error', error: { type: 'invalid_request_error', message: 'max_tokens: must be greater than 0' } }, 400));
+      const provider = createProvider(config('anthropic'), { fetch: ff.fetch, retry: FAST_RETRY });
+      const events = await collect(provider.stream({ ...basic, messages: history }, signal()));
+      expect(events[0]).toMatchObject({ type: 'error', error: { status: 400 } });
+      expect(ff.requests).toHaveLength(1);
+    });
   });
 
   it('budget 风格模型：budget_tokens 且 max_tokens 必须大于 budget', async () => {

@@ -1,24 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import { FilePlus } from 'lucide-react';
+import { FilePlus, Sparkles } from 'lucide-react';
 import { Button, Skeleton, Tooltip, cn } from '@huaye/ui';
 import { useT } from '../../../i18n';
 import { api, onEvent } from '../../../lib/api';
+import { loadMemoryFiles, startInitInstructions } from '../../../lib/init-instructions';
 import { useApp } from '../../../stores/app';
 import { FileIcon, attempt, rowClass, useDebouncedCallback } from '../shared';
 import { CardNote, DetailCard } from './DetailCard';
-import { NEW_MEMORY_FILE, affectsMemory, findMemoryFiles } from './details';
+import { NEW_MEMORY_FILE, affectsMemory } from './details';
 
 const openFile = (filePath: string): void => useApp.getState().openPanel('files', { filePath });
 
-async function loadMemoryFiles(projectId: string): Promise<string[]> {
-  const root = await api.files.list(projectId, '');
-  const dir = root.find((n) => n.type === 'dir' && n.name.toLowerCase() === '.huaye');
-  const nested = dir ? await api.files.list(projectId, dir.path) : [];
-  return findMemoryFiles([...root, ...nested].filter((n) => n.type === 'file').map((n) => n.path));
-}
-
 /** 项目说明文件的入口。换项目时由外层用 key 重建 */
-export function MemoryCard({ projectId, visible }: { projectId: string; visible: boolean }): ReactElement {
+export function MemoryCard({ projectId, conversationId, visible }: { projectId: string; conversationId: string | null; visible: boolean }): ReactElement {
   const t = useT();
   const [files, setFiles] = useState<string[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -73,9 +67,14 @@ export function MemoryCard({ projectId, visible }: { projectId: string; visible:
       ) : files.length === 0 ? (
         <>
           <CardNote>{t('details.memory.none')}</CardNote>
-          <Button size="sm" className="self-start" icon={<FilePlus />} loading={creating} onClick={() => void create()}>
-            {t('details.memory.create')}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" icon={<Sparkles />} onClick={() => void startInitInstructions(conversationId, projectId)}>
+              {t('details.memory.generate')}
+            </Button>
+            <Button size="sm" icon={<FilePlus />} loading={creating} onClick={() => void create()}>
+              {t('details.memory.create')}
+            </Button>
+          </div>
         </>
       ) : (
         <>

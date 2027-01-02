@@ -67,7 +67,7 @@ export function DetailsPane({ visible, projectId }: { visible: boolean; projectI
               <CardNote>{t('details.noConversation')}</CardNote>
             </div>
           )}
-          {projectId && <MemoryCard key={`memory:${projectId}`} projectId={projectId} visible={visible} />}
+          {projectId && <MemoryCard key={`memory:${projectId}`} projectId={projectId} conversationId={convId ?? null} visible={visible} />}
         </div>
       </ScrollArea>
     </CardCollapseProvider>
