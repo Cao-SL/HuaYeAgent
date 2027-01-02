@@ -35,7 +35,7 @@ import {
 } from '@huaye/agent-core';
 import { createPermissionChecker, suggestPattern } from '@huaye/permissions';
 import { containerExtraPath, createExecutor, createGuardedFs, detectShell, RemoteConnectFailure, RemoteSessionError } from '@huaye/sandbox';
-import { remoteLocationOf, RemoteUnsupportedError, type RemoteProjects, type RemoteRuntime } from './remote-projects';
+import { remoteLocationOf, RemoteUnsupportedError, withChangeNotice, withRunNotice, type RemoteProjects, type RemoteRuntime } from './remote-projects';
 import { createBuiltinTools, type ToolServices } from '@huaye/tools';
 import type { CliCommand, CliSessionState } from '@huaye/claude-cli';
 import {
@@ -81,7 +81,7 @@ import type { MediaService } from './media-service';
 import type { ProviderService } from './provider-service';
 import type { WebService } from './web-service';
 import type { SkillsService } from './skills-service';
-import { gitSnapshot } from './git';
+import { gitSnapshot, remoteGit } from './git';
 import { usableExtraDirs } from './extra-dirs';
 import { ruleOwnerId, rulesForProject } from './project-rules';
 import { memoryOwnerId, renderMemories } from './memory-context';
@@ -152,6 +152,8 @@ export interface AgentServiceDeps {
   checkpoints: CheckpointManager;
   /** 远程项目的连接；测试里不关心远程时可以不给，此时远程项目直接报「暂不支持」 */
   remote?: RemoteProjects;
+  /** 远程项目里 AI 改了文件、跑完了命令：通知界面刷新（远程没有文件监听）。不给 paths 表示不知道哪些变了 */
+  remoteChanged?(projectId: string, paths?: string[]): void;
   media: MediaService;
   web: WebService;
   /** PDF 的文字提取和打印；测试里可以不给，这时读写 PDF 的功能不可用 */
@@ -706,7 +708,9 @@ export class AgentService {
     // 开跑时定下来：中途增删文件夹从下一轮起生效，免得同一轮里提示词、沙箱、权限各说各话
     const extraDirs = projectRoot && !remote ? await usableExtraDirs(projectRoot, conv.extraDirs) : [];
 
-    const baseFs = remote && this.d.remote ? this.d.remote.fsOf(remote) : createGuardedFs({
+    const changed = project && this.d.remoteChanged ? (paths?: string[]) => this.d.remoteChanged?.(project.id, paths) : undefined;
+    const remoteFs = remote && this.d.remote ? this.d.remote.fsOf(remote) : undefined;
+    const baseFs = remote && remoteFs ? (changed ? withChangeNotice(remoteFs, remote.root, changed) : remoteFs) : createGuardedFs({
       cwd,
       readRoots: [],
       writeRoots: projectRoot ? [projectRoot, ...extraDirs] : [workspace],
@@ -721,8 +725,11 @@ export class AgentService {
       : baseFs;
     const shellInfo = detectShell();
     const sandbox = project?.sandbox ?? 'host-restricted';
-    const exec = remote && this.d.remote
-      ? this.d.remote.executorOf(remote)
+    const remoteExec = remote && this.d.remote ? this.d.remote.executorOf(remote) : undefined;
+    const exec = remoteExec
+      ? changed
+        ? withRunNotice(remoteExec, () => changed())
+        : remoteExec
       : projectRoot
         ? createExecutor(sandbox, { workspaceRoot: projectRoot, extraRoots: extraDirs })
         : null;
@@ -856,7 +863,9 @@ export class AgentService {
         .sort((a, b) => (a[0] < b[0] ? -1 : 1));
       const goal = this.goal(conv.id);
       // 远程项目的 Git 状态要在远程查，这里先不带（M7-13c）
-      const git = isFirst && projectRoot && !remote ? (turnUser.meta?.context?.git ?? (await gitSnapshot(projectRoot))) : undefined;
+      // 远程项目经远程的执行器问（只在会话的第一轮问一次）
+      const gitWhere = remoteExec && remote ? remoteGit(remoteExec, remote.root) : projectRoot;
+      const git = isFirst && gitWhere ? (turnUser.meta?.context?.git ?? (await gitSnapshot(gitWhere))) : undefined;
       const background = this.d.backgroundReminder?.(conv.id);
       const shownName = (name: string): string => (route.engine === 'cli' ? hostToolName(name) : externalName(profile, name));
       const readTool = info.capabilities.tools ? shownName(MEMORY_READ_TOOL) : undefined;

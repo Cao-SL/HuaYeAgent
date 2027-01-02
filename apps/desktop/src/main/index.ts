@@ -29,7 +29,8 @@ import { CheckpointManager } from './checkpoints';
 import { ClaudeCliService } from './claude-cli-service';
 import { parseFileUrl, previewMime, resolveInProject, watchProject } from './files';
 import { registerIpc } from './ipc';
-import { localProjectRoot, localProjectRootOrNull, localShellTransport, remoteLocationOf, RemoteProjects } from './remote-projects';
+import { localProjectRoot, localProjectRootOrNull, localShellTransport, RemoteChangeBatcher, remoteLocationOf, RemoteProjects } from './remote-projects';
+import { readRemoteBytes, RemoteFileSearch } from './remote-files';
 import { McpService } from './mcp-service';
 import { MediaService } from './media-service';
 import { SpeechService } from './speech-service';
@@ -148,8 +149,25 @@ async function bootstrap(): Promise<void> {
   const assets = new AssetStore(dataDir, store);
   // HUAYE_REMOTE_TEST_SHELL 只给端到端测试用：把本机的 sh 当远程，不需要真实的 SSH 主机
   const testShell = process.env.HUAYE_REMOTE_TEST_SHELL;
-  const remote = new RemoteProjects(testShell ? { transportFor: () => localShellTransport(testShell) } : {});
-  const checkpoints = new CheckpointManager(dataDir, store, remote);
+  const remote = new RemoteProjects(
+    testShell ? { transportFor: () => localShellTransport(testShell), terminalFor: () => ({ file: testShell, args: ['-i'] }) } : {},
+  );
+  const remoteSearch = new RemoteFileSearch();
+  // 远程没有文件监听：应用自己改了文件时主动通知界面（见 RemoteChangeBatcher）
+  const remoteChanges = new RemoteChangeBatcher((projectId, paths) => {
+    const p = store.getProject(projectId);
+    if (!p) return;
+    remoteSearch.invalidate(p.path);
+    send('files:changed', { projectId, paths });
+  });
+  const remoteChanged = (projectId: string, paths?: string[]): void => remoteChanges.add(projectId, paths);
+  const checkpoints = new CheckpointManager(dataDir, store, {
+    fs: (location) => remote.fs(location),
+    changed: (path) => {
+      const p = store.listProjects().find((x) => x.path === path);
+      if (p) remoteChanged(p.id);
+    },
+  });
   const providers = new ProviderService(store);
   try {
     providers.reinferLimits();
@@ -195,6 +213,7 @@ async function bootstrap(): Promise<void> {
     assets,
     checkpoints,
     remote,
+    remoteChanged,
     media,
     web,
     documents: createDocumentService(),
@@ -374,10 +393,30 @@ async function bootstrap(): Promise<void> {
 
   protocol.handle('huaye-file', async (req) => {
     const target = parseFileUrl(req.url);
-    const root = target ? localProjectRootOrNull(store.getProject(target.projectId)) : null;
-    if (!target || !root) return new Response('not found', { status: 404 });
+    const project = target ? store.getProject(target.projectId) : undefined;
+    const root = localProjectRootOrNull(project);
+    const location = remoteLocationOf(project);
+    if (!target || (!root && !location)) return new Response('not found', { status: 404 });
     const mime = previewMime(target.path);
     if (!mime) return new Response('forbidden', { status: 403 });
+    const headers = {
+      'content-type': mime,
+      // 文件随时可能被 Agent 改写；渲染进程另在 URL 上带版本号刷新
+      'cache-control': 'no-cache',
+      // SVG 被当成文档直接打开时也不能执行脚本
+      'content-security-policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
+      'x-content-type-options': 'nosniff',
+    };
+    if (location) {
+      // 远程的文件经文件接口整个读回来；越界、凭据目录、大小上限都在 readRemoteBytes 里
+      try {
+        const bytes = await readRemoteBytes(await remote.fs(location), target.path);
+        return new Response(Buffer.from(bytes), { status: 200, headers: { ...headers, 'content-length': String(bytes.byteLength) } });
+      } catch {
+        return new Response('not found', { status: 404 });
+      }
+    }
+    if (!root) return new Response('not found', { status: 404 });
     let file: string;
     try {
       file = resolveInProject(root, target.path);
@@ -393,18 +432,7 @@ async function bootstrap(): Promise<void> {
       return new Response('not found', { status: 404 });
     }
     const body = Readable.toWeb(createReadStream(file)) as ReadableStream;
-    return new Response(body, {
-      status: 200,
-      headers: {
-        'content-type': mime,
-        'content-length': String(size),
-        // 文件随时可能被 Agent 改写；渲染进程另在 URL 上带版本号刷新
-        'cache-control': 'no-cache',
-        // SVG 被当成文档直接打开时也不能执行脚本
-        'content-security-policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
-        'x-content-type-options': 'nosniff',
-      },
-    });
+    return new Response(body, { status: 200, headers: { ...headers, 'content-length': String(size) } });
   });
 
   // 文件监听：只监听已打开的项目
@@ -445,6 +473,8 @@ async function bootstrap(): Promise<void> {
     assets,
     checkpoints,
     remote,
+    remoteSearch,
+    remoteChanged,
     media,
     mcp,
     terminal,
@@ -563,6 +593,7 @@ async function bootstrap(): Promise<void> {
     prWatch.stop();
     quickAsk.stopAll();
     agent.stopAll();
+    remoteChanges.dispose();
     void remote.closeAll();
     // 排在会话之后：先停掉会启动命令的一方
     void backgroundTasks.stopAll();

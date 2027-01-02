@@ -120,7 +120,7 @@ export function BrowserPane({ visible, projectId }: { visible: boolean; projectI
       {projectId &&
         (remote ? (
           <div className="shrink-0 border-b border-border px-3 py-2">
-            <RemoteUnsupported compact feature="devServer" />
+            <RemoteUnsupported feature="devServer" />
           </div>
         ) : (
           <DevServerSection key={projectId} projectId={projectId} visible={visible} />

@@ -102,7 +102,8 @@ function McpItems({ data }: { data: McpData }): ReactElement {
 }
 
 export function PlusMenu({
-  projectId,
+  canMention,
+  skillsProjectId,
   onAttach,
   onMention,
   onCommand,
@@ -111,8 +112,10 @@ export function PlusMenu({
   onModeChange,
   focusInput,
 }: {
-  /** 远程项目不传：引用文件、项目里的技能都用不了，和没有项目时一样 */
-  projectId: string | undefined;
+  /** 有项目才能引用文件 */
+  canMention: boolean;
+  /** 列哪个项目的技能；没有项目和远程项目不传，只列个人的 */
+  skillsProjectId: string | undefined;
   onAttach(): void;
   onMention(): void;
   onCommand(c: ComposerCommand): void;
@@ -123,7 +126,7 @@ export function PlusMenu({
 }): ReactElement {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const { skills, mcp } = useMenuData(open, projectId);
+  const { skills, mcp } = useMenuData(open, skillsProjectId);
   // 选完往往接着打字：关闭后焦点回输入框，而不是停在「+」上
   const toInput = useRef(false);
   const andType = (run: () => void) => () => {
@@ -162,7 +165,7 @@ export function PlusMenu({
         <DropdownMenuItem icon={<Paperclip />} onSelect={andType(onAttach)}>
           {t('composer.plus.attach')}
         </DropdownMenuItem>
-        {projectId && (
+        {canMention && (
           <DropdownMenuItem icon={<AtSign />} shortcut="@" onSelect={andType(onMention)}>
             {t('composer.plus.mention')}
           </DropdownMenuItem>

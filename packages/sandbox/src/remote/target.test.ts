@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { classifyConnectError, decodeClientOutput, spawnFailure } from './connect-error';
 import { LINE_BREAKS, quoteLineArg, shellQuote } from './quote';
-import { assertRemoteTarget, remoteCommandLine } from './target';
+import { assertRemoteTarget, interactiveCommandLine, remoteCommandLine } from './target';
 import { createTransport } from './transport';
 
 describe('目标和启动参数', () => {
@@ -11,6 +11,18 @@ describe('目标和启动参数', () => {
     const fixed = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3'];
     expect(remoteCommandLine({ kind: 'ssh', host: 'me@devbox' })).toEqual({ program: 'ssh', args: [...fixed, '--', 'me@devbox', 'sh'], env: {} });
     expect(remoteCommandLine({ kind: 'ssh', host: 'devbox', port: 2222 }).args).toEqual([...fixed, '-p', '2222', '--', 'devbox', 'sh']);
+  });
+
+  it('给终端用的：有终端，不加 BatchMode，也不指定远程命令（得到的是登录 shell）；名字同样要合规', () => {
+    expect(interactiveCommandLine({ kind: 'ssh', host: 'me@devbox', port: 2222 })).toEqual({
+      program: 'ssh',
+      args: ['-tt', '-o', 'ServerAliveInterval=30', '-p', '2222', '--', 'me@devbox'],
+      env: {},
+    });
+    expect(interactiveCommandLine({ kind: 'ssh', host: 'devbox' }).args).not.toContain('BatchMode=yes');
+    expect(interactiveCommandLine({ kind: 'wsl', distro: 'Ubuntu-24.04' })).toEqual({ program: 'wsl', args: ['-d', 'Ubuntu-24.04'], env: {} });
+    expect(() => interactiveCommandLine({ kind: 'ssh', host: '-oProxyCommand=calc' })).toThrow('不合规');
+    expect(() => interactiveCommandLine({ kind: 'wsl', distro: '--exec' })).toThrow('不合规');
   });
 
   it('wsl.exe 的参数，并要求它输出 UTF-8', () => {

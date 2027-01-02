@@ -1,8 +1,9 @@
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { ExternalLink, Info } from 'lucide-react';
-import { Button, EmptyState, Markdown, ScrollArea, Skeleton, Tabs, TabsContent, TabsList, TabsTrigger, cn } from '@huaye/ui';
+import { ExternalLink, Info, RefreshCw } from 'lucide-react';
+import { Button, EmptyState, IconButton, Markdown, ScrollArea, Skeleton, Tabs, TabsContent, TabsList, TabsTrigger, cn } from '@huaye/ui';
 import { columnName, type CellValue, type DocumentPreview, type SheetData } from '@huaye/shared';
 import { api, onEvent } from '../../lib/api';
+import { useIsRemoteProject } from '../../stores/app';
 import { useT } from '../../i18n';
 import { useFileLink } from './FilePreview';
 import { previewKind, samePath } from './preview-kind';
@@ -16,15 +17,24 @@ export function DocumentViewer({ projectId, path, onBack }: { projectId: string;
   const legacy = previewKind(path) === 'legacy';
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <DetailHeader path={path} onBack={onBack} />
-      {legacy ? <LegacyNotice projectId={projectId} path={path} /> : <LoadedDocument projectId={projectId} path={path} />}
+      {legacy ? (
+        <>
+          <DetailHeader path={path} onBack={onBack} />
+          <LegacyNotice projectId={projectId} path={path} />
+        </>
+      ) : (
+        <LoadedDocument projectId={projectId} path={path} onBack={onBack} />
+      )}
     </div>
   );
 }
 
-function LoadedDocument({ projectId, path }: { projectId: string; path: string }): ReactElement {
+function LoadedDocument({ projectId, path, onBack }: { projectId: string; path: string; onBack: () => void }): ReactElement {
+  const t = useT();
+  const remote = useIsRemoteProject(projectId);
   const [state, setState] = useState<DocumentState>({ status: 'loading' });
   const [version, setVersion] = useState(0);
+  const [reading, setReading] = useState(true);
 
   useEffect(
     () =>
@@ -36,6 +46,7 @@ function LoadedDocument({ projectId, path }: { projectId: string; path: string }
 
   useEffect(() => {
     let cancelled = false;
+    setReading(true);
     // 文件变了重新读取时保留旧内容，直到新的就绪：AI 连续改同一个文件时不会反复闪成骨架屏
     api.files
       .previewDocument(projectId, path)
@@ -45,13 +56,24 @@ function LoadedDocument({ projectId, path }: { projectId: string; path: string }
       })
       .catch((e: unknown) => {
         if (!cancelled) setState({ status: 'error', message: errMsg(e) });
+      })
+      .finally(() => {
+        if (!cancelled) setReading(false);
       });
     return () => {
       cancelled = true;
     };
   }, [projectId, path, version]);
 
-  return <DocumentContent projectId={projectId} path={path} state={state} />;
+  return (
+    <>
+      <DetailHeader path={path} onBack={onBack}>
+        {/* 远程没有文件监听，别处改的要自己点 */}
+        {remote && <IconButton label={t('common.refresh')} size="sm" icon={<RefreshCw />} loading={reading} onClick={() => setVersion((v) => v + 1)} />}
+      </DetailHeader>
+      <DocumentContent projectId={projectId} path={path} state={state} />
+    </>
+  );
 }
 
 interface FileRef {
@@ -59,8 +81,10 @@ interface FileRef {
   path: string;
 }
 
-function OpenDefault({ projectId, path, size, variant }: FileRef & { size?: 'sm'; variant?: 'ghost' }): ReactElement {
+/** 远程的文件不在这台电脑上，没有「用默认程序打开」 */
+function OpenDefault({ projectId, path, size, variant }: FileRef & { size?: 'sm'; variant?: 'ghost' }): ReactElement | null {
   const t = useT();
+  if (useIsRemoteProject(projectId)) return null;
   return (
     <Button size={size} variant={variant} icon={<ExternalLink />} onClick={() => void attempt(() => api.files.open(projectId, path))}>
       {t('preview.openDefault')}
@@ -70,20 +94,22 @@ function OpenDefault({ projectId, path, size, variant }: FileRef & { size?: 'sm'
 
 export function LegacyNotice({ projectId, path }: FileRef): ReactElement {
   const t = useT();
+  const remote = useIsRemoteProject(projectId);
   return (
     <EmptyState
       className="flex-1"
       icon={<FileIcon name={path} />}
       title={t('documents.legacy')}
       // 演示文稿没有能在面板里看的新格式，不能劝人另存为 Word
-      description={t(/\.ppt$/i.test(path) ? 'documents.legacy.slides' : 'documents.legacy.desc')}
-      action={<OpenDefault projectId={projectId} path={path} />}
+      description={t(/\.ppt$/i.test(path) ? (remote ? 'remote.legacy.slides' : 'documents.legacy.slides') : 'documents.legacy.desc')}
+      action={remote ? undefined : <OpenDefault projectId={projectId} path={path} />}
     />
   );
 }
 
 export function DocumentContent({ projectId, path, state }: FileRef & { state: DocumentState }): ReactElement {
   const t = useT();
+  const remote = useIsRemoteProject(projectId);
   if (state.status === 'loading') {
     return (
       <div role="status" aria-label={t('common.loading')} className="flex flex-col gap-2 p-3">
@@ -101,7 +127,7 @@ export function DocumentContent({ projectId, path, state }: FileRef & { state: D
         icon={<FileIcon name={path} />}
         title={t('documents.loadFailed')}
         description={state.message}
-        action={<OpenDefault projectId={projectId} path={path} />}
+        action={remote ? undefined : <OpenDefault projectId={projectId} path={path} />}
       />
     );
   }

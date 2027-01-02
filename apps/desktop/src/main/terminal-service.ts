@@ -68,6 +68,28 @@ export function terminalShell(
   return { file: env.SHELL || '/bin/bash', args: ['-i'] };
 }
 
+/** 不启动本机的 shell，而是启动别的程序（远程项目：ssh / wsl.exe） */
+export interface TerminalLaunch {
+  file: string;
+  args: string[];
+  env?: Record<string, string>;
+  /** 对方的 shell 就绪后先送进去的一行（进到项目目录） */
+  firstLine?: string;
+}
+
+/** 输出停了这么久，就当对方在等输入了 */
+const READY_QUIET_MS = 400;
+
+/** ssh 在问密码、口令、验证码或要不要信任主机：这时送进去的字会被当成回答，得等用户自己答完 */
+const ASKING = /password|passphrase|passcode|verification code|\(yes\/no|continue connecting/i;
+
+/** 最后一行的文字，去掉颜色和光标控制 */
+function lastLine(output: string): string {
+  // eslint-disable-next-line no-control-regex -- 要去掉的就是终端控制序列
+  const plain = output.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
+  return plain.slice(plain.lastIndexOf('\n') + 1);
+}
+
 /**
  * 内置终端。优先使用 node-pty（真正的伪终端，支持交互程序）；
  * 未安装或原生模块加载失败时退化为管道模式，仍可执行普通命令。
@@ -96,21 +118,28 @@ export class TerminalService {
     return this.pty;
   }
 
-  create(cwd: string): string {
+  create(cwd: string, launch?: TerminalLaunch): string {
     const id = newId('term');
-    const { file, args } = terminalShell();
-    const env = { ...process.env, TERM: 'xterm-256color' } as NodeJS.ProcessEnv;
+    const { file, args } = launch ?? terminalShell();
+    const env = { ...process.env, ...(launch?.env ?? {}), TERM: 'xterm-256color' } as NodeJS.ProcessEnv;
     const pty = this.loadPty();
     if (pty) {
       const p = pty.spawn(file, args, { name: 'xterm-256color', cols: 100, rows: 30, cwd, env });
-      p.onData((d) => this.onData(id, d));
+      const greet = launch?.firstLine ? this.sendWhenReady(id, p, launch.firstLine) : undefined;
+      p.onData((d) => {
+        greet?.saw(d);
+        this.onData(id, d);
+      });
       p.onExit((e) => {
+        greet?.cancel();
         this.terms.delete(id);
         this.onExit(id, e.exitCode);
       });
       this.terms.set(id, p);
       return id;
     }
+    // ssh 要有终端才能交互；管道模式下连上了也用不了
+    if (launch) throw new Error(mt('terminal.remoteNeedsPty'));
 
     // 管道模式：没有回显，由这里补上，让体验接近终端
     const child: ChildProcessWithoutNullStreams = spawn(
@@ -157,6 +186,32 @@ export class TerminalService {
     });
     this.onData(id, `\x1b[2m${mt('terminal.pipeMode')}\x1b[0m\r\n`);
     return id;
+  }
+
+  /**
+   * 等对方的 shell 就绪再送一行。不能一启动就送：ssh 还在连接，正问密码或主机指纹时，这一行会被当成回答。
+   * 判断办法是「有过输出、之后安静了一小会儿、最后一行不像在提问」——在提问就接着等，用户答完后会有新的输出。
+   */
+  private sendWhenReady(id: string, p: PtyLike, line: string): { saw(data: string): void; cancel(): void } {
+    let tail = '';
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    return {
+      saw: (data) => {
+        if (done) return;
+        tail = (tail + data).slice(-400);
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (done || !this.terms.has(id) || ASKING.test(lastLine(tail))) return;
+          done = true;
+          p.write(`${line}\r`);
+        }, READY_QUIET_MS);
+      },
+      cancel: () => {
+        done = true;
+        clearTimeout(timer);
+      },
+    };
   }
 
   write(id: string, data: string): void {

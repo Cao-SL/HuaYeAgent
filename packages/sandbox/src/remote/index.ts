@@ -1,5 +1,6 @@
-export { assertRemoteTarget, remoteCommandLine, type RemoteTarget, type RemoteCommandLine } from './target';
-export { createTransport, type RemoteTransport, type CreateTransportOptions } from './transport';
+export { assertRemoteTarget, interactiveCommandLine, remoteCommandLine, type RemoteTarget, type RemoteCommandLine } from './target';
+export { createTransport, interactiveProgram, type RemoteTransport, type CreateTransportOptions } from './transport';
+export { shellQuote } from './quote';
 export { RemoteConnectFailure, type RemoteConnectError } from './connect-error';
 export { RemoteFsError } from './frame';
 export { RemoteSession, RemoteSessionError, createRemoteSession, type RemoteSessionOptions } from './session';

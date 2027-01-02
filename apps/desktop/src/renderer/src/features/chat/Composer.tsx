@@ -172,9 +172,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   focusedSide.current = useIsFocusedSide();
   const fileInput = useRef<HTMLInputElement>(null);
   const project = useCurrentProject();
-  const remote = isRemoteProject(project);
-  // 引用文件、项目里的技能要读项目文件夹，远程项目暂时做不到，和没有项目时一样处理
-  const localProjectId = remote ? undefined : project?.id;
+  // 远程项目里的技能暂时读不到，和没有项目时一样只列个人的
+  const skillsProjectId = isRemoteProject(project) ? undefined : project?.id;
   const modelRec = useModelRecord(model);
   const sendOnEnter = useApp((s) => s.settings.sendOnEnter);
   const steerKey = sendOnEnter ? `${modKey}+Enter` : `${modKey}+Shift+Enter`;
@@ -338,11 +337,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     if (!wantSkills) return setSkills(null);
     let alive = true;
     // 每次进入 /skills 现查：技能目录随时可能被用户改动
-    void api.skills.list(localProjectId).then((list) => alive && setSkills(list));
+    void api.skills.list(skillsProjectId).then((list) => alive && setSkills(list));
     return () => {
       alive = false;
     };
-  }, [wantSkills, localProjectId]);
+  }, [wantSkills, skillsProjectId]);
 
   /** 把输入框换成 value，光标放到末尾（进入参数输入时用） */
   const replaceText = (value: string) => {
@@ -537,17 +536,20 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   };
 
   const updateMention = (value: string, caret: number) => {
-    if (!localProjectId) return setMention(null);
+    if (!project) return setMention(null);
     const before = value.slice(0, caret);
     const m = /(^|\s)@([^\s@]*)$/.exec(before);
     if (!m) return setMention(null);
     const query = m[2]!;
     const start = caret - query.length - 1;
-    void api.files.search(localProjectId, query).then((items) => {
-      setMention((cur) =>
-        cur && cur.start !== start ? cur : { query, start, items: items.slice(0, 8), index: 0 },
-      );
-    });
+    void api.files
+      .search(project.id, query)
+      .then((items) => {
+        // 远程项目第一次搜索可能要几秒：这期间又打了字、按了 Esc 或已经发出去了，迟到的结果不能再弹出来
+        setMention((cur) => (cur && cur.start === start && cur.query === query ? { ...cur, items: items.slice(0, 8), index: 0 } : cur));
+      })
+      // 搜不了就没有候选，照常可以手写路径
+      .catch(() => undefined);
     setMention((cur) => (cur ? { ...cur, query, start } : { query, start, items: [], index: 0 }));
   };
 
@@ -911,7 +913,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
             (running
               ? // 写进文字里的快捷键和快捷键表用同一种写法（macOS 上是 ⌘↩ 这类符号，不是 ⌘+Enter）
                 t('composer.placeholderRunning', { key: formatShortcut(sendOnEnter ? 'Mod+Enter' : 'Mod+Shift+Enter') })
-              : localProjectId
+              : project
                 ? t('composer.prompt.project')
                 : t('composer.prompt.chat'))
           }
@@ -1031,7 +1033,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
           />
           {voice.state.phase === 'idle' ? (
             <PlusMenu
-              projectId={localProjectId}
+              canMention={!!project}
+              skillsProjectId={skillsProjectId}
               onAttach={() => fileInput.current?.click()}
               onMention={insertMention}
               onCommand={(c) => applyCommand(c, true)}

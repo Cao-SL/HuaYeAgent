@@ -1,8 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentRef, type ReactElement } from 'react';
-import { ExternalLink, Save } from 'lucide-react';
+import { ExternalLink, RefreshCw, Save } from 'lucide-react';
 import { Button, CodeEditor, EmptyState, IconButton, SegmentedControl, Skeleton, Tooltip } from '@huaye/ui';
 import { api, isMac, onEvent } from '../../lib/api';
-import { useApp } from '../../stores/app';
+import { useApp, useIsRemoteProject } from '../../stores/app';
 import { DetailHeader, FileIcon, attempt, baseName, errMsg, formatSize } from './shared';
 import { DocumentViewer } from './DocumentViewer';
 import { HtmlFilePreview, ImagePreview, MarkdownPreview } from './FilePreview';
@@ -76,10 +76,12 @@ export function FileEditor(props: FileEditorProps): ReactElement {
 function TextOrMediaFile({ projectId, path, onBack, onDraftChange }: FileEditorProps): ReactElement {
   const key = draftKey(projectId, path);
   const t = useT();
+  const remote = useIsRemoteProject(projectId);
   const [load, setLoad] = useState<LoadState>({ status: 'loading' });
   const [content, setContent] = useState('');
   const [saved, setSaved] = useState('');
   const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   /** 磁盘内容在本地有未保存修改时被外部改动（常见于 Agent 同时在写） */
   const [diskConflict, setDiskConflict] = useState<string | null>(null);
   const kind = previewKind(path);
@@ -95,14 +97,18 @@ function TextOrMediaFile({ projectId, path, onBack, onDraftChange }: FileEditorP
   /** 图片、PDF 或 Markdown 引用的图片在磁盘上变了：换个 URL / 重新读取，绕开缓存 */
   const [version, setVersion] = useState(0);
   const bodyRef = useRef<HTMLDivElement>(null);
+  // 冲突条上的按钮点完就消失，焦点会掉到 document.body 上，紧接着的 Ctrl+S 就收不到了：交回给编辑区
+  const focusBody = (): void => (bodyRef.current?.querySelector<HTMLElement>('.cm-content') ?? bodyRef.current)?.focus();
   /** 用 state 存 ref：编辑器的 view 在挂载之后才创建，创建好时要能触发下面的跳转 */
   const [editor, setEditor] = useState<ComponentRef<typeof CodeEditor> | null>(null);
   const target = useApp((s) => s.panel.fileTarget);
   const revealed = useRef<typeof target>(undefined);
 
   const dirty = load.status === 'ready' && !load.binary && content !== saved;
-  const latest = useRef({ content, saved, dirty });
-  latest.current = { content, saved, dirty };
+  const latest = useRef({ content, saved, dirty, load });
+  latest.current = { content, saved, dirty, load };
+  /** 读得慢的时候几次读取会交错，只认最后发出的那次；保存之后，保存之前发出的读取也不算数 */
+  const readSeq = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -138,36 +144,65 @@ function TextOrMediaFile({ projectId, path, onBack, onDraftChange }: FileEditorP
     revealLine(editorView, target.line);
   }, [target, path, load.status, sourceable, view, editorView]);
 
-  // 磁盘变化：没改过就静默重载；改过就提示冲突，绝不悄悄覆盖用户的编辑
+  /**
+   * 重新读磁盘：没改过就静默重载；改过就提示冲突，绝不悄悄覆盖用户的编辑。
+   *
+   * sure 为 false 表示不知道这个文件变没变（远程项目里 AI 每执行完一条命令都会来一次）。这时只有看出内容或大小不同
+   * 才重画图片和 PDF：否则正在看的 PDF 会一次次整个重新下载、跳回第一页。
+   */
+  const reread = useCallback(
+    async (sure: boolean) => {
+      if (sure) setVersion((v) => v + 1);
+      const mine = ++readSeq.current;
+      const r = await api.files.read(projectId, path);
+      if (mine !== readSeq.current) return;
+      const cur = latest.current;
+      const next: LoadState = { status: 'ready', binary: r.binary, size: r.size };
+      if (cur.load.status !== 'ready') {
+        // 之前没打开成功（文件还不存在、连接断了），现在读到了
+        setSaved(r.content);
+        setContent(drafts.get(key) ?? r.content);
+        setLoad(next);
+        return;
+      }
+      if (kind === 'image' || kind === 'pdf') {
+        if (!sure && r.size !== cur.load.size) setVersion((v) => v + 1);
+        setLoad(next);
+        return;
+      }
+      if (r.binary || r.content === cur.saved) return;
+      if (!sure) setVersion((v) => v + 1);
+      if (cur.dirty) {
+        setDiskConflict(r.content);
+      } else {
+        setSaved(r.content);
+        setContent(r.content);
+      }
+    },
+    [projectId, path, key, kind],
+  );
+
   useEffect(
     () =>
       onEvent('files:changed', (e) => {
         if (e.projectId !== projectId) return;
-        const self = e.paths.length === 0 || e.paths.some((p) => samePath(p, path));
-        if (self || (kind === 'markdown' && e.paths.some((p) => previewKind(p) === 'image'))) setVersion((v) => v + 1);
-        if (!self) return;
-        api.files
-          .read(projectId, path)
-          .then((r) => {
-            const cur = latest.current;
-            if (kind === 'image' || kind === 'pdf') {
-              setLoad({ status: 'ready', binary: r.binary, size: r.size });
-              return;
-            }
-            if (r.binary || r.content === cur.saved) return;
-            if (cur.dirty) {
-              setDiskConflict(r.content);
-            } else {
-              setSaved(r.content);
-              setContent(r.content);
-            }
-          })
-          .catch(() => {
-            // 文件被删除时由文件树负责关闭编辑器
-          });
+        // 空清单：不知道哪些变了
+        const sure = e.paths.length > 0;
+        if (!sure || e.paths.some((p) => samePath(p, path))) {
+          // 文件被删除时由文件树负责关闭编辑器
+          void reread(sure).catch(() => undefined);
+        } else if (kind === 'markdown' && e.paths.some((p) => previewKind(p) === 'image')) {
+          setVersion((v) => v + 1);
+        }
       }),
-    [projectId, path, kind],
+    [projectId, path, kind, reread],
   );
+
+  const refresh = async (): Promise<void> => {
+    setRefreshing(true);
+    await attempt(() => reread(true), translate('common.refreshFailed'));
+    setRefreshing(false);
+  };
 
   const onChange = useCallback(
     (v: string) => {
@@ -190,9 +225,11 @@ function TextOrMediaFile({ projectId, path, onBack, onDraftChange }: FileEditorP
     }, translate('common.saveFailed'));
     setSaving(false);
     if (!ok) return;
+    readSeq.current++;
     setSaved(text);
     setDiskConflict(null);
-    drafts.delete(key);
+    // 远程保存要等一会儿，这期间可能又打了字：那些还没保存，草稿要留着
+    if (latest.current.content === text) drafts.delete(key);
     onDraftChange();
   }, [projectId, path, key, onDraftChange]);
 
@@ -218,8 +255,12 @@ function TextOrMediaFile({ projectId, path, onBack, onDraftChange }: FileEditorP
           ]}
         />
       ) : null}
+      {/* 远程没有文件监听，别处改的要自己点 */}
+      {remote && <IconButton label={t('common.refresh')} size="sm" icon={<RefreshCw />} loading={refreshing || load.status === 'loading'} onClick={() => void refresh()} />}
       {kind === 'image' || kind === 'pdf' ? (
-        <IconButton label={t('preview.openDefault')} size="sm" icon={<ExternalLink />} onClick={() => void attempt(() => api.files.open(projectId, path))} />
+        remote ? null : (
+          <IconButton label={t('preview.openDefault')} size="sm" icon={<ExternalLink />} onClick={() => void attempt(() => api.files.open(projectId, path))} />
+        )
       ) : (
         <IconButton
           label={t('common.save')}
@@ -298,9 +339,11 @@ function TextOrMediaFile({ projectId, path, onBack, onDraftChange }: FileEditorP
                 : t('editor.tooLarge.desc', { name: baseName(path), size: formatSize(load.size) })
           }
           action={
-            <Button icon={<ExternalLink />} onClick={reveal}>
-              {isMac ? t('common.showInFinder') : t('common.showInExplorer')}
-            </Button>
+            remote ? undefined : (
+              <Button icon={<ExternalLink />} onClick={reveal}>
+                {isMac ? t('common.showInFinder') : t('common.showInExplorer')}
+              </Button>
+            )
           }
         />
       </div>
@@ -340,6 +383,7 @@ function TextOrMediaFile({ projectId, path, onBack, onDraftChange }: FileEditorP
               setDiskConflict(null);
               drafts.delete(key);
               onDraftChange();
+              focusBody();
             }}
           >
             {t('editor.loadDisk')}
@@ -351,6 +395,7 @@ function TextOrMediaFile({ projectId, path, onBack, onDraftChange }: FileEditorP
               // 以磁盘版本为基准继续编辑，之后保存即有意覆盖
               setSaved(diskConflict);
               setDiskConflict(null);
+              focusBody();
             }}
           >
             {t('editor.keepMine')}

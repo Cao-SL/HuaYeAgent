@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 import {
   ChevronRight,
   ChevronsDownUp,
@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Search,
   Trash,
+  TriangleAlert,
   X,
 } from 'lucide-react';
 import {
@@ -25,13 +26,17 @@ import {
   Input,
   ScrollArea,
   Skeleton,
+  Spinner,
   cn,
   copyText,
+  formatShortcut,
   toast,
 } from '@huaye/ui';
 import type { FileNode } from '../../../../shared/api';
 import { api, isMac, onEvent } from '../../lib/api';
-import { useApp } from '../../stores/app';
+import { singleFlight } from '../../lib/single-flight';
+import { useApp, useIsRemoteProject } from '../../stores/app';
+import { ARMED_MS, deleteStep, type ArmedDelete } from './confirm-delete';
 import { FileEditor, dropDraft, hasDraft, moveDraft } from './FileEditor';
 import {
   FileIcon,
@@ -60,6 +65,7 @@ interface MenuState {
 }
 
 const REVEAL_LABEL: MessageKey = isMac ? 'common.showInFinder' : 'common.showInExplorer';
+const DELETE_KEY = isMac ? 'Cmd+Backspace' : 'Del';
 
 function sortNodes(list: FileNode[]): FileNode[] {
   return [...list].sort((a, b) =>
@@ -84,6 +90,7 @@ const isUnder = (p: string, base: string): boolean => p === base || p.startsWith
 export function FilesTab({ projectId }: { projectId: string }): ReactElement {
   const filePath = useApp((s) => s.panel.filePath);
   const tr = useT();
+  const remote = useIsRemoteProject(projectId);
   const [tree, setTree] = useState<Record<string, FileNode[]>>({});
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [rootState, setRootState] = useState<{ loading: boolean; error: string | null }>({ loading: true, error: null });
@@ -92,6 +99,14 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<string[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  /** 手动刷新时加一，让正在显示的搜索结果重新查 */
+  const [searchRound, setSearchRound] = useState(0);
+  /** 远程项目里点过一次删除、等第二次确认的那一项 */
+  const [armed, setArmed] = useState<ArmedDelete | null>(null);
+  /** 正在远程删除的那一项 */
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [, rerender] = useReducer((x: number) => x + 1, 0);
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
@@ -116,26 +131,33 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
     };
   }, [loadDir]);
 
-  const refresh = useCallback(async () => {
-    const dirs = ['', ...expandedRef.current];
-    await Promise.all(
-      dirs.map((d) =>
-        loadDir(d).catch(() => {
-          // 目录已被删除/改名：从展开集合中移除，子树自然消失
-          setExpanded((prev) => {
-            const next = new Set(prev);
-            next.delete(d);
-            return next;
-          });
-          setTree((t) => {
-            const next = { ...t };
-            delete next[d];
-            return next;
-          });
-        }),
-      ),
-    );
-  }, [loadDir]);
+  /** 重新列出根目录和展开着的目录。远程连不上时返回原因，界面上保留原来的内容 */
+  const refresh = useMemo(
+    () =>
+      singleFlight(async (): Promise<string | undefined> => {
+        const dirs = ['', ...expandedRef.current];
+        const done = await Promise.allSettled(dirs.map(loadDir));
+        const root = done[0]!;
+        // 远程的根目录都列不出来，多半是连接断了，不是文件夹没了：不能把整棵树清空，显示成「空文件夹」
+        if (remote && root.status === 'rejected') return errMsg(root.reason);
+        if (root.status === 'fulfilled') setRootState({ loading: false, error: null });
+        // 目录已被删除/改名：从展开集合中移除，子树自然消失
+        const gone = dirs.filter((_, i) => done[i]!.status === 'rejected');
+        if (gone.length === 0) return undefined;
+        setExpanded((prev) => new Set([...prev].filter((d) => !gone.includes(d))));
+        setTree((t) => Object.fromEntries(Object.entries(t).filter(([d]) => !gone.includes(d))));
+        return undefined;
+      }),
+    [loadDir, remote],
+  );
+
+  const refreshNow = async (): Promise<void> => {
+    setRefreshing(true);
+    setSearchRound((n) => n + 1);
+    const error = await refresh();
+    setRefreshing(false);
+    if (error) toast.error(translate('common.refreshFailed'), { description: error });
+  };
 
   const refreshSoon = useDebouncedCallback(() => void refresh(), 250);
   useEffect(
@@ -168,20 +190,30 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
     const q = query.trim();
     if (!q) {
       setResults(null);
+      setSearching(false);
       return;
     }
     let cancelled = false;
+    setSearching(true);
     const t = setTimeout(() => {
       api.files
         .search(projectId, q)
         .then((r) => !cancelled && setResults(r))
-        .catch(() => !cancelled && setResults([]));
+        .catch(() => !cancelled && setResults([]))
+        .finally(() => !cancelled && setSearching(false));
     }, 150);
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [query, projectId]);
+  }, [query, projectId, searchRound]);
+
+  // 一直没有第二次就恢复原状
+  useEffect(() => {
+    if (!armed) return;
+    const id = setTimeout(() => setArmed(null), ARMED_MS);
+    return () => clearTimeout(id);
+  }, [armed]);
 
   const openFile = (path: string): void => {
     setSelected(path);
@@ -256,19 +288,39 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
   };
 
   const remove = async (node: FileNode): Promise<void> => {
+    if (remote) setDeleting(node.path);
     const ok = await attempt(async () => {
       await api.files.delete(projectId, node.path);
       return true;
     }, translate('common.deleteFailed'));
+    setDeleting(null);
     if (!ok) return;
-    toast.success(translate('files.trashed'), { description: node.name });
+    if (remote) toast.success(translate('common.deletedName', { name: node.name }));
+    else toast.success(translate('files.trashed'), { description: node.name });
     dropDraft(projectId, node.path);
     if (filePath && isUnder(filePath, node.path)) closeFile();
     if (selected && isUnder(selected, node.path)) setSelected(null);
     await loadDir(dirName(node.path)).catch(() => undefined);
   };
 
+  /** 本机项目删到回收站，点一次就行；远程是直接删，要第二次才动手。返回是不是已经动手了 */
+  const requestRemove = (node: FileNode, via: ArmedDelete['via']): boolean => {
+    if (!remote) {
+      void remove(node);
+      return true;
+    }
+    if (deleting !== null) return false;
+    const now = Date.now();
+    const step = deleteStep(armed, node.path, via, now);
+    if (step === 'arm') setArmed({ path: node.path, via, at: now });
+    if (step !== 'delete') return false;
+    setArmed(null);
+    void remove(node);
+    return true;
+  };
+
   const openMenuAt = (x: number, y: number, node: FileNode | null): void => {
+    setArmed(null);
     if (node) setSelected(node.path);
     setMenu({ x, y, node });
   };
@@ -289,7 +341,12 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
       setPending({ kind: 'rename', path: node.path, type: node.type });
     } else if (e.key === 'Delete' || (isMac && e.metaKey && e.key === 'Backspace')) {
       e.preventDefault();
-      void remove(node);
+      // 按住不放会连着触发，不能算第二次确认
+      if (!remote || !e.repeat) requestRemove(node, 'key');
+    } else if (e.key === 'Escape' && armed) {
+      e.preventDefault();
+      e.stopPropagation();
+      setArmed(null);
     } else if (e.key === 'ArrowRight' && node.type === 'dir' && !expanded.has(node.path)) {
       e.preventDefault();
       toggle(node.path);
@@ -336,6 +393,8 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
       const open = isDir && expanded.has(node.path);
       const renaming = pending?.kind === 'rename' && pending.path === node.path;
       const draft = !isDir && hasDraft(projectId, node.path);
+      const confirming = armed?.via === 'key' && armed.path === node.path;
+      const removing = deleting === node.path;
       rows.push(
         <div
           key={node.path}
@@ -345,11 +404,14 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
           aria-selected={selected === node.path}
           tabIndex={selected === node.path || (!selected && rows.length === 0) ? 0 : -1}
           data-selected={selected === node.path ? '' : undefined}
-          className={rowClass}
+          aria-busy={removing || undefined}
+          className={cn(rowClass, confirming && 'bg-danger-soft!')}
           style={{ paddingLeft: indent(depth) }}
           title={node.path}
+          onBlur={() => confirming && setArmed(null)}
           onClick={() => {
             if (renaming) return;
+            setArmed(null);
             setSelected(node.path);
             if (isDir) toggle(node.path);
             else openFile(node.path);
@@ -381,7 +443,11 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
             <span className="min-w-0 truncate">{node.name}</span>
           )}
           {draft ? <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label={tr('editor.unsaved')} /> : null}
-          {renaming ? null : (
+          {renaming ? null : removing ? (
+            <Spinner size="sm" className="ml-auto text-tertiary" />
+          ) : confirming ? (
+            <span className="ml-auto shrink-0 pr-1 pl-2 text-xs text-danger">{tr('remote.delete.again', { key: formatShortcut(DELETE_KEY) })}</span>
+          ) : (
             <span className={rowActionsClass}>
               <IconButton
                 label={tr('common.moreActions')}
@@ -406,6 +472,7 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
 
   const menuNode = menu?.node ?? null;
   const menuDir = menuNode === null || menuNode.type === 'dir';
+  const menuConfirming = menuNode !== null && armed?.via === 'menu' && armed.path === menuNode.path;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -416,7 +483,8 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
           value={query}
           placeholder={tr('files.search')}
           aria-label={tr('files.search')}
-          leading={<Search />}
+          // 远程项目第一次搜索要先列出全部文件，可能要几秒
+          leading={remote && searching ? <Spinner size="sm" /> : <Search />}
           trailing={
             query ? (
               <IconButton label={tr('files.clear')} size="xs" icon={<X />} hideTooltip onClick={() => setQuery('')} />
@@ -439,8 +507,12 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
         <IconButton label={tr('files.newFile')} size="sm" icon={<FilePlus />} onClick={() => startCreate(targetDir(null), 'file')} />
         <IconButton label={tr('files.newFolder')} size="sm" icon={<FolderPlus />} onClick={() => startCreate(targetDir(null), 'dir')} />
         <IconButton label={tr('files.collapseAll')} size="sm" icon={<ChevronsDownUp />} onClick={() => setExpanded(new Set())} />
-        <IconButton label={tr('common.refresh')} size="sm" icon={<RefreshCw />} onClick={() => void refresh()} />
+        <IconButton label={tr('common.refresh')} size="sm" icon={<RefreshCw />} loading={remote && refreshing} onClick={() => void refreshNow()} />
       </Toolbar>
+      {/* 确认状态是在原地换字，读屏不会自己念出来 */}
+      <span role="status" className="sr-only">
+        {armed ? (armed.via === 'menu' ? tr('remote.delete.confirm') : tr('remote.delete.again', { key: formatShortcut(DELETE_KEY) })) : null}
+      </span>
 
       <ScrollArea
         ref={listRef}
@@ -523,7 +595,15 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
         )}
       </ScrollArea>
 
-      <DropdownMenu open={menu !== null} onOpenChange={(o) => !o && setMenu(null)} modal={false}>
+      <DropdownMenu
+        open={menu !== null}
+        onOpenChange={(o) => {
+          if (o) return;
+          setMenu(null);
+          setArmed(null);
+        }}
+        modal={false}
+      >
         <DropdownMenuTrigger asChild>
           <span
             aria-hidden
@@ -531,7 +611,16 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
             style={{ left: menu?.x ?? 0, top: menu?.y ?? 0 }}
           />
         </DropdownMenuTrigger>
-        <DropdownMenuContent onCloseAutoFocus={(e) => e.preventDefault()} className="min-w-48">
+        <DropdownMenuContent
+          onCloseAutoFocus={(e) => e.preventDefault()}
+          onEscapeKeyDown={(e) => {
+            // 第一次 Esc 只收回确认，菜单还开着
+            if (!menuConfirming) return;
+            e.preventDefault();
+            setArmed(null);
+          }}
+          className="min-w-48"
+        >
           {menuDir ? (
             <>
               <DropdownMenuItem icon={<FilePlus />} onSelect={deferred(() => startCreate(menuNode?.path ?? '', 'file'))}>
@@ -560,17 +649,34 @@ export function FilesTab({ projectId }: { projectId: string }): ReactElement {
               </DropdownMenuItem>
             </>
           ) : null}
-          <DropdownMenuItem
-            icon={<ExternalLink />}
-            onSelect={() => void attempt(() => api.files.reveal(projectId, menuNode?.path ?? ''))}
-          >
-            {tr(REVEAL_LABEL)}
-          </DropdownMenuItem>
+          {remote ? null : (
+            <DropdownMenuItem
+              icon={<ExternalLink />}
+              onSelect={() => void attempt(() => api.files.reveal(projectId, menuNode?.path ?? ''))}
+            >
+              {tr(REVEAL_LABEL)}
+            </DropdownMenuItem>
+          )}
           {menuNode ? (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuItem icon={<Trash />} danger shortcut={isMac ? 'Cmd+Backspace' : 'Del'} onSelect={() => void remove(menuNode)}>
-                {tr('common.delete')}
+              <DropdownMenuItem
+                icon={menuConfirming ? <TriangleAlert /> : <Trash />}
+                danger
+                disabled={deleting !== null}
+                shortcut={menuConfirming ? undefined : DELETE_KEY}
+                onSelect={(e) => {
+                  // 还没真的删：菜单留着，这一项就地变成「确认删除」
+                  if (!requestRemove(menuNode, 'menu')) e.preventDefault();
+                }}
+                onKeyDown={(e) => {
+                  // 按住回车会连着触发，不能算第二次确认
+                  if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+                }}
+                // 鼠标移开、方向键移到别的项，焦点都会离开这一项
+                onBlur={() => setArmed(null)}
+              >
+                {tr(menuConfirming ? 'remote.delete.confirm' : 'common.delete')}
               </DropdownMenuItem>
             </>
           ) : null}

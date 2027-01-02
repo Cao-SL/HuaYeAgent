@@ -3,7 +3,7 @@ import { Check, ChevronRight, ExternalLink, ShieldCheck, ShieldX, X } from 'luci
 import { Badge, CodeBlock, DiffView, Markdown, Spinner, Tooltip, cn } from '@huaye/ui';
 import type { HookNote, ToolCallBlock, ToolResultBlock } from '@huaye/shared';
 import { formatDuration } from '../../lib/format';
-import { isRemoteProject } from '../../lib/project-place';
+import { panelFilePath } from '../../lib/project-place';
 import { useApp, useCurrentProject } from '../../stores/app';
 import type { CallReview } from '../../stores/call-reviews';
 import { asInput, documentSource, editSegments, str, toolId, toolPath } from '../../lib/tool-call';
@@ -45,9 +45,10 @@ function Detail({ call, result, progress, hooks, blocked }: Pick<Props, 'call' |
   // 钩子拦下时，结果里就是同一段输出
   const hookBlocked = hooks.some((n) => n.outcome === 'blocked');
   const path = toolPath(input);
-  const remote = isRemoteProject(useCurrentProject());
-  const openFile = path && !remote
-    ? () => useApp.getState().openPanel('files', { filePath: path })
+  const project = useCurrentProject();
+  const filePath = path ? panelFilePath(project, path) : undefined;
+  const openFile = filePath
+    ? () => useApp.getState().openPanel('files', { filePath })
     : undefined;
 
   let body: ReactElement;

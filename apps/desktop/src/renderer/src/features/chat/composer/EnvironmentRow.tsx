@@ -325,16 +325,23 @@ function ConversationFolderMenu({ project, conversationId }: { project: ProjectR
   );
 }
 
-/** 已有的远程会话：看文件、加文件夹都还做不到，菜单里没有东西可放，只显示是哪个文件夹 */
-function RemoteFolder({ project }: { project: ProjectRecord }): ReactElement {
+/** 已有的远程会话：可以看文件，还不能加文件夹 */
+function RemoteFolderMenu({ project }: { project: ProjectRecord }): ReactElement {
+  const t = useT();
+  const [open, setOpen] = useState(false);
   const { name, label, tip } = useFolderLabels(project);
   return (
-    <Tooltip content={tip}>
-      {/* aria-disabled 的理由同 LocationMenu */}
-      <button type="button" aria-label={label} aria-disabled className={cn(folderClass, 'cursor-default hover:bg-transparent hover:text-secondary')}>
-        <FolderFace project={project} name={name} />
-      </button>
-    </Tooltip>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <MenuTooltip menuOpen={open} content={tip ?? label}>
+        <DropdownMenuTrigger aria-label={label} className={folderClass}>
+          <FolderFace project={project} name={name} />
+          <TriggerChevron />
+        </DropdownMenuTrigger>
+      </MenuTooltip>
+      <DropdownMenuContent align="start">
+        <DropdownMenuItem onSelect={() => useApp.getState().openPanel('files')}>{t('folders.showFiles')}</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -383,7 +390,8 @@ function GitItems({ project, drafting }: { project: ProjectRecord; drafting: boo
         </button>
       </Tooltip>
       {/* 草稿已经在副本里时不再给开关：再开一个副本的意思容易误会成「副本的副本」 */}
-      {drafting && !project.parentId && <WorktreeToggle projectId={project.id} />}
+      {/* 远程项目还不能开副本 */}
+      {drafting && !project.parentId && !remotePlace(project) && <WorktreeToggle projectId={project.id} />}
     </>
   );
 }
@@ -437,7 +445,7 @@ export function EnvironmentRow({
         !project ? (
           <ChooseFolderButton />
         ) : remote ? (
-          <RemoteFolder project={project} />
+          <RemoteFolderMenu project={project} />
         ) : (
           <ConversationFolderMenu project={project} conversationId={conversationId} />
         )

@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { chmodSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ensureSpawnHelperExecutable, terminalShell, TerminalService, type NodePtyModule } from './terminal-service';
 
 const spawn = vi.hoisted(() => vi.fn());
@@ -78,5 +78,89 @@ describe('TerminalService 启动的程序（不真的启动）', () => {
     spawn.mockReturnValue(Object.assign(new EventEmitter(), { stdout: stream(), stderr: stream() }));
     new TerminalService(noop, noop, null).create('project');
     expect(spawn.mock.calls[0]?.[0]).toBe(file);
+  });
+});
+
+describe('远程项目的终端：启动别的程序，就绪后送一行', () => {
+  const noop = (): void => undefined;
+  const launch = { file: 'C:\\ssh.exe', args: ['-tt', '--', 'devbox'], env: { X: '1' }, firstLine: " cd '/srv/app'" };
+
+  /** 假的伪终端：记下写进去的内容，能模拟对方的输出 */
+  function fakePty() {
+    const written: string[] = [];
+    let onData: (d: string) => void = noop;
+    let onExit: (e: { exitCode: number }) => void = noop;
+    const spawnPty = vi.fn<NodePtyModule['spawn']>(() => ({
+      write: (d: string) => void written.push(d),
+      resize: noop,
+      kill: noop,
+      onData: (cb) => void (onData = cb),
+      onExit: (cb) => void (onExit = cb),
+    }));
+    return { written, spawnPty, say: (d: string) => onData(d), exit: (code: number) => onExit({ exitCode: code }) };
+  }
+
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it('启动的是给定的程序和参数，环境变量并上；对方安静下来之后才送那一行', () => {
+    const pty = fakePty();
+    const shown: string[] = [];
+    new TerminalService((_id, d) => shown.push(d), noop, { spawn: pty.spawnPty }).create('home', launch);
+    const [file, args, opts] = pty.spawnPty.mock.calls[0]!;
+    expect([file, args, opts.cwd, opts.env.X, opts.env.TERM]).toEqual(['C:\\ssh.exe', ['-tt', '--', 'devbox'], 'home', '1', 'xterm-256color']);
+
+    // 还没有任何输出（还在连接）：不送
+    vi.advanceTimersByTime(5000);
+    expect(pty.written).toEqual([]);
+
+    pty.say('Welcome to Ubuntu\r\n');
+    vi.advanceTimersByTime(200);
+    pty.say('me@devbox:~$ ');
+    vi.advanceTimersByTime(399);
+    expect(pty.written).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(pty.written).toEqual([" cd '/srv/app'\r"]);
+    // 对方的输出照常给界面
+    expect(shown.join('')).toBe('Welcome to Ubuntu\r\nme@devbox:~$ ');
+
+    // 只送一次
+    pty.say('me@devbox:/srv/app$ ');
+    vi.advanceTimersByTime(1000);
+    expect(pty.written).toHaveLength(1);
+  });
+
+  it.each([
+    "me@devbox's password: ",
+    "Enter passphrase for key '/home/me/.ssh/id_ed25519': ",
+    'Are you sure you want to continue connecting (yes/no/[fingerprint])? ',
+    '\x1b[1mVerification code:\x1b[0m ',
+  ])('ssh 在提问时不送（会被当成回答）：%j；用户答完、进了 shell 再送', (prompt) => {
+    const pty = fakePty();
+    const term = new TerminalService(noop, noop, { spawn: pty.spawnPty });
+    const id = term.create('home', launch);
+    pty.say(prompt);
+    vi.advanceTimersByTime(10_000);
+    expect(pty.written).toEqual([]);
+    // 用户自己输入的照常转发
+    term.write(id, 'secret\r');
+    pty.say('\r\nLast login: today\r\nme@devbox:~$ ');
+    vi.advanceTimersByTime(400);
+    expect(pty.written).toEqual(['secret\r', " cd '/srv/app'\r"]);
+  });
+
+  it('连接没成就退出了：不再送', () => {
+    const pty = fakePty();
+    const exits: Array<number | null> = [];
+    new TerminalService(noop, (_id, code) => exits.push(code), { spawn: pty.spawnPty }).create('home', launch);
+    pty.say('ssh: connect to host devbox port 22: Connection refused\r\n');
+    pty.exit(255);
+    vi.advanceTimersByTime(1000);
+    expect(pty.written).toEqual([]);
+    expect(exits).toEqual([255]);
+  });
+
+  it('没有伪终端时远程终端用不了，直接说明；本机终端照旧退到管道模式', () => {
+    expect(() => new TerminalService(noop, noop, null).create('home', launch)).toThrow('远程项目的终端用不了');
   });
 });

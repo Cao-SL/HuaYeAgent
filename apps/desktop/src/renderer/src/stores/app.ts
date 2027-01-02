@@ -521,9 +521,14 @@ export function useActiveConversation(): ConversationRecord | undefined {
   return useApp((s) => (id ? s.conversations.find((c) => c.id === id) : undefined));
 }
 
-/** 发请求之前用它判断：远程项目的文件、Git 等接口在主进程里会报「暂不支持」，不要去调 */
+/** 发请求之前用它判断：独立副本、项目里的技能等接口在主进程里会对远程项目报「暂不支持」，不要去调 */
 export function isRemoteProjectId(projectId: string | null | undefined): boolean {
   return !!projectId && isRemoteProject(useApp.getState().projects.find((p) => p.id === projectId));
+}
+
+/** 同上，组件里用 */
+export function useIsRemoteProject(projectId: string | undefined): boolean {
+  return useApp((s) => isRemoteProject(s.projects.find((p) => p.id === projectId)));
 }
 
 export function useCurrentProject(): ProjectRecord | undefined {

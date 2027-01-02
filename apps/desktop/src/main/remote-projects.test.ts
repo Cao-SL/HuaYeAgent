@@ -1,16 +1,19 @@
 import { spawn } from 'node:child_process';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { RemoteTransport } from '@huaye/sandbox';
 import { findLocalShell, localShellTransport, runLocalScript } from '@huaye/sandbox/testing';
-import { PathViolationError } from '@huaye/shared';
+import { PathViolationError, type ExecEvent, type GuardedFs, type SandboxExecutor } from '@huaye/shared';
 import {
   localProjectRoot,
   localProjectRootOrNull,
+  RemoteChangeBatcher,
   remoteLabel,
   remoteLocationOf,
   RemoteProblemError,
   RemoteProjects,
   RemoteUnsupportedError,
+  withChangeNotice,
+  withRunNotice,
   wslWindowsSensitivePaths,
 } from './remote-projects';
 
@@ -141,5 +144,114 @@ describe.skipIf(!sh)('RemoteProjects（本机 sh 当远程）', { timeout: 60_00
     const e = await problem(real.runtime({ kind: 'ssh', host: '-oProxyCommand=calc', root: '/' }));
     expect(e.problem).toBe('invalid');
     await real.closeAll();
+  });
+});
+
+describe('终端的启动参数', () => {
+  it('连上后先进项目目录：路径加单引号，不进启动参数', () => {
+    const r = new RemoteProjects({ platform: 'linux' });
+    const l = r.terminalLaunch({ kind: 'ssh', host: 'me@box', port: 2200, root: "/srv/it's here" });
+    expect(l.args).toEqual(['-tt', '-o', 'ServerAliveInterval=30', '-p', '2200', '--', 'me@box']);
+    expect(l.args.join(' ')).not.toContain('/srv');
+    expect(l.firstLine).toBe(" cd '/srv/it'\\''s here'");
+    const test = new RemoteProjects({ terminalFor: () => ({ file: 'sh', args: ['-i'] }) }).terminalLaunch({ kind: 'wsl', distro: 'Ubuntu', root: '/home/me/app' });
+    expect(test).toEqual({ file: 'sh', args: ['-i'], firstLine: " cd '/home/me/app'" });
+  });
+});
+
+describe('远程项目的「文件变了」通知', () => {
+  it('攒一小会儿再发一次；有一次说不清是哪些，整批就按「都可能变了」发', () => {
+    vi.useFakeTimers();
+    try {
+      const sent: Array<[string, string[]]> = [];
+      const b = new RemoteChangeBatcher((id, paths) => sent.push([id, paths]), 800);
+      b.add('p1', ['a.ts']);
+      vi.advanceTimersByTime(500);
+      b.add('p1', ['b.ts', 'a.ts']);
+      b.add('p2', ['x.ts']);
+      vi.advanceTimersByTime(799);
+      expect(sent).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(sent).toEqual([
+        ['p1', ['a.ts', 'b.ts']],
+        ['p2', ['x.ts']],
+      ]);
+
+      b.add('p1', ['c.ts']);
+      b.add('p1');
+      vi.advanceTimersByTime(800);
+      expect(sent.at(-1)).toEqual(['p1', []]);
+
+      b.add('p1', ['d.ts']);
+      b.dispose();
+      vi.advanceTimersByTime(5000);
+      expect(sent).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('文件接口：写操作成功后报出项目相对路径，失败的不报，读不报；没改写的方法原样可用', async () => {
+    const calls: string[] = [];
+    class Fake {
+      cwd = '/srv/app';
+      async writeText(p: string): Promise<void> {
+        if (p === 'bad.ts') throw new Error('disk full');
+        calls.push(`write ${p}`);
+      }
+      async writeBytes(): Promise<void> {}
+      async mkdir(): Promise<void> {}
+      async remove(): Promise<void> {}
+      async rename(): Promise<void> {}
+      async readText(p: string): Promise<string> {
+        return `content of ${p}`;
+      }
+      async readMany(paths: string[]): Promise<Array<{ path: string; text: string | null }>> {
+        return paths.map((path) => ({ path, text: 'x' }));
+      }
+    }
+    const seen: Array<string[] | undefined> = [];
+    const fs = withChangeNotice(new Fake() as unknown as GuardedFs, '/srv/app', (paths) => seen.push(paths));
+    await fs.writeText('src/a.ts', 'x');
+    await fs.writeText('/srv/app/src/b.ts', 'x');
+    await fs.rename('old.ts', 'dir/new.ts');
+    await fs.remove('gone.ts');
+    await fs.mkdir('made');
+    await expect(fs.writeText('bad.ts', 'x')).rejects.toThrow('disk full');
+    expect(await fs.readText('src/a.ts')).toBe('content of src/a.ts');
+    expect(await fs.readMany!(['q'], { maxBytes: 1 })).toEqual([{ path: 'q', text: 'x' }]);
+    expect(fs.cwd).toBe('/srv/app');
+    // 项目外的说不出相对路径：按「不知道哪些变了」报
+    await fs.writeText('/tmp/elsewhere.txt', 'x');
+    expect(seen).toEqual([['src/a.ts'], ['src/b.ts'], ['old.ts', 'dir/new.ts'], ['gone.ts'], ['made'], undefined]);
+    expect(calls).toHaveLength(3);
+  });
+
+  it('执行器：每条命令结束后叫一声，出错、中途不读了也叫', async () => {
+    let done = 0;
+    const inner: SandboxExecutor = {
+      level: 'remote',
+      run: (command) =>
+        (async function* (): AsyncGenerator<ExecEvent> {
+          yield { type: 'stdout', data: command };
+          if (command === 'boom') throw new Error('lost');
+          yield { type: 'exit', code: 0 };
+        })(),
+    };
+    const exec = withRunNotice(inner, () => done++);
+    expect(exec.level).toBe('remote');
+    const opts = { cwd: '/', timeoutMs: 1000, network: true };
+    const events: ExecEvent[] = [];
+    for await (const e of exec.run('ls', opts, new AbortController().signal)) events.push(e);
+    expect(events).toEqual([{ type: 'stdout', data: 'ls' }, { type: 'exit', code: 0 }]);
+    expect(done).toBe(1);
+    await expect(
+      (async () => {
+        for await (const _ of exec.run('boom', opts, new AbortController().signal)) void _;
+      })(),
+    ).rejects.toThrow('lost');
+    expect(done).toBe(2);
+    for await (const _ of exec.run('ls', opts, new AbortController().signal)) break;
+    expect(done).toBe(3);
   });
 });
